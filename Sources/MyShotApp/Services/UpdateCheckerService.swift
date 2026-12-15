@@ -98,11 +98,11 @@ final class UpdateCheckerService: ObservableObject {
     private var activeTask: Task<Void, Never>?
 
     var currentVersionString: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.1"
     }
 
     var currentVersion: AppSemanticVersion {
-        AppSemanticVersion(raw: currentVersionString) ?? AppSemanticVersion(raw: "1.0.0")!
+        AppSemanticVersion(raw: currentVersionString) ?? AppSemanticVersion(raw: "1.0.1")!
     }
 
     init() {

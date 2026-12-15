@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-16
+
+### Fixed
+- **Streamlined Screen Recording Permission Flow**:
+  - Stopped auto-opening the Preferences window when Screen Recording permission is missing, letting the native macOS system permission dialog handle authorization directly without redundant popups.
+  - Removed the "First-Time Setup: Enable Screen Recording" onboarding card from Quick Start and the top permission banner across Preferences tabs (permission status and System Settings shortcut remain available in Preferences → General and the menu bar).
+
 ## [1.0.0] - 2026-12-16
 
 ### Added

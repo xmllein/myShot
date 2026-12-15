@@ -225,7 +225,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             historyStore: historyStore,
             updateChecker: updateChecker,
             onOpenScreenPermission: { [weak self] in self?.openScreenPermissionSettings() },
-            onRelaunch: { [weak self] in self?.relaunchApp() },
             onCheckForUpdates: { [weak self] in
                 guard let self else { return }
                 self.updateChecker.checkForUpdates(manual: true)
@@ -460,15 +459,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.terminate(nil)
     }
 
-    private func relaunchApp() {
-        let appPath = Bundle.main.bundleURL.path
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/bin/sh")
-        task.arguments = ["-c", "sleep 0.25 && open \"\(appPath)\""]
-        try? task.run()
-        exit(0)
-    }
-
     // MARK: - Core Capture / Pin / Countdown Flows
 
     private func ensurePermissionOrPrompt() -> Bool {
@@ -479,7 +469,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         configStore.hasScreenPermission = false
         configStore.statusMessage = L10n.t("缺少录屏权限，请授权后重启 myShot", "Screen Recording permission required — grant access and relaunch myShot")
         ScreenCaptureService.requestPermission()
-        openPreferences()
         return false
     }
 

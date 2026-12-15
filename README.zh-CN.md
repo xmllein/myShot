@@ -216,10 +216,13 @@ myShot/
 ### v0.3.1 — 截图与标注交互打磨
 - [x] 修复切换至任意标注工具后，选区内双击复制 / 贴图 / 保存不生效的问题
 
-### v1.0.0 — 正式版与自动化生态 *（当前版本）*
+### v1.0.0 — 正式版与自动化生态
 - [x] Apple Developer ID 正式签名与公证（Hardened Runtime + `notarytool` + `stapler`，免除 Gatekeeper 首次拦截提示）
 - [x] 可选的应用内新版本检测（基于 GitHub Releases，默认关闭、不主动联网）
 - [x] URL Scheme（`myshot://`）、macOS 快捷指令（`AppIntents` Shortcuts）与 Raycast Script Commands（`integrations/raycast/`）联动支持
+
+### v1.0.1 — 权限体验优化 *（当前版本）*
+- [x] 优化首次录屏权限交互：直接交由 macOS 原生系统弹窗引导，不再额外弹出偏好设置窗口，并移除「快速上手」与偏好设置顶部重复的首次使用权限横幅
 
 > 如果你有想要的功能或改进建议，欢迎提交 [GitHub Issue](https://github.com/xmllein/myShot/issues) 一起参与规划。
 

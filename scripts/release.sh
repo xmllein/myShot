@@ -3,9 +3,9 @@ set -euo pipefail
 
 # Build, bundle, sign, notarize, and package myShot for macOS GitHub Releases (.dmg + .zip + SHA256SUMS)
 # Usage:
-#   ./scripts/release.sh v1.0.0
-#   MYSHOT_ARCH=arm64 ./scripts/release.sh v1.0.0
-#   MYSHOT_ARCH=universal MYSHOT_CLEAN_DIST=0 ./scripts/release.sh v1.0.0
+#   ./scripts/release.sh v1.0.1
+#   MYSHOT_ARCH=arm64 ./scripts/release.sh v1.0.1
+#   MYSHOT_ARCH=universal MYSHOT_CLEAN_DIST=0 ./scripts/release.sh v1.0.1
 #
 # Developer ID Signing & Notarization (optional, enabled via env vars):
 #   MYSHOT_CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
@@ -21,7 +21,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="myShot"
 BUNDLE_ID="io.myshot.app"
-RAW_VERSION="${1:-${MYSHOT_VERSION:-v1.0.0}}"
+RAW_VERSION="${1:-${MYSHOT_VERSION:-v1.0.1}}"
 VERSION="${RAW_VERSION#v}"
 ARCH_MODE="${MYSHOT_ARCH:-universal}"
 CLEAN_DIST="${MYSHOT_CLEAN_DIST:-1}"
