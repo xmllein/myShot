@@ -587,6 +587,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case let .copyColor(colorStr):
             ClipboardService.copyText(colorStr)
             configStore.statusMessage = L10n.t("已复制色值 \(colorStr)", "Copied color \(colorStr)")
+        case let .copyBarcode(payload):
+            ClipboardService.copyText(payload)
+            configStore.statusMessage = L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode payload")
+        case let .openBarcodeURL(url):
+            NSWorkspace.shared.open(url)
+            configStore.statusMessage = L10n.t("已打开链接：\(url.absoluteString)", "Opened link: \(url.absoluteString)")
         }
     }
 

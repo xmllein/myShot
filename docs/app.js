@@ -7,7 +7,7 @@
 const SITE_CONFIG = {
   githubOwner: 'xmllein',
   githubRepo: 'myShot',
-  fallbackVersion: 'v0.2.0',
+  fallbackVersion: 'v0.3.0',
 };
 
 const I18N = {
@@ -19,6 +19,8 @@ const I18N = {
     'nav.opensource': '开源与隐私',
     'nav.download': '下载',
     'nav.getApp': '免费下载',
+    'nav.menu': '菜单',
+    'nav.menuAria': '打开导航菜单',
 
     'hero.pill': '100% 原生 Swift 构建 · macOS 13+ · MIT / Apache-2.0 双协议开源',
     'hero.titleLine1': '为 macOS 而生的',
@@ -47,21 +49,21 @@ const I18N = {
     'feat.capture.desc':
       '基于 ScreenCaptureKit 并发捕获所有外接显示器，完整保留各屏独立 DPI 缩放。支持悬停自动吸附窗口、⇧+点击多窗口组合、复现上次选区与延时倒计时 HUD。',
     'feat.capture.tag': '倒计时 HUD',
-    'feat.annotate.title': '矢量标注与 GPU 马赛克',
+    'feat.annotate.title': '矢量标注与本地智能打码',
     'feat.annotate.desc':
-      '矩形、椭圆、箭头、画笔、GPU CoreImage 马赛克、高亮、原生中文输入法文字与自动递增序号；滚轮实时调节粗细与字号，完整撤销/重做。',
-    'feat.pin.title': '置顶悬浮贴图',
+      '矩形、椭圆、箭头、画笔、GPU CoreImage 马赛克、高亮、原生中文输入法文字与序号；支持二次选中编辑与一键智能打码（I）自动模糊邮箱、手机号与 Token。',
+    'feat.pin.title': '置顶贴图与像素走查',
     'feat.pin.desc':
-      '无边框 NSPanel 悬浮于所有桌面（Spaces）与全屏应用之上。滚轮 25%–400% 无级缩放，⌘+滚轮调透明度，双击或 Esc 秒关。',
+      '无边框 NSPanel 跨桌面/全屏置顶；支持直接矢量标注（A）、半透明 UI 对比模式（C）、16px 对齐网格（G）、1px 微调、鼠标穿透与 25%–400% 缩放。',
     'feat.scroll.title': '滚动长截图',
     'feat.scroll.desc':
       '实时纵向重叠检测拼接引擎与侧边实时预览条。无需权限即可手动滑动拼接，也支持开启辅助功能后的自动滚轮。',
-    'feat.record.title': '区域录屏与 GIF',
+    'feat.record.title': '进阶录屏与 GIF',
     'feat.record.desc':
-      '先设置、后录制：支持 MP4 / MOV / GIF、15/30/60 fps、系统内音与光标开关，3 秒倒计时 HUD 与紧凑暂停/停止条。',
-    'feat.ocr.title': '离线 Apple Vision OCR',
+      '先设置后录制：支持 MP4 / MOV / GIF、15/30/60 fps、麦克风 + 系统内音双轨混音、摄像头画中画（PiP）与按键/鼠标点击高亮提示。',
+    'feat.ocr.title': '离线 OCR 与二维码识别',
     'feat.ocr.desc':
-      '本地高精度中英文识别，提供可编辑校对结果窗、可逆「合并换行」与一键复制，绝不上传任何图片到云端。',
+      'Apple Vision 本地高精度中英文识字（可编辑校对窗、可逆合并换行），并在截图浮层内自动识别二维码 / 条形码，一键复制或打开链接。',
     'feat.picker.title': '像素放大镜、精准取色与原生双语',
     'feat.picker.desc':
       '十字准星配合像素级放大镜实时读取坐标、RGB 与 HEX；未框选时单键复制 #HEX、纯 HEX 或 rgb(...)。应用内置简体中文 / English 实时切换与快速上手引导。',
@@ -145,6 +147,8 @@ const I18N = {
     'nav.opensource': 'Open Source',
     'nav.download': 'Download',
     'nav.getApp': 'Download',
+    'nav.menu': 'Menu',
+    'nav.menuAria': 'Toggle navigation menu',
 
     'hero.pill': '100% Native Swift · macOS 13+ · MIT / Apache-2.0 Dual-Licensed',
     'hero.titleLine1': 'Built purely for macOS.',
@@ -173,21 +177,21 @@ const I18N = {
     'feat.capture.desc':
       'Concurrent ScreenCaptureKit display capture preserving per-screen DPI. Features auto window snapping, ⇧+Click multi-window composition, last-area replay, and a countdown HUD.',
     'feat.capture.tag': 'Countdown HUD',
-    'feat.annotate.title': 'Vector Annotations & GPU Mosaic',
+    'feat.annotate.title': 'Vector Annotations & Smart Redaction',
     'feat.annotate.desc':
-      'Rectangles, ellipses, arrows, freehand, CoreImage GPU mosaic, highlights, native CJK IME text, and auto-incrementing step counters with live scroll-wheel sizing and Undo/Redo.',
-    'feat.pin.title': 'Floating Pin Windows',
+      'Editable shapes, arrows, GPU CoreImage mosaic, highlights, CJK IME text, and step counters — plus 1-click Local Smart Auto-Redaction (I) for emails, phones, and API tokens.',
+    'feat.pin.title': 'Floating Pins & UI Compare',
     'feat.pin.desc':
-      'Borderless NSPanel pins float above all macOS Spaces and full-screen apps. Zoom 25%–400% via scroll wheel, adjust opacity with ⌘+Scroll, and dismiss with double-click or Esc.',
+      'Borderless NSPanel pins float above all Spaces and full-screen apps with direct annotation (A), translucent UI Compare Mode (C), 16px grid (G), 1px nudging, and click-through.',
     'feat.scroll.title': 'Scrolling Long Capture',
     'feat.scroll.desc':
       'Live vertical overlap stitching engine with a real-time preview strip. Scroll manually with trackpad/wheel out of the box, or enable optional Auto-Scroll.',
-    'feat.record.title': 'Screen Recording & GIF',
+    'feat.record.title': 'Pro Screen Recording & GIF',
     'feat.record.desc':
-      'Configure before recording: choose MP4, MOV, or GIF, 15/30/60 fps, system audio, and cursor visibility, followed by a 3-second countdown HUD and compact pause/stop pill.',
-    'feat.ocr.title': 'Offline Apple Vision OCR',
+      'Configure before recording: MP4, MOV, or GIF at 15/30/60 fps with Mic + System Audio dual-track mixing, Camera PiP webcam overlay, and keystroke & mouse click highlights.',
+    'feat.ocr.title': 'Offline OCR & QR / Barcode',
     'feat.ocr.desc':
-      'Accurate on-device Chinese & English recognition with an editable proofread window, reversible line-merging, and one-click copy. Nothing leaves your Mac.',
+      'On-device Apple Vision Chinese & English OCR with editable results, plus instant QR / barcode scanning in the capture overlay with 1-click copy or URL launch.',
     'feat.picker.title': 'Pixel Loupe, Color Picker & Bilingual UI',
     'feat.picker.desc':
       'Precision crosshair and zoomed loupe display live coordinates, RGB, and HEX; copy #HEX, raw HEX, or rgb(...) with a single key. Built-in English & Simplified Chinese UI.',
@@ -289,6 +293,14 @@ function applyLanguage(lang) {
     const text = I18N[lang][key];
     if (text !== undefined) {
       el.textContent = text;
+    }
+  });
+
+  document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+    const key = el.getAttribute('data-i18n-aria');
+    const text = I18N[lang][key];
+    if (text !== undefined) {
+      el.setAttribute('aria-label', text);
     }
   });
 
@@ -473,6 +485,7 @@ function initScrollFallbacks() {
   if (!prefersMotion || supportsSDA) return;
 
   // Fallback for parallax layers using IntersectionObserver + passive scroll listener
+  const narrowMedia = matchMedia('(max-width: 980px)');
   const wrappers = document.querySelectorAll('[data-parallax-wrapper]');
   wrappers.forEach((wrapper) => {
     const layers = wrapper.querySelectorAll('.parallax-layer');
@@ -480,6 +493,12 @@ function initScrollFallbacks() {
 
     const updateParallax = () => {
       rafId = 0;
+      if (narrowMedia.matches) {
+        layers.forEach((layer) => {
+          layer.style.transform = '';
+        });
+        return;
+      }
       const rect = wrapper.getBoundingClientRect();
       const vh = window.innerHeight;
       const progress = Math.min(1, Math.max(0, (vh - rect.top) / (vh + rect.height)));
@@ -531,6 +550,94 @@ function initScrollFallbacks() {
 }
 
 /* ==========================================================================
+   5. Responsive Navigation (Native Popover + Graceful Fallback)
+   ========================================================================== */
+function initResponsiveNav() {
+  const header = document.querySelector('.site-header');
+  const toggleBtn = document.getElementById('menu-toggle');
+  const menu = document.getElementById('site-menu');
+  if (!header || !toggleBtn || !menu) return;
+
+  const supportsPopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+  const wideMedia = matchMedia('(min-width: 981px)');
+
+  const setExpanded = (isOpen) => {
+    toggleBtn.setAttribute('aria-expanded', String(isOpen));
+    toggleBtn.classList.toggle('is-open', isOpen);
+  };
+
+  const closeMenu = () => {
+    if (supportsPopover && menu.hasAttribute('popover')) {
+      try {
+        if (menu.matches(':popover-open')) menu.hidePopover();
+      } catch {
+        // Ignore if popover is not open
+      }
+    } else {
+      menu.classList.remove(':popover-open');
+    }
+    setExpanded(false);
+  };
+
+  const syncLayout = () => {
+    const isWide = wideMedia.matches;
+    header.classList.toggle('is-wide', isWide);
+
+    if (isWide) {
+      closeMenu();
+      menu.removeAttribute('popover');
+    } else {
+      menu.setAttribute('popover', 'auto');
+    }
+  };
+
+  if (supportsPopover) {
+    menu.addEventListener('toggle', (event) => {
+      setExpanded(event.newState === 'open');
+    });
+  } else {
+    // Lightweight fallback for older browsers without native Popover API
+    toggleBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const willOpen = !menu.classList.contains(':popover-open');
+      menu.classList.toggle(':popover-open', willOpen);
+      setExpanded(willOpen);
+    });
+
+    document.addEventListener('click', (event) => {
+      if (
+        menu.classList.contains(':popover-open') &&
+        !menu.contains(event.target) &&
+        !toggleBtn.contains(event.target)
+      ) {
+        closeMenu();
+      }
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && menu.classList.contains(':popover-open')) {
+        closeMenu();
+        toggleBtn.focus();
+      }
+    });
+  }
+
+  // Close mobile menu after selecting any navigation link
+  menu.querySelectorAll('a').forEach((link) => {
+    link.addEventListener('click', () => {
+      if (!wideMedia.matches) closeMenu();
+    });
+  });
+
+  syncLayout();
+  if (typeof wideMedia.addEventListener === 'function') {
+    wideMedia.addEventListener('change', syncLayout);
+  } else {
+    wideMedia.addListener(syncLayout);
+  }
+}
+
+/* ==========================================================================
    Bootstrap
    ========================================================================== */
 document.addEventListener('DOMContentLoaded', () => {
@@ -540,6 +647,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btn.addEventListener('click', () => applyLanguage(btn.dataset.lang));
   });
 
+  initResponsiveNav();
   initGitHubLinks();
   initInteractiveWidgets();
   initScrollFallbacks();

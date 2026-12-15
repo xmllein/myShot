@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>myShot — 原生、极速、本地优先的 macOS 截图与录屏工具</title>
   <meta name="description" content="100% 原生 Swift 构建的开源 macOS 截图、矢量标注、置顶贴图、滚动长截图、离线 OCR 与录屏工具。仅 1–3 MB，零遥测、零云端上传。" />
   <meta name="theme-color" content="#06070b" />
@@ -32,15 +32,49 @@
       <a href="#top" class="brand" aria-label="myShot Home">
         <img src="./app-icon.png" alt="" width="32" height="32" class="brand-icon" />
         <span class="brand-name">myShot</span>
-        <span class="brand-badge" id="nav-version-badge">v0.2.0</span>
+        <span class="brand-badge" id="nav-version-badge">v0.3.0</span>
       </a>
 
-      <nav class="nav-links" aria-label="Primary Navigation">
-        <a href="#features" data-i18n="nav.features">核心功能</a>
-        <a href="#beautify" data-i18n="nav.beautify">带壳美化</a>
-        <a href="#shortcuts" data-i18n="nav.shortcuts">快捷键流</a>
-        <a href="#opensource" data-i18n="nav.opensource">开源与隐私</a>
-        <a href="#download" data-i18n="nav.download">下载</a>
+      <nav class="site-nav" aria-label="Primary Navigation">
+        <button
+          type="button"
+          class="menu-toggle"
+          id="menu-toggle"
+          popovertarget="site-menu"
+          popovertargetaction="toggle"
+          aria-controls="site-menu"
+          aria-expanded="false"
+          aria-label="打开导航菜单"
+          data-i18n-aria="nav.menuAria"
+        >
+          <svg class="icon-menu" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+          <svg class="icon-close" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="6" y1="6" x2="18" y2="18" />
+            <line x1="18" y1="6" x2="6" y2="18" />
+          </svg>
+          <span class="menu-toggle-label" data-i18n="nav.menu">菜单</span>
+        </button>
+
+        <ul id="site-menu" class="site-menu nav-links" popover="auto">
+          <li><a href="#features" data-i18n="nav.features">核心功能</a></li>
+          <li><a href="#beautify" data-i18n="nav.beautify">带壳美化</a></li>
+          <li><a href="#shortcuts" data-i18n="nav.shortcuts">快捷键流</a></li>
+          <li><a href="#opensource" data-i18n="nav.opensource">开源与隐私</a></li>
+          <li><a href="#download" data-i18n="nav.download">下载</a></li>
+          <li class="mobile-menu-actions">
+            <a href="#download" class="btn btn-sm btn-ghost js-github-repo" target="_blank" rel="noopener noreferrer">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+              </svg>
+              <span>GitHub</span>
+            </a>
+            <a href="#download" class="btn btn-sm btn-primary" data-i18n="nav.getApp">免费下载</a>
+          </li>
+        </ul>
       </nav>
 
       <div class="nav-actions">
@@ -48,13 +82,13 @@
           <button type="button" class="lang-btn active" data-lang="zh-CN" aria-pressed="true">中文</button>
           <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
         </div>
-        <a href="#download" class="btn btn-sm btn-ghost js-github-repo" target="_blank" rel="noopener noreferrer" aria-label="GitHub Repository">
+        <a href="#download" class="btn btn-sm btn-ghost nav-desktop-action js-github-repo" target="_blank" rel="noopener noreferrer" aria-label="GitHub Repository">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
           </svg>
           <span>GitHub</span>
         </a>
-        <a href="#download" class="btn btn-sm btn-primary" data-i18n="nav.getApp">免费下载</a>
+        <a href="#download" class="btn btn-sm btn-primary nav-desktop-action" data-i18n="nav.getApp">免费下载</a>
       </div>
     </div>
   </header>
@@ -190,39 +224,42 @@
             </div>
           </div>
 
-          <!-- Layer 2: Floating Parallax Card - Pixel Loupe & Color Picker -->
-          <div class="parallax-layer float-card card-loupe" data-parallax-depth="0.28">
-            <div class="loupe-ring">
-              <div class="loupe-grid"></div>
-              <div class="loupe-crosshair"></div>
+          <!-- Floating Parallax Cards (stacked as responsive grid on mobile) -->
+          <div class="stage-cards">
+            <!-- Layer 2: Floating Parallax Card - Pixel Loupe & Color Picker -->
+            <div class="parallax-layer float-card card-loupe" data-parallax-depth="0.28">
+              <div class="loupe-ring">
+                <div class="loupe-grid"></div>
+                <div class="loupe-crosshair"></div>
+              </div>
+              <div class="loupe-meta">
+                <div class="loupe-hex"><span class="swatch"></span>#6366F1</div>
+                <div class="loupe-rgb">RGB(99, 102, 241) · <kbd>H</kbd></div>
+              </div>
             </div>
-            <div class="loupe-meta">
-              <div class="loupe-hex"><span class="swatch"></span>#6366F1</div>
-              <div class="loupe-rgb">RGB(99, 102, 241) · <kbd>H</kbd></div>
-            </div>
-          </div>
 
-          <!-- Layer 3: Floating Parallax Card - Offline Vision OCR -->
-          <div class="parallax-layer float-card card-ocr" data-parallax-depth="0.38">
-            <div class="float-card-head">
-              <span class="chip-dot green"></span>
-              <span data-i18n="stage.ocrTitle">Apple Vision 离线 OCR</span>
-              <kbd>⌥ O</kbd>
+            <!-- Layer 3: Floating Parallax Card - Offline Vision OCR -->
+            <div class="parallax-layer float-card card-ocr" data-parallax-depth="0.38">
+              <div class="float-card-head">
+                <span class="chip-dot green"></span>
+                <span data-i18n="stage.ocrTitle">Apple Vision 离线 OCR</span>
+                <kbd>⌥ O</kbd>
+              </div>
+              <p class="float-card-body" data-i18n="stage.ocrBody">中英文高精度本地识字，支持可逆合并换行与一键复制。</p>
             </div>
-            <p class="float-card-body" data-i18n="stage.ocrBody">中英文高精度本地识字，支持可逆合并换行与一键复制。</p>
-          </div>
 
-          <!-- Layer 4: Floating Parallax Card - Floating Pin Window -->
-          <div class="parallax-layer float-card card-pin" data-parallax-depth="0.22">
-            <div class="float-card-head">
-              <span class="chip-dot blue"></span>
-              <span data-i18n="stage.pinTitle">置顶悬浮贴图</span>
-              <kbd>⌥ S</kbd>
-            </div>
-            <div class="pin-opacity-bar">
-              <span data-i18n="stage.opacity">透明度</span>
-              <div class="slider-track"><div class="slider-fill"></div></div>
-              <span>85%</span>
+            <!-- Layer 4: Floating Parallax Card - Floating Pin Window -->
+            <div class="parallax-layer float-card card-pin" data-parallax-depth="0.22">
+              <div class="float-card-head">
+                <span class="chip-dot blue"></span>
+                <span data-i18n="stage.pinTitle">置顶悬浮贴图</span>
+                <kbd>⌥ S</kbd>
+              </div>
+              <div class="pin-opacity-bar">
+                <span data-i18n="stage.opacity">透明度</span>
+                <div class="slider-track"><div class="slider-fill"></div></div>
+                <span>85%</span>
+              </div>
             </div>
           </div>
         </div>

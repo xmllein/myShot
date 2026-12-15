@@ -33,12 +33,12 @@
 | Category | Capabilities |
 | :--- | :--- |
 | **Multi-Monitor Retina Capture** | Concurrent `ScreenCaptureKit` display capture with per-screen DPI preservation, automatic window snapping, multi-window `⇧+Click` composition, last-area replay, cursor-window capture, and delayed countdown HUD. |
-| **Vector Annotations & GPU Mosaic** | Rectangle, Ellipse, Arrow, Freehand, GPU `CoreImage` Mosaic, Highlight, native CJK IME Text, and auto-incrementing Step Counters, with Undo/Redo and live scroll-wheel sizing. |
+| **Vector Annotations & Smart Redaction** | Editable Rectangle, Ellipse, Arrow, Freehand, GPU `CoreImage` Mosaic, Highlight, native CJK IME Text, and Step Counters, plus 1-click **Local Smart Auto-Redaction (`I`)** for emails, phones, tokens, and IDs. |
 | **Beautify & Device Frames** | 10 high-DPI vector hardware mockups (`MacBook Air 13"`, `MacBook Air M2`, `MacBook Pro 14"/16"`, `iMac 24"`, `Studio Display`, `iPhone 16 Pro`, `iPad Pro`, `macOS Window`, `Gradient Only`), transparent PNG or curated gradient backdrops, 1-click clipboard framing, and dedicated "Try Now" flow. |
-| **Floating Pin Windows** | Borderless `NSPanel` pins floating above all macOS Spaces and full-screen apps, with scroll-wheel zoom (25%–400%), `⌘+Scroll` or hover opacity slider, right-click copy/reset, and double-click/`Esc` dismiss. |
+| **Floating Pin Windows** | Borderless `NSPanel` pins floating above all macOS Spaces and full-screen apps, with direct vector annotation (`A`), translucent **UI Compare Mode (`C`)** with 16px alignment grid (`G`), 1px/10px arrow nudging, click-through, zoom (25%–400%), and opacity controls. |
 | **Scrolling Long Capture** | Live vertical stitching engine with real-time preview strip, manual trackpad/wheel scrolling, and optional Auto-Scroll (via Accessibility). |
-| **Screen Recording & GIF** | Pre-recording floating setup bar (`MP4` / `MOV` / `GIF`, 15/30/60 fps, system audio, cursor toggle) with a 3-second countdown HUD and compact pause/stop pill. |
-| **Offline OCR (Apple Vision)** | On-device Chinese & English text extraction with an editable result window, reversible line-merging, and one-click copy. |
+| **Pro Screen Recording & GIF** | Pre-recording floating setup bar (`MP4` / `MOV` / `GIF`, 15/30/60 fps) with **Mic + System Audio dual-track mixing**, **Camera Picture-in-Picture (PiP)** overlay, **Keystroke & Mouse Click highlights**, 3-second countdown HUD, and compact pause/stop pill. |
+| **Offline OCR & QR / Barcode** | On-device Apple Vision Chinese & English text extraction (editable result window, reversible line-merging) plus instant **QR / Barcode detection** in the capture overlay with 1-click copy or URL open. |
 | **Pixel Color Picker** | Crosshair + zoomed pixel loupe with single-key `#HEX`, raw `HEX`, and CSS `rgb(...)` copy before dragging a selection. |
 
 ---
@@ -67,6 +67,7 @@
 | **Annotations** | Select / Edit / Delete drawn annotations | `V` / `Delete` |
 | **Annotations** | Rect / Ellipse / Arrow / Freehand | `R` / `E` / `A` / `P` |
 | **Annotations** | Mosaic / Highlight / Text / Counter | `M` / `H` / `X` / `N` |
+| **Annotations** | Local Smart Auto-Redaction (auto-blur PII/tokens) | `I` |
 | **Annotations** | Adjust stroke / font / mosaic size | Scroll Wheel / Two-Finger Scroll |
 | **Annotations** | Undo / Redo | `⌘ Z` / `⌘ ⇧ Z` |
 | **Actions** | Copy / Save / Pin / Cancel | `Enter` / `Space` (or `⌘ S`) / `T` / `Esc` |
@@ -78,6 +79,9 @@
 | :--- | :--- |
 | Zoom (25%–400%) | Scroll Wheel / Trackpad |
 | Adjust Opacity | `⌘ + Scroll` or hover top bar |
+| Direct Vector Annotation | `A` (with `⌘ Z` / `⌘ ⇧ Z` Undo/Redo) |
+| Translucent UI Compare Mode / Alignment Grid | `C` / `G` (presets 30%/50%/70% + click-through) |
+| Pixel Nudging (1px / 10px) | `← ↑ → ↓` / `⇧ + Arrows` |
 | Reset 1:1 / Copy Image | Right-Click menu |
 | Close Pin | Double-Click or `Esc` |
 
@@ -124,7 +128,9 @@ The script compiles `myshot`, bundles `myShot.app` under `.build/<config>/myShot
 1. **Screen & System Audio Recording** *(Required)*:
    Open **System Settings → Privacy & Security → Screen & System Audio Recording**, enable **myShot**, and relaunch the app. You can check and trigger this directly from **Preferences → Quick Start**.
 2. **Accessibility** *(Optional)*:
-   Only required if you use **Auto-Scroll** during Scrolling Capture. Manual scrolling works without Accessibility permission.
+   Only required if you use **Auto-Scroll** during Scrolling Capture or **Keystroke Highlights** during Screen Recording. Manual scrolling works without Accessibility permission.
+3. **Microphone & Camera** *(Optional)*:
+   Only required if you enable **Microphone + System Audio Mixing** or the **Camera Picture-in-Picture (PiP)** overlay during Screen Recording.
 
 ---
 
@@ -148,15 +154,18 @@ myShot/
     │   ├── OverlayToolbarView.swift     # Floating frosted annotation & action toolbar
     │   ├── ScrollCaptureController.swift# Scrolling capture overlay & live preview strip
     │   ├── RecordSessionController.swift# Pre-record setup bar & active recording pill
+    │   ├── RecordOverlays.swift         # Camera PiP, click ripple & keystroke HUD overlays
     │   └── OCRResultWindow.swift        # Editable Apple Vision OCR result window
     ├── Pin/
-    │   ├── PinWindowController.swift    # Floating borderless pin window & opacity bar
+    │   ├── PinWindowController.swift    # Floating pin window, direct annotation & UI compare
     │   └── CountdownHUDWindow.swift     # Translucent countdown HUD
     ├── Services/
     │   ├── ScreenCaptureService.swift   # ScreenCaptureKit display & window enumeration
-    │   ├── ScreenRecorderService.swift  # Hardware-accelerated MP4/MOV/GIF recorder
+    │   ├── ScreenRecorderService.swift  # Hardware MP4/MOV/GIF recorder & DualAudioMixer
     │   ├── ScrollStitchEngine.swift     # Vertical image overlap & stitching engine
     │   ├── OCRService.swift             # On-device Apple Vision text recognition
+    │   ├── BarcodeService.swift         # Offline Apple Vision QR / barcode scanner
+    │   ├── SmartRedactService.swift     # Local PII / token auto-redaction engine
     │   ├── HotkeyManager.swift          # Carbon global hotkey registration
     │   └── ClipboardService.swift       # Retina-aware clipboard & file export
     └── Settings/
@@ -178,17 +187,17 @@ Configuration is stored locally at:
 - [x] Floating pin windows, scrolling long capture, MP4/MOV/GIF screen recording, offline Apple Vision OCR & pixel color picker
 - [x] Automated GitHub Releases with dedicated **Apple Silicon (`arm64`)** and **Universal** macOS packages
 
-### v0.2.0 — Productivity & Editing *(Current Release)*
+### v0.2.0 — Productivity & Editing
 - [x] Local screenshot history gallery (instant search, re-edit, re-pin, quick cleanup)
 - [x] Selectable & editable vector annotations (move, resize, and restyle placed shapes/text)
 - [x] Custom filename templates & optional local watermark presets
 - [x] Homebrew Cask distribution (`brew install --cask myshot`)
 
-### v0.3.0 — Pro Recording & Smart Local Tools
-- [ ] Microphone + system audio mixing, webcam overlay, and keystroke/click visualizer for recordings
-- [ ] On-device QR code / barcode scanning in capture overlay
-- [ ] Local smart redaction (one-click auto-blur for emails, phone numbers, and tokens)
-- [ ] Direct annotation & pixel-diff overlay mode on floating Pin windows
+### v0.3.0 — Pro Recording & Smart Local Tools *(Current Release)*
+- [x] Microphone + system audio mixing, webcam overlay, and keystroke/click visualizer for recordings
+- [x] On-device QR code / barcode scanning in capture overlay
+- [x] Local smart redaction (one-click auto-blur for emails, phone numbers, and tokens)
+- [x] Direct annotation & pixel-diff overlay mode on floating Pin windows
 
 ### v1.0.0 — Ecosystem & Automation
 - [ ] Apple Developer ID code signing & notarization (zero Gatekeeper warnings)

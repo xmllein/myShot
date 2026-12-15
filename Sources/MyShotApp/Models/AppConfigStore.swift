@@ -334,6 +334,10 @@ struct AppConfigModel: Codable, Equatable {
     var record_format: RecordFormat = .mp4
     var record_fps: Int = 30
     var record_system_audio: Bool = true
+    var record_microphone: Bool = false
+    var record_mic_device_uid: String? = nil
+    var record_camera_pip: Bool = false
+    var record_input_highlights: Bool = false
     var delay_seconds: UInt32 = 3
     var preset_width: UInt32 = 400
     var preset_height: UInt32 = 300
@@ -379,6 +383,10 @@ struct AppConfigModel: Codable, Equatable {
         record_format = (try? c.decode(RecordFormat.self, forKey: .record_format)) ?? def.record_format
         record_fps = (try? c.decode(Int.self, forKey: .record_fps)) ?? def.record_fps
         record_system_audio = (try? c.decode(Bool.self, forKey: .record_system_audio)) ?? def.record_system_audio
+        record_microphone = (try? c.decode(Bool.self, forKey: .record_microphone)) ?? def.record_microphone
+        record_mic_device_uid = (try? c.decodeIfPresent(String.self, forKey: .record_mic_device_uid)) ?? def.record_mic_device_uid
+        record_camera_pip = (try? c.decode(Bool.self, forKey: .record_camera_pip)) ?? def.record_camera_pip
+        record_input_highlights = (try? c.decode(Bool.self, forKey: .record_input_highlights)) ?? def.record_input_highlights
         delay_seconds = (try? c.decode(UInt32.self, forKey: .delay_seconds)) ?? def.delay_seconds
         preset_width = (try? c.decode(UInt32.self, forKey: .preset_width)) ?? def.preset_width
         preset_height = (try? c.decode(UInt32.self, forKey: .preset_height)) ?? def.preset_height

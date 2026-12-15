@@ -1,30 +1,192 @@
 import AppKit
 import CoreGraphics
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+}
+
+private final class PinAccessoryPanel: NSPanel {
+    var onForwardKeyDown: ((NSEvent) -> Bool)?
+    override var canBecomeKey: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        if onForwardKeyDown?(event) == true {
+            return
+        }
+        super.keyDown(with: event)
+    }
 }
 
 final class PinControlState: ObservableObject {
     @Published var opacity: Double
     @Published var zoomPercent: Int = 100
     @Published var isHovered: Bool = false
+    @Published var isCompactWidth: Bool = false
+
+    // Direct Annotation Mode
+    @Published var isAnnotating: Bool = false
+    @Published var activeTool: AnnotationToolKind = .arrow
+    @Published var selectedColor: FfiRgbaColor = .red
+    @Published var strokeWidth: Float = 3.0
+    @Published var canUndo: Bool = false
+    @Published var canRedo: Bool = false
+    @Published var annotationCount: Int = 0
+
+    // Translucent UI Comparison Mode
+    @Published var isCompareMode: Bool = false
+    @Published var isClickThrough: Bool = false
+    @Published var showPixelGrid: Bool = false
+    @Published var hoverImagePixel: CGPoint? = nil
+
+    var savedOpacityBeforeCompare: Double
 
     init(opacity: Double) {
         self.opacity = opacity
+        self.savedOpacityBeforeCompare = opacity
     }
 }
+
+// MARK: - Top Hover Bar (Shown on Pin Hover)
 
 struct PinHoverBarView: View {
     @ObservedObject var state: PinControlState
     let onOpacityChange: (Double) -> Void
+    let onToggleAnnotate: () -> Void
+    let onToggleCompare: () -> Void
+    let onCopy: () -> Void
 
     var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onToggleAnnotate) {
+                Image(systemName: state.isAnnotating ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                    .font(.system(size: 13))
+                    .frame(width: 22, height: 22)
+                    .background(state.isAnnotating ? Color.accentColor : Color.clear, in: Circle())
+                    .foregroundStyle(state.isAnnotating ? .white : .primary)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("直接标注贴图 (A)", "Annotate Pin Directly (A)"))
+
+            Button(action: onToggleCompare) {
+                Image(systemName: "square.on.square.intersection.dashed")
+                    .font(.system(size: 12))
+                    .frame(width: 22, height: 22)
+                    .background(state.isCompareMode ? Color.cyan : Color.clear, in: Circle())
+                    .foregroundStyle(state.isCompareMode ? .white : .primary)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("半透明 UI 像素对比模式 (C)", "Translucent UI Pixel Compare Mode (C)"))
+
+            if !state.isCompactWidth {
+                Divider().frame(height: 14)
+
+                Image(systemName: "circle.lefthalf.filled")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Slider(
+                    value: Binding(
+                        get: { state.opacity },
+                        set: { newVal in
+                            state.opacity = newVal
+                            onOpacityChange(newVal)
+                        }
+                    ),
+                    in: 0.15...1.0
+                )
+                .controlSize(.mini)
+                .frame(width: 68)
+
+                Text("\(state.zoomPercent)%")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 34, alignment: .trailing)
+            }
+
+            Button(action: onCopy) {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 11))
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("复制贴图（含标注）(⌘C)", "Copy Image with Annotations (⌘C)"))
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+        .shadow(color: .black.opacity(0.24), radius: 8, y: 3)
+        .opacity(state.isHovered && !state.isClickThrough ? 1.0 : 0.0)
+        .animation(.easeInOut(duration: 0.14), value: state.isHovered)
+    }
+}
+
+// MARK: - Detached Floating Accessory Bar (Annotation Tools & UI Compare Controls)
+
+struct PinAccessoryBarView: View {
+    @ObservedObject var state: PinControlState
+    let onOpacityChange: (Double) -> Void
+    let onToggleClickThrough: () -> Void
+    let onTogglePixelGrid: () -> Void
+    let onExitCompare: () -> Void
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+    let onClearAnnotations: () -> Void
+    let onCopy: () -> Void
+    let onSave: () -> Void
+    let onDoneAnnotating: () -> Void
+
+    private let pinTools: [(AnnotationToolKind, String, String)] = [
+        (.rect, "square", L10n.t("矩形", "Rectangle")),
+        (.ellipse, "circle", L10n.t("椭圆", "Ellipse")),
+        (.arrow, "arrow.up.right", L10n.t("箭头", "Arrow")),
+        (.freehand, "pencil.tip", L10n.t("画笔", "Pen")),
+        (.mosaic, "checkerboard.rectangle", L10n.t("马赛克", "Mosaic")),
+        (.highlight, "highlighter", L10n.t("高亮", "Highlight")),
+        (.text, "textformat", L10n.t("文字", "Text"))
+    ]
+
+    private let colors: [FfiRgbaColor] = [.red, .orange, .yellow, .green, .cyan, .blue, .white]
+
+    var body: some View {
+        VStack(spacing: 5) {
+            if state.isCompareMode {
+                compareBar
+            }
+            if state.isAnnotating {
+                annotationBar
+            }
+        }
+    }
+
+    private var compareBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: "circle.lefthalf.filled")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+            Image(systemName: "square.on.square.intersection.dashed")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.cyan)
+
+            Text(L10n.t("对比", "Compare"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+
+            ForEach([0.3, 0.5, 0.7], id: \.self) { preset in
+                let isCurrent = abs(state.opacity - preset) < 0.04
+                Button {
+                    state.opacity = preset
+                    onOpacityChange(preset)
+                } label: {
+                    Text("\(Int(preset * 100))%")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(isCurrent ? Color.cyan : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+
             Slider(
                 value: Binding(
                     get: { state.opacity },
@@ -33,35 +195,235 @@ struct PinHoverBarView: View {
                         onOpacityChange(newVal)
                     }
                 ),
-                in: 0.2...1.0
+                in: 0.15...0.95
             )
             .controlSize(.mini)
-            .frame(width: 78)
+            .frame(width: 64)
 
-            Text("\(state.zoomPercent)%")
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 34, alignment: .trailing)
+            Divider().frame(height: 15)
+
+            Button(action: onTogglePixelGrid) {
+                HStack(spacing: 3) {
+                    Image(systemName: "grid")
+                        .font(.system(size: 11))
+                    Text(L10n.t("网格", "Grid"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(state.showPixelGrid ? Color.cyan.opacity(0.85) : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("显示 16px 对齐网格与像素标尺", "Toggle 16px alignment grid & pixel crosshair"))
+
+            Button(action: onToggleClickThrough) {
+                HStack(spacing: 3) {
+                    Image(systemName: state.isClickThrough ? "cursorarrow.click.badge.clock" : "hand.tap")
+                        .font(.system(size: 11))
+                    Text(state.isClickThrough ? L10n.t("穿透中", "Pass-Through") : L10n.t("鼠标穿透", "Click-Through"))
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(state.isClickThrough ? Color.orange : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("开启后鼠标可直接操作底层页面（方向键可 1px 微调）", "Pass clicks through to underlying app (Arrow keys nudge 1px)"))
+
+            Button(action: onExitCompare) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .frame(width: 20, height: 20)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("退出对比模式", "Exit Compare Mode"))
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
-        .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-        .opacity(state.isHovered ? 1.0 : 0.0)
-        .animation(.easeInOut(duration: 0.14), value: state.isHovered)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: Capsule())
+        .overlay(Capsule().stroke(Color.cyan.opacity(0.55), lineWidth: 1))
+        .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
+    }
+
+    private var annotationBar: some View {
+        HStack(spacing: 5) {
+            ForEach(pinTools, id: \.0) { kind, symbol, tip in
+                let selected = state.activeTool == kind
+                Button {
+                    state.activeTool = kind
+                } label: {
+                    Image(systemName: symbol)
+                        .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                        .frame(width: 26, height: 24)
+                        .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .foregroundStyle(selected ? .white : .white.opacity(0.88))
+                }
+                .buttonStyle(.plain)
+                .help(tip)
+            }
+
+            Divider().frame(height: 16)
+
+            HStack(spacing: 4) {
+                ForEach([Float(2.0), Float(3.5), Float(6.0)], id: \.self) { w in
+                    let isSelected = abs(state.strokeWidth - w) < 0.4
+                    Button {
+                        state.strokeWidth = w
+                    } label: {
+                        Circle()
+                            .fill(isSelected ? Color.accentColor : Color.white.opacity(0.75))
+                            .frame(width: CGFloat(w + 4), height: CGFloat(w + 4))
+                            .frame(width: 18, height: 18)
+                            .background(isSelected ? Color.white.opacity(0.16) : Color.clear, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("线宽 \(Int(w.rounded()))px", "Stroke Width \(Int(w.rounded()))px"))
+                }
+            }
+
+            Divider().frame(height: 16)
+
+            HStack(spacing: 3) {
+                ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
+                    Button {
+                        state.selectedColor = color
+                    } label: {
+                        Circle()
+                            .fill(Color(nsColor: color.nsColor))
+                            .frame(width: 13, height: 13)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.white, lineWidth: state.selectedColor == color ? 2 : 0.6)
+                                    .padding(state.selectedColor == color ? -2 : 0)
+                            )
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Divider().frame(height: 16)
+
+            Button(action: onUndo) {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 12))
+                    .frame(width: 22, height: 22)
+                    .foregroundStyle(state.canUndo ? .white : .white.opacity(0.3))
+            }
+            .buttonStyle(.plain)
+            .disabled(!state.canUndo)
+            .help(L10n.t("撤销 (⌘Z)", "Undo (⌘Z)"))
+
+            Button(action: onRedo) {
+                Image(systemName: "arrow.uturn.forward")
+                    .font(.system(size: 12))
+                    .frame(width: 22, height: 22)
+                    .foregroundStyle(state.canRedo ? .white : .white.opacity(0.3))
+            }
+            .buttonStyle(.plain)
+            .disabled(!state.canRedo)
+            .help(L10n.t("重做 (⌘⇧Z)", "Redo (⌘⇧Z)"))
+
+            if state.annotationCount > 0 {
+                Button(action: onClearAnnotations) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11.5))
+                        .frame(width: 22, height: 22)
+                        .foregroundStyle(Color.red.opacity(0.9))
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("清空所有标注", "Clear Annotations"))
+            }
+
+            Button(action: onSave) {
+                Image(systemName: "square.and.arrow.down")
+                    .font(.system(size: 11.5))
+                    .frame(width: 24, height: 22)
+                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("保存图片（含标注）(⌘S)", "Save Image with Annotations (⌘S)"))
+
+            Button(action: onCopy) {
+                HStack(spacing: 3) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 10.5))
+                    Text(L10n.t("复制", "Copy"))
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onDoneAnnotating) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .help(L10n.t("完成标注", "Done Annotating"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: .black.opacity(0.34), radius: 12, y: 4)
     }
 }
 
-final class PinContentView: NSView {
+// MARK: - Pin Interactive Content View (Drawing + UI Pixel Compare)
+
+final class PinContentView: NSView, NSTextFieldDelegate {
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
     let cgImage: CGImage
     let baseScale: CGFloat
     var currentScale: CGFloat
     let state: PinControlState
     let onClose: () -> Void
     let onResize: (NSSize) -> Void
+    let onNudge: (CGFloat, CGFloat) -> Void
+    let onSyncAccessoryBar: () -> Void
+
+    private struct PinMosaicCacheKey: Hashable {
+        let x: Int
+        let y: Int
+        let w: Int
+        let h: Int
+        let blockSize: Int
+        let mode: Int
+    }
 
     private var hoverBarHost: NSHostingView<PinHoverBarView>?
+    private var annotations: [AnnotationItem] = []
+    private var undoSnapshots: [[AnnotationItem]] = []
+    private var redoSnapshots: [[AnnotationItem]] = []
+    private var mosaicPatchCache: [PinMosaicCacheKey: CGImage] = [:]
+
+    private var isDrawing: Bool = false
+    private var dragStartLogical: CGPoint = .zero
+    private var dragCurrentLogical: CGPoint = .zero
+    private var draftFreehand: [FfiPoint] = []
+    private var activeTextField: NSTextField?
+    private var activeTextLogicalOrigin: CGPoint?
+
+    private var baseLogicalSize: CGSize {
+        CGSize(width: CGFloat(cgImage.width) * baseScale, height: CGFloat(cgImage.height) * baseScale)
+    }
+
+    private var zoomRatio: CGFloat {
+        max(0.05, currentScale / baseScale)
+    }
 
     init(
         frame: NSRect,
@@ -69,7 +431,9 @@ final class PinContentView: NSView {
         baseScale: CGFloat,
         state: PinControlState,
         onClose: @escaping () -> Void,
-        onResize: @escaping (NSSize) -> Void
+        onResize: @escaping (NSSize) -> Void,
+        onNudge: @escaping (CGFloat, CGFloat) -> Void,
+        onSyncAccessoryBar: @escaping () -> Void
     ) {
         self.cgImage = cgImage
         self.baseScale = baseScale
@@ -77,11 +441,19 @@ final class PinContentView: NSView {
         self.state = state
         self.onClose = onClose
         self.onResize = onResize
+        self.onNudge = onNudge
+        self.onSyncAccessoryBar = onSyncAccessoryBar
         super.init(frame: frame)
 
-        let barView = PinHoverBarView(state: state) { [weak self] newOpacity in
-            self?.window?.alphaValue = CGFloat(newOpacity)
-        }
+        let barView = PinHoverBarView(
+            state: state,
+            onOpacityChange: { [weak self] newOpacity in
+                self?.window?.alphaValue = CGFloat(newOpacity)
+            },
+            onToggleAnnotate: { [weak self] in self?.toggleAnnotateMode() },
+            onToggleCompare: { [weak self] in self?.toggleCompareMode() },
+            onCopy: { [weak self] in self?.copyImage() }
+        )
         let host = NSHostingView(rootView: barView)
         addSubview(host)
         self.hoverBarHost = host
@@ -91,16 +463,114 @@ final class PinContentView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override var acceptsFirstResponder: Bool { true }
+    // MARK: - Mode Toggles & Annotation Actions
+
+    func toggleAnnotateMode() {
+        commitActiveTextField()
+        state.isAnnotating.toggle()
+        if state.isAnnotating && state.isClickThrough {
+            state.isClickThrough = false
+            window?.ignoresMouseEvents = false
+        }
+        if state.isAnnotating {
+            window?.makeKey()
+            window?.makeFirstResponder(self)
+        }
+        onSyncAccessoryBar()
+        needsDisplay = true
+    }
+
+    func toggleCompareMode() {
+        if state.isCompareMode {
+            exitCompareMode()
+        } else {
+            state.savedOpacityBeforeCompare = state.opacity
+            state.isCompareMode = true
+            state.opacity = 0.50
+            window?.alphaValue = 0.50
+            window?.makeKey()
+            window?.makeFirstResponder(self)
+            onSyncAccessoryBar()
+            needsDisplay = true
+        }
+    }
+
+    func exitCompareMode() {
+        state.isCompareMode = false
+        state.isClickThrough = false
+        state.showPixelGrid = false
+        state.hoverImagePixel = nil
+        window?.ignoresMouseEvents = false
+        let restored = max(0.2, min(1.0, state.savedOpacityBeforeCompare))
+        state.opacity = restored
+        window?.alphaValue = CGFloat(restored)
+        onSyncAccessoryBar()
+        needsDisplay = true
+    }
+
+    func toggleClickThrough() {
+        state.isClickThrough.toggle()
+        if state.isClickThrough {
+            commitActiveTextField()
+            state.isAnnotating = false
+        }
+        window?.ignoresMouseEvents = state.isClickThrough
+        onSyncAccessoryBar()
+        needsDisplay = true
+    }
+
+    func togglePixelGrid() {
+        state.showPixelGrid.toggle()
+        needsDisplay = true
+    }
+
+    func performUndo() {
+        guard let prev = undoSnapshots.popLast() else { return }
+        redoSnapshots.append(annotations)
+        annotations = prev
+        syncUndoState()
+        needsDisplay = true
+    }
+
+    func performRedo() {
+        guard let next = redoSnapshots.popLast() else { return }
+        undoSnapshots.append(annotations)
+        annotations = next
+        syncUndoState()
+        needsDisplay = true
+    }
+
+    func clearAnnotations() {
+        guard !annotations.isEmpty else { return }
+        pushUndoSnapshot()
+        annotations.removeAll()
+        mosaicPatchCache.removeAll()
+        syncUndoState()
+        needsDisplay = true
+    }
+
+    private func pushUndoSnapshot() {
+        undoSnapshots.append(annotations)
+        if undoSnapshots.count > 50 { undoSnapshots.removeFirst() }
+        redoSnapshots.removeAll()
+        syncUndoState()
+    }
+
+    private func syncUndoState() {
+        state.canUndo = !undoSnapshots.isEmpty
+        state.canRedo = !redoSnapshots.isEmpty
+        state.annotationCount = annotations.count
+    }
+
+    // MARK: - Layout & Tracking
 
     override func layout() {
         super.layout()
         guard let host = hoverBarHost else { return }
         let fit = host.fittingSize
         let x = (bounds.width - fit.width) * 0.5
-        let y = bounds.height - fit.height - 8
-        host.frame = CGRect(x: x, y: max(4, y), width: fit.width, height: fit.height)
-        host.isHidden = bounds.width < 150
+        host.frame = CGRect(x: x, y: 8, width: fit.width, height: fit.height)
+        host.isHidden = bounds.width < 92
     }
 
     override func updateTrackingAreas() {
@@ -108,7 +578,7 @@ final class PinContentView: NSView {
         for area in trackingAreas { removeTrackingArea(area) }
         addTrackingArea(NSTrackingArea(
             rect: bounds,
-            options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+            options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
             owner: self,
             userInfo: nil
         ))
@@ -120,15 +590,349 @@ final class PinContentView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         state.isHovered = false
+        if state.hoverImagePixel != nil {
+            state.hoverImagePixel = nil
+            needsDisplay = true
+        }
     }
+
+    override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        if state.isCompareMode && state.showPixelGrid {
+            let pxX = (pt.x / max(1, bounds.width)) * CGFloat(cgImage.width)
+            let pxY = (pt.y / max(1, bounds.height)) * CGFloat(cgImage.height)
+            state.hoverImagePixel = CGPoint(x: pxX.rounded(), y: pxY.rounded())
+            needsDisplay = true
+        }
+        if state.isAnnotating {
+            if let host = hoverBarHost, !host.isHidden, host.frame.contains(pt) {
+                NSCursor.arrow.set()
+            } else if state.activeTool == .text {
+                NSCursor.iBeam.set()
+            } else {
+                NSCursor.crosshair.set()
+            }
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    // MARK: - Coordinate Helpers
+
+    private func viewToLogical(_ pt: CGPoint) -> CGPoint {
+        let z = zoomRatio
+        return CGPoint(
+            x: max(0, min(baseLogicalSize.width, pt.x / z)),
+            y: max(0, min(baseLogicalSize.height, pt.y / z))
+        )
+    }
+
+    private func ffiRectFrom(_ a: CGPoint, _ b: CGPoint) -> FfiRect {
+        FfiRect(
+            min: FfiPoint(x: Float(min(a.x, b.x)), y: Float(min(a.y, b.y))),
+            max: FfiPoint(x: Float(max(a.x, b.x)), y: Float(max(a.y, b.y)))
+        )
+    }
+
+    private func currentStyle() -> FfiAnnotationStyle {
+        FfiAnnotationStyle(
+            color: state.selectedColor,
+            stroke_width: state.strokeWidth,
+            font_size: 18.0,
+            opacity: 1.0,
+            curved_arrow: false,
+            text_bold: true,
+            text_background: true
+        )
+    }
+
+    // MARK: - Inline Text Annotation
+
+    private func beginTextAnnotation(at logicalPt: CGPoint, viewPt: CGPoint) {
+        commitActiveTextField()
+        let tfWidth = min(180, max(72, bounds.width - 8))
+        let tfHeight: CGFloat = 28
+        let tfX = max(4, min(viewPt.x, bounds.width - tfWidth - 4))
+        let tfY = max(4, min(viewPt.y - 12, bounds.height - tfHeight - 4))
+        let tf = NSTextField(frame: NSRect(x: tfX, y: tfY, width: tfWidth, height: tfHeight))
+        tf.font = NSFont.systemFont(ofSize: max(12, 18.0 * zoomRatio), weight: .bold)
+        tf.textColor = state.selectedColor.nsColor
+        tf.backgroundColor = NSColor(white: 0.08, alpha: 0.80)
+        tf.drawsBackground = true
+        tf.isBordered = true
+        tf.focusRingType = .none
+        tf.placeholderString = L10n.t("输入文字，回车确认", "Type & Enter")
+        tf.delegate = self
+        addSubview(tf)
+        window?.makeFirstResponder(tf)
+        activeTextField = tf
+        activeTextLogicalOrigin = logicalPt
+    }
+
+    private func commitActiveTextField() {
+        guard let tf = activeTextField, let origin = activeTextLogicalOrigin else { return }
+        let text = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        tf.removeFromSuperview()
+        activeTextField = nil
+        activeTextLogicalOrigin = nil
+        window?.makeFirstResponder(self)
+        if !text.isEmpty {
+            pushUndoSnapshot()
+            annotations.append(.text(
+                position: FfiPoint(x: Float(origin.x), y: Float(origin.y)),
+                content: text,
+                style: currentStyle()
+            ))
+            syncUndoState()
+            needsDisplay = true
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            commitActiveTextField()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            activeTextField?.removeFromSuperview()
+            activeTextField = nil
+            activeTextLogicalOrigin = nil
+            window?.makeFirstResponder(self)
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Rendering
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+
+        // 1. Draw base Retina image right-side up in flipped view
+        ctx.saveGState()
         ctx.interpolationQuality = .high
+        ctx.translateBy(x: 0, y: bounds.height)
+        ctx.scaleBy(x: 1, y: -1)
         ctx.draw(cgImage, in: bounds)
+        ctx.restoreGState()
+
+        // 2. Render vector annotations scaled cleanly to current zoom
+        let z = zoomRatio
+        if !annotations.isEmpty || isDrawing {
+            ctx.saveGState()
+            for item in annotations {
+                drawAnnotation(ctx: ctx, item: item, zoom: z)
+            }
+            if isDrawing {
+                drawDraftAnnotation(ctx: ctx, zoom: z)
+            }
+            ctx.restoreGState()
+        }
+
+        // 3. Compare Mode visual aids: cyan dashed boundary + optional 16px alignment grid & pixel crosshair
+        if state.isCompareMode {
+            ctx.saveGState()
+            if state.showPixelGrid {
+                let step = max(6.0, 16.0 * z)
+                ctx.setStrokeColor(NSColor.systemCyan.withAlphaComponent(0.24).cgColor)
+                ctx.setLineWidth(0.75)
+                var gx = step
+                while gx < bounds.width {
+                    ctx.move(to: CGPoint(x: gx, y: 0))
+                    ctx.addLine(to: CGPoint(x: gx, y: bounds.height))
+                    gx += step
+                }
+                var gy = step
+                while gy < bounds.height {
+                    ctx.move(to: CGPoint(x: 0, y: gy))
+                    ctx.addLine(to: CGPoint(x: bounds.width, y: gy))
+                    gy += step
+                }
+                ctx.strokePath()
+
+                if let px = state.hoverImagePixel {
+                    let vx = (px.x / max(1, CGFloat(cgImage.width))) * bounds.width
+                    let vy = (px.y / max(1, CGFloat(cgImage.height))) * bounds.height
+                    ctx.setStrokeColor(NSColor.systemCyan.withAlphaComponent(0.85).cgColor)
+                    ctx.setLineWidth(1.0)
+                    ctx.move(to: CGPoint(x: vx, y: 0))
+                    ctx.addLine(to: CGPoint(x: vx, y: bounds.height))
+                    ctx.move(to: CGPoint(x: 0, y: vy))
+                    ctx.addLine(to: CGPoint(x: bounds.width, y: vy))
+                    ctx.strokePath()
+
+                    let label = "X:\(Int(px.x)) Y:\(Int(px.y)) (\(cgImage.width)×\(cgImage.height))"
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
+                        .foregroundColor: NSColor.white
+                    ]
+                    let sz = (label as NSString).size(withAttributes: attrs)
+                    let pill = CGRect(
+                        x: min(bounds.width - sz.width - 14, max(6, vx + 10)),
+                        y: min(bounds.height - sz.height - 10, max(6, vy + 10)),
+                        width: sz.width + 10,
+                        height: sz.height + 5
+                    )
+                    ctx.setFillColor(NSColor(white: 0.08, alpha: 0.84).cgColor)
+                    ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 4, cornerHeight: 4, transform: nil))
+                    ctx.fillPath()
+                    (label as NSString).draw(at: CGPoint(x: pill.minX + 5, y: pill.minY + 2.5), withAttributes: attrs)
+                }
+            }
+
+            let borderRect = bounds.insetBy(dx: 1, dy: 1)
+            ctx.setStrokeColor((state.isClickThrough ? NSColor.systemOrange : NSColor.systemCyan).withAlphaComponent(0.9).cgColor)
+            ctx.setLineWidth(1.8)
+            ctx.setLineDash(phase: 0, lengths: [6, 4])
+            ctx.stroke(borderRect)
+            ctx.restoreGState()
+        }
     }
 
+    private func drawAnnotation(ctx: CGContext, item: AnnotationItem, zoom z: CGFloat) {
+        let toViewPt: (FfiPoint) -> CGPoint = { CGPoint(x: CGFloat($0.x) * z, y: CGFloat($0.y) * z) }
+        let toViewRect: (FfiRect) -> CGRect = { r in
+            let p0 = toViewPt(r.min)
+            let p1 = toViewPt(r.max)
+            return CGRect(x: min(p0.x, p1.x), y: min(p0.y, p1.y), width: abs(p1.x - p0.x), height: abs(p1.y - p0.y))
+        }
+
+        switch item {
+        case let .rect(r, style, _):
+            ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
+            ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * z))
+            ctx.stroke(toViewRect(r))
+        case let .ellipse(r, style):
+            ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
+            ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * z))
+            ctx.strokeEllipse(in: toViewRect(r))
+        case let .arrow(start, end, style):
+            ImageExportEngine.drawTaperedArrow(
+                ctx: ctx,
+                start: toViewPt(start),
+                end: toViewPt(end),
+                strokeWidth: max(1.0, CGFloat(style.stroke_width) * z),
+                color: style.color.nsColor(opacity: style.opacity),
+                curved: style.curved_arrow
+            )
+        case let .freehand(points, style):
+            guard points.count >= 2 else { return }
+            ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
+            ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * z))
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.move(to: toViewPt(points[0]))
+            for p in points.dropFirst() {
+                ctx.addLine(to: toViewPt(p))
+            }
+            ctx.strokePath()
+        case let .mosaic(r, blockSize, mode, opacity):
+            let vr = toViewRect(r)
+            let imgScaleX = CGFloat(cgImage.width) / max(1, bounds.width)
+            let imgScaleY = CGFloat(cgImage.height) / max(1, bounds.height)
+            let cropPx = CGRect(
+                x: vr.minX * imgScaleX,
+                y: vr.minY * imgScaleY,
+                width: vr.width * imgScaleX,
+                height: vr.height * imgScaleY
+            ).intersection(CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
+            if !cropPx.isNull, cropPx.width >= 2, cropPx.height >= 2 {
+                let cacheKey = PinMosaicCacheKey(
+                    x: Int(cropPx.origin.x.rounded()),
+                    y: Int(cropPx.origin.y.rounded()),
+                    w: Int(cropPx.width.rounded()),
+                    h: Int(cropPx.height.rounded()),
+                    blockSize: Int(blockSize),
+                    mode: mode == .pixelate ? 0 : 1
+                )
+                let patch: CGImage?
+                if let cached = mosaicPatchCache[cacheKey] {
+                    patch = cached
+                } else if let rendered = ImageExportEngine.renderMosaicPatch(
+                    source: cgImage,
+                    cropRectPx: cropPx,
+                    blockSize: blockSize,
+                    mode: mode,
+                    scale: 1.0 / baseScale
+                ) {
+                    if mosaicPatchCache.count > 64 {
+                        mosaicPatchCache.removeAll()
+                    }
+                    mosaicPatchCache[cacheKey] = rendered
+                    patch = rendered
+                } else {
+                    patch = nil
+                }
+                if let patch {
+                    ctx.saveGState()
+                    ctx.setAlpha(CGFloat(opacity))
+                    ctx.translateBy(x: 0, y: vr.minY + vr.maxY)
+                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.draw(patch, in: vr)
+                    ctx.restoreGState()
+                }
+            }
+        case let .highlight(r, color):
+            ctx.setFillColor(color.nsColor.withAlphaComponent(0.37).cgColor)
+            ctx.fill(toViewRect(r))
+        case let .text(pos, content, style):
+            ImageExportEngine.drawStyledText(ctx: ctx, at: toViewPt(pos), content: content, style: style, scale: z)
+        case .counter:
+            break
+        }
+    }
+
+    private func drawDraftAnnotation(ctx: CGContext, zoom z: CGFloat) {
+        let style = currentStyle()
+        let r = ffiRectFrom(dragStartLogical, dragCurrentLogical)
+        switch state.activeTool {
+        case .rect:
+            drawAnnotation(ctx: ctx, item: .rect(rect: r, style: style, corner_radius: 0), zoom: z)
+        case .ellipse:
+            drawAnnotation(ctx: ctx, item: .ellipse(rect: r, style: style), zoom: z)
+        case .arrow:
+            drawAnnotation(ctx: ctx, item: .arrow(
+                start: FfiPoint(x: Float(dragStartLogical.x), y: Float(dragStartLogical.y)),
+                end: FfiPoint(x: Float(dragCurrentLogical.x), y: Float(dragCurrentLogical.y)),
+                style: style
+            ), zoom: z)
+        case .freehand:
+            drawAnnotation(ctx: ctx, item: .freehand(points: draftFreehand, style: style), zoom: z)
+        case .mosaic:
+            drawAnnotation(ctx: ctx, item: .mosaic(rect: r, block_size: 12, mode: .pixelate, opacity: 1.0), zoom: z)
+        case .highlight:
+            drawAnnotation(ctx: ctx, item: .highlight(rect: r, color: style.color), zoom: z)
+        default:
+            break
+        }
+    }
+
+    // MARK: - Mouse & Keyboard Events
+
     override func mouseDown(with event: NSEvent) {
+        window?.makeKey()
+        window?.makeFirstResponder(self)
+        let pt = convert(event.locationInWindow, from: nil)
+        if state.isAnnotating {
+            if activeTextField != nil {
+                commitActiveTextField()
+                return
+            }
+            let logical = viewToLogical(pt)
+            if state.activeTool == .text {
+                beginTextAnnotation(at: logical, viewPt: pt)
+                return
+            }
+            isDrawing = true
+            dragStartLogical = logical
+            dragCurrentLogical = logical
+            if state.activeTool == .freehand {
+                draftFreehand = [FfiPoint(x: Float(logical.x), y: Float(logical.y))]
+            }
+            needsDisplay = true
+            return
+        }
+
         if event.clickCount == 2 {
             onClose()
             return
@@ -136,15 +940,89 @@ final class PinContentView: NSView {
         window?.performDrag(with: event)
     }
 
+    override func mouseDragged(with event: NSEvent) {
+        guard state.isAnnotating, isDrawing else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        let logical = viewToLogical(pt)
+        dragCurrentLogical = logical
+        if state.activeTool == .freehand {
+            draftFreehand.append(FfiPoint(x: Float(logical.x), y: Float(logical.y)))
+        }
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard state.isAnnotating, isDrawing else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        let logical = viewToLogical(pt)
+        dragCurrentLogical = logical
+        isDrawing = false
+
+        let w = abs(dragCurrentLogical.x - dragStartLogical.x)
+        let h = abs(dragCurrentLogical.y - dragStartLogical.y)
+        let r = ffiRectFrom(dragStartLogical, dragCurrentLogical)
+        let style = currentStyle()
+
+        var newItem: AnnotationItem?
+        switch state.activeTool {
+        case .rect where w >= 2 && h >= 2:
+            newItem = .rect(rect: r, style: style, corner_radius: 0)
+        case .ellipse where w >= 2 && h >= 2:
+            newItem = .ellipse(rect: r, style: style)
+        case .arrow where hypot(w, h) >= 3:
+            newItem = .arrow(
+                start: FfiPoint(x: Float(dragStartLogical.x), y: Float(dragStartLogical.y)),
+                end: FfiPoint(x: Float(dragCurrentLogical.x), y: Float(dragCurrentLogical.y)),
+                style: style
+            )
+        case .freehand where draftFreehand.count >= 2:
+            newItem = .freehand(points: draftFreehand, style: style)
+        case .mosaic where w >= 4 && h >= 4:
+            newItem = .mosaic(rect: r, block_size: 12, mode: .pixelate, opacity: 1.0)
+        case .highlight where w >= 2 && h >= 2:
+            newItem = .highlight(rect: r, color: style.color)
+        default:
+            break
+        }
+        draftFreehand.removeAll()
+        if let item = newItem {
+            pushUndoSnapshot()
+            annotations.append(item)
+            syncUndoState()
+        }
+        needsDisplay = true
+    }
+
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
+
+        let annTitle = state.isAnnotating
+            ? L10n.t("退出直接标注", "Exit Annotation Mode")
+            : L10n.t("直接标注贴图 (A)", "Annotate Pin Directly (A)")
+        let annItem = NSMenuItem(title: annTitle, action: #selector(menuToggleAnnotate), keyEquivalent: "")
+        annItem.target = self
+        menu.addItem(annItem)
+
+        let cmpTitle = state.isCompareMode
+            ? L10n.t("退出半透明对比模式", "Exit UI Compare Mode")
+            : L10n.t("半透明 UI 像素对比模式 (C)", "Translucent UI Compare Mode (C)")
+        let cmpItem = NSMenuItem(title: cmpTitle, action: #selector(menuToggleCompare), keyEquivalent: "")
+        cmpItem.target = self
+        menu.addItem(cmpItem)
+
+        menu.addItem(.separator())
+
         let resetItem = NSMenuItem(title: L10n.t("重置 1:1 大小", "Reset to 100%"), action: #selector(resetSize), keyEquivalent: "")
         resetItem.target = self
         menu.addItem(resetItem)
 
-        let copyItem = NSMenuItem(title: L10n.t("复制图片", "Copy Image"), action: #selector(copyImage), keyEquivalent: "")
+        let copyItem = NSMenuItem(title: L10n.t("复制图片（含标注）", "Copy Image (with Annotations)"), action: #selector(copyImage), keyEquivalent: "")
         copyItem.target = self
         menu.addItem(copyItem)
+
+        let saveItem = NSMenuItem(title: L10n.t("保存图片（含标注）(⌘S)", "Save Image (with Annotations) (⌘S)"), action: #selector(saveImage), keyEquivalent: "")
+        saveItem.target = self
+        menu.addItem(saveItem)
 
         menu.addItem(.separator())
 
@@ -156,11 +1034,62 @@ final class PinContentView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
-            onClose()
+        if activeTextField != nil {
+            super.keyDown(with: event)
             return
         }
-        super.keyDown(with: event)
+        if !handleShortcutKeyDown(event) {
+            super.keyDown(with: event)
+        }
+    }
+
+    @discardableResult
+    func handleShortcutKeyDown(_ event: NSEvent) -> Bool {
+        guard activeTextField == nil else { return false }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+        if event.keyCode == 53 { // Esc
+            if state.isAnnotating {
+                toggleAnnotateMode()
+            } else if state.isCompareMode {
+                exitCompareMode()
+            } else {
+                onClose()
+            }
+            return true
+        }
+
+        if mods.contains(.command) && chars == "c" {
+            copyImage()
+            return true
+        }
+        if mods.contains(.command) && chars == "s" {
+            saveImage()
+            return true
+        }
+        if mods.contains(.command) && chars == "z" {
+            if mods.contains(.shift) { performRedo() } else { performUndo() }
+            return true
+        }
+
+        // 1px / 10px keyboard nudging for pixel-perfect UI inspection
+        let step: CGFloat = mods.contains(.shift) ? 10.0 : 1.0
+        switch event.keyCode {
+        case 123: onNudge(-step, 0); return true // Left
+        case 124: onNudge(step, 0); return true  // Right
+        case 125: onNudge(0, -step); return true // Down
+        case 126: onNudge(0, step); return true  // Up
+        default: break
+        }
+
+        if !mods.contains(.command) {
+            if chars == "a" { toggleAnnotateMode(); return true }
+            if chars == "c" { toggleCompareMode(); return true }
+            if chars == "g", state.isCompareMode { togglePixelGrid(); return true }
+        }
+
+        return false
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -168,7 +1097,7 @@ final class PinContentView: NSView {
         guard abs(dy) > 0.2 else { return }
 
         if event.modifierFlags.contains(.command) {
-            let next = max(0.2, min(1.0, state.opacity + Double(dy) * 0.004))
+            let next = max(0.15, min(1.0, state.opacity + Double(dy) * 0.004))
             state.opacity = next
             window?.alphaValue = CGFloat(next)
         } else {
@@ -186,6 +1115,29 @@ final class PinContentView: NSView {
         }
     }
 
+    func renderCompositedImage() -> CGImage {
+        commitActiveTextField()
+        guard !annotations.isEmpty else { return cgImage }
+        var plainConfig = AppConfigModel.defaultConfig()
+        plainConfig.add_shadow = false
+        plainConfig.auto_round_corners = false
+        plainConfig.beautify_enabled = false
+        plainConfig.watermark_enabled = false
+        let fullCrop = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+        return ImageExportEngine.renderExport(
+            source: cgImage,
+            cropPx: fullCrop,
+            annotations: annotations,
+            scale: Float(1.0 / baseScale),
+            config: plainConfig,
+            beautifyOverride: false,
+            watermarkOverride: false
+        ) ?? cgImage
+    }
+
+    @objc private func menuToggleAnnotate() { toggleAnnotateMode() }
+    @objc private func menuToggleCompare() { toggleCompareMode() }
+
     @objc private func resetSize() {
         currentScale = baseScale
         state.zoomPercent = 100
@@ -196,8 +1148,26 @@ final class PinContentView: NSView {
         onResize(newSize)
     }
 
-    @objc private func copyImage() {
-        ClipboardService.copyImage(cgImage, scaleFactor: 1.0 / baseScale)
+    @objc func copyImage() {
+        let finalImg = renderCompositedImage()
+        ClipboardService.copyImage(finalImg, scaleFactor: 1.0 / baseScale)
+    }
+
+    @objc func saveImage() {
+        let finalImg = renderCompositedImage()
+        NSApp.activate(ignoringOtherApps: true)
+        let savePanel = NSSavePanel()
+        savePanel.allowedContentTypes = [.png]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        savePanel.nameFieldStringValue = "myShot_Pin_\(formatter.string(from: Date())).png"
+        savePanel.level = .floating
+        if savePanel.runModal() == .OK, let url = savePanel.url {
+            if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(dest, finalImg, nil)
+                CGImageDestinationFinalize(dest)
+            }
+        }
     }
 
     @objc private func closePin() {
@@ -205,9 +1175,14 @@ final class PinContentView: NSView {
     }
 }
 
-final class PinWindowController {
+// MARK: - Pin Window Controller
+
+final class PinWindowController: NSObject, NSWindowDelegate {
     let id: UUID = UUID()
     private let panel: PinPanel
+    private let accessoryPanel: PinAccessoryPanel
+    private let state: PinControlState
+    private var contentView: PinContentView!
 
     init(cgImage: CGImage, targetDisplayID: CGDirectDisplayID? = nil, defaultOpacity: Float, onClose: @escaping (UUID) -> Void) {
         let screen: NSScreen?
@@ -244,32 +1219,123 @@ final class PinWindowController {
         panel.alphaValue = CGFloat(max(0.2, min(1.0, defaultOpacity)))
         self.panel = panel
 
-        let pinID = self.id
+        let accPanel = PinAccessoryPanel(
+            contentRect: NSRect(x: origin.x, y: origin.y - 44, width: 320, height: 40),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        accPanel.level = .floating
+        accPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        accPanel.isOpaque = false
+        accPanel.backgroundColor = .clear
+        accPanel.hasShadow = false
+        self.accessoryPanel = accPanel
+
         let state = PinControlState(opacity: Double(max(0.2, min(1.0, defaultOpacity))))
-        let contentView = PinContentView(
+        state.isCompactWidth = logicalSize.width < 230
+        self.state = state
+
+        super.init()
+        panel.delegate = self
+
+        let pinID = self.id
+        let cView = PinContentView(
             frame: NSRect(origin: .zero, size: logicalSize),
             cgImage: cgImage,
             baseScale: baseScale,
             state: state,
-            onClose: { [weak panel] in
-                panel?.orderOut(nil)
+            onClose: { [weak self] in
+                self?.close()
                 onClose(pinID)
             },
-            onResize: { [weak panel] newSize in
-                guard let panel else { return }
-                let old = panel.frame
+            onResize: { [weak self] newSize in
+                guard let self else { return }
+                self.state.isCompactWidth = newSize.width < 230
+                let old = self.panel.frame
                 let nextOrigin = NSPoint(
                     x: old.midX - newSize.width * 0.5,
                     y: old.midY - newSize.height * 0.5
                 )
-                panel.setFrame(NSRect(origin: nextOrigin, size: newSize), display: true)
+                self.panel.setFrame(NSRect(origin: nextOrigin, size: newSize), display: true)
+                self.syncAccessoryBar()
+            },
+            onNudge: { [weak self] dx, dy in
+                guard let self else { return }
+                var frame = self.panel.frame
+                frame.origin.x += dx
+                frame.origin.y += dy
+                self.panel.setFrameOrigin(frame.origin)
+                self.syncAccessoryBar()
+            },
+            onSyncAccessoryBar: { [weak self] in
+                self?.syncAccessoryBar()
             }
         )
-        panel.contentView = contentView
+        self.contentView = cView
+        panel.contentView = cView
+
+        accPanel.onForwardKeyDown = { [weak cView] event in
+            cView?.handleShortcutKeyDown(event) ?? false
+        }
+
+        let accView = PinAccessoryBarView(
+            state: state,
+            onOpacityChange: { [weak panel] newVal in
+                panel?.alphaValue = CGFloat(newVal)
+            },
+            onToggleClickThrough: { [weak cView, weak accPanel] in
+                cView?.toggleClickThrough()
+                if cView?.state.isClickThrough == true {
+                    accPanel?.makeKeyAndOrderFront(nil)
+                }
+            },
+            onTogglePixelGrid: { [weak cView] in cView?.togglePixelGrid() },
+            onExitCompare: { [weak cView] in cView?.exitCompareMode() },
+            onUndo: { [weak cView] in cView?.performUndo() },
+            onRedo: { [weak cView] in cView?.performRedo() },
+            onClearAnnotations: { [weak cView] in cView?.clearAnnotations() },
+            onCopy: { [weak cView] in cView?.copyImage() },
+            onSave: { [weak cView] in cView?.saveImage() },
+            onDoneAnnotating: { [weak cView] in cView?.toggleAnnotateMode() }
+        )
+        accPanel.contentView = NSHostingView(rootView: accView)
+
         panel.orderFrontRegardless()
     }
 
+    func windowDidMove(_ notification: Notification) {
+        syncAccessoryBar()
+    }
+
+    private func syncAccessoryBar() {
+        let shouldShow = state.isAnnotating || state.isCompareMode
+        guard shouldShow, let host = accessoryPanel.contentView else {
+            accessoryPanel.orderOut(nil)
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.state.isAnnotating || self.state.isCompareMode else {
+                self?.accessoryPanel.orderOut(nil)
+                return
+            }
+            let fit = host.fittingSize
+            let pf = self.panel.frame
+            let sf = self.panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let x = max(sf.minX + 8, min(pf.midX - fit.width * 0.5, sf.maxX - fit.width - 8))
+            let y: CGFloat
+            if pf.minY - fit.height - 8 >= sf.minY + 8 {
+                y = pf.minY - fit.height - 8
+            } else {
+                y = min(sf.maxY - fit.height - 8, pf.maxY + 8)
+            }
+            self.accessoryPanel.setFrame(NSRect(x: x, y: y, width: fit.width, height: fit.height), display: true)
+            self.accessoryPanel.orderFrontRegardless()
+        }
+    }
+
     func close() {
+        accessoryPanel.orderOut(nil)
         panel.orderOut(nil)
     }
 }

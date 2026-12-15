@@ -10,7 +10,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="myShot"
 BUNDLE_ID="io.myshot.app"
-RAW_VERSION="${1:-${MYSHOT_VERSION:-v0.2.0}}"
+RAW_VERSION="${1:-${MYSHOT_VERSION:-v0.3.0}}"
 VERSION="${RAW_VERSION#v}"
 ARCH_MODE="${MYSHOT_ARCH:-universal}"
 CLEAN_DIST="${MYSHOT_CLEAN_DIST:-1}"

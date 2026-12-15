@@ -80,6 +80,38 @@ final class OverlayToolbarState: ObservableObject {
     @Published var canRedo: Bool = false
     @Published var beautifyEnabled: Bool = false
     @Published var editOnlyMode: Bool = false
+    @Published var isSmartRedacting: Bool = false
+    @Published var isDraggingToolbar: Bool = false
+    @Published var statusToast: String? = nil {
+        didSet {
+            if oldValue != statusToast {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
+    @Published var detectedBarcodes: [DetectedBarcode] = [] {
+        didSet {
+            if oldValue != detectedBarcodes {
+                if selectedBarcodeIndex >= detectedBarcodes.count {
+                    selectedBarcodeIndex = 0
+                }
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
+    @Published var selectedBarcodeIndex: Int = 0 {
+        didSet {
+            if oldValue != selectedBarcodeIndex {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
 
     var onLayoutChange: (() -> Void)?
     var onTextStyleChange: (() -> Void)?
@@ -102,6 +134,9 @@ struct OverlayToolbarView: View {
     let onUndo: () -> Void
     let onRedo: () -> Void
     let onDeleteSelected: () -> Void
+    let onSmartRedact: () -> Void
+    let onCopyBarcode: (DetectedBarcode) -> Void
+    let onOpenBarcodeURL: (URL) -> Void
     let onStartScrollCapture: () -> Void
     let onStartRecord: () -> Void
     let onOCR: () -> Void
@@ -109,8 +144,11 @@ struct OverlayToolbarView: View {
     let onSave: () -> Void
     let onCancel: () -> Void
     let onCopy: () -> Void
+    let onToolbarDragChanged: (CGSize) -> Void
+    let onToolbarDragEnded: () -> Void
 
     @State private var isCopyHovered = false
+    @State private var isPrimaryBarHovered = false
 
     private var tools: [(AnnotationToolKind, String, String)] {
         [
@@ -134,18 +172,187 @@ struct OverlayToolbarView: View {
         VStack(alignment: .leading, spacing: 6) {
             primaryBar
 
+            if let toast = state.statusToast, !toast.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.cyan)
+                    Text(toast)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: Capsule())
+                .overlay(Capsule().stroke(Color.cyan.opacity(0.45), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
+                .transition(.opacity)
+            }
+
+            if !state.detectedBarcodes.isEmpty {
+                barcodeRecognitionBar
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             if state.showsSubPanel {
                 contextualSubPanel
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .animation(.easeOut(duration: 0.14), value: state.showsSubPanel)
+        .animation(.easeOut(duration: 0.14), value: state.detectedBarcodes)
+        .animation(.easeOut(duration: 0.14), value: state.statusToast)
+    }
+
+    private var barcodeRecognitionBar: some View {
+        let count = state.detectedBarcodes.count
+        let safeIdx = min(max(0, state.selectedBarcodeIndex), max(0, count - 1))
+        let barcode = state.detectedBarcodes[safeIdx]
+
+        return HStack(spacing: 8) {
+            Image(systemName: barcode.symbologyName == "QR Code" ? "qrcode.viewfinder" : "barcode.viewfinder")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(Color.green)
+
+            Text(barcode.symbologyName)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.green.opacity(0.25), in: Capsule())
+
+            Text(barcode.payload)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.95))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 260, alignment: .leading)
+
+            if count > 1 {
+                HStack(spacing: 2) {
+                    Button {
+                        state.selectedBarcodeIndex = (safeIdx - 1 + count) % count
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 18, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white.opacity(0.85))
+
+                    Text("\(safeIdx + 1)/\(count)")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.75))
+
+                    Button {
+                        state.selectedBarcodeIndex = (safeIdx + 1) % count
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 18, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white.opacity(0.85))
+                }
+            }
+
+            barDivider
+
+            Button {
+                onCopyBarcode(barcode)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11))
+                    Text(L10n.t("复制内容", "Copy"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+
+            if let url = barcode.webURL {
+                Button {
+                    onOpenBarcodeURL(url)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "safari")
+                            .font(.system(size: 11))
+                        Text(L10n.t("打开链接", "Open"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.green.opacity(0.85), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.green.opacity(0.45), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
     }
 
     // MARK: - Primary Top Toolbar
 
+    private var dragGrip: some View {
+        VStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 3) {
+                    Circle().fill(Color.white.opacity(isPrimaryBarHovered || state.isDraggingToolbar ? 0.8 : 0.45)).frame(width: 2.5, height: 2.5)
+                    Circle().fill(Color.white.opacity(isPrimaryBarHovered || state.isDraggingToolbar ? 0.8 : 0.45)).frame(width: 2.5, height: 2.5)
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 28)
+        .background(isPrimaryBarHovered || state.isDraggingToolbar ? Color.white.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isPrimaryBarHovered = hovering
+            if state.isDraggingToolbar {
+                NSCursor.closedHand.set()
+            } else if hovering {
+                NSCursor.openHand.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { value in
+                    if !state.isDraggingToolbar {
+                        state.isDraggingToolbar = true
+                    }
+                    NSCursor.closedHand.set()
+                    onToolbarDragChanged(value.translation)
+                }
+                .onEnded { _ in
+                    state.isDraggingToolbar = false
+                    onToolbarDragEnded()
+                    if isPrimaryBarHovered {
+                        NSCursor.openHand.set()
+                    } else {
+                        NSCursor.arrow.set()
+                    }
+                }
+        )
+        .help(L10n.t("按住拖动可移动工具栏位置", "Drag to move toolbar"))
+    }
+
     private var primaryBar: some View {
         HStack(spacing: 6) {
+            dragGrip
+
             // Annotation tools
             HStack(spacing: 2) {
                 ForEach(tools, id: \.0) { kind, symbol, tooltip in
@@ -224,6 +431,14 @@ struct OverlayToolbarView: View {
                     action: onOCR
                 )
                 ToolbarIconButton(
+                    symbol: state.isSmartRedacting ? "hourglass" : "wand.and.stars",
+                    isSelected: state.isSmartRedacting,
+                    activeColor: Color.cyan,
+                    disabled: state.isSmartRedacting,
+                    help: L10n.t("本地智能打码：自动模糊邮箱/手机号/Token (I)", "Smart Auto-Redact: Blur Emails, Phones & Tokens (I)"),
+                    action: onSmartRedact
+                )
+                ToolbarIconButton(
                     symbol: "pin",
                     isSelected: false,
                     activeColor: Color.accentColor,
@@ -273,7 +488,7 @@ struct OverlayToolbarView: View {
         .background(Color(nsColor: NSColor(white: 0.12, alpha: 0.92)), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                .stroke(Color.white.opacity(isPrimaryBarHovered || state.isDraggingToolbar ? 0.28 : 0.16), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.38), radius: 14, y: 6)
     }
@@ -448,6 +663,26 @@ struct OverlayToolbarView: View {
                         state.mosaicMode = .frostedGlass
                     }
                 }
+
+                barDivider
+
+                Button(action: onSmartRedact) {
+                    HStack(spacing: 5) {
+                        Image(systemName: state.isSmartRedacting ? "hourglass" : "wand.and.stars")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(state.isSmartRedacting
+                             ? L10n.t("识别中…", "Scanning…")
+                             : L10n.t("一键智能打码", "Smart Redact"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(Color.cyan.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.cyan.opacity(0.5), lineWidth: 0.8))
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .disabled(state.isSmartRedacting)
             } else if tool == .arrow {
                 barDivider
 

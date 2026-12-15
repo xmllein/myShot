@@ -1,7 +1,7 @@
 cask "myshot" do
   arch arm: "arm64", intel: "universal"
 
-  version "0.2.0"
+  version "0.3.0"
   sha256 arm:   :no_check,
          intel: :no_check
 
