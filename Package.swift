@@ -23,7 +23,8 @@ let package = Package(
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("UniformTypeIdentifiers"),
-                .linkedFramework("Vision")
+                .linkedFramework("Vision"),
+                .linkedFramework("AppIntents")
             ]
         ),
         .testTarget(

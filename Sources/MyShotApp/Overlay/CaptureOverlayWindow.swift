@@ -33,13 +33,21 @@ final class CaptureOverlayPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown,
-           event.clickCount == 2,
-           let canvas = contentView as? CaptureCanvasView,
-           canvas.handleDoubleClickInEmptyNewTextField(event) {
-            return
+        if let canvas = contentView as? CaptureCanvasView {
+            if canvas.handleToolbarWindowEvent(event, replay: { super.sendEvent($0) }) {
+                return
+            }
+            if event.type == .leftMouseDown,
+               event.clickCount == 2,
+               canvas.handleDoubleClickInEmptyNewTextField(event) {
+                return
+            }
         }
         super.sendEvent(event)
+        if let canvas = contentView as? CaptureCanvasView,
+           event.type == .mouseMoved || event.type == .cursorUpdate {
+            canvas.enforceToolbarCursorIfNeeded(for: event)
+        }
     }
 }
 
@@ -158,7 +166,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private let toolbarState = OverlayToolbarState()
     private var toolbarHost: NSHostingView<OverlayToolbarView>?
     private var toolbarCustomOrigin: CGPoint?
+    private var toolbarDragStartPoint: CGPoint?
     private var toolbarDragStartOrigin: CGPoint?
+    private var pendingToolbarMouseDown: NSEvent?
+    private var isTrackingToolbarPress: Bool = false
+    private var isToolbarDragging: Bool = false
+    private let toolbarDragThreshold: CGFloat = 4.0
     private var activeTextField: NSTextField?
     private var activeTextOrigin: CGPoint?
     private var activeTextOpenedTimestamp: TimeInterval?
@@ -299,7 +312,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         smartRedactTask?.cancel()
         smartRedactTask = nil
         toolbarCustomOrigin = nil
-        toolbarDragStartOrigin = nil
+        resetToolbarDragTracking()
         toolbarState.detectedBarcodes = []
         toolbarState.isSmartRedacting = false
         toolbarState.statusToast = nil
@@ -345,13 +358,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onPin: { [weak self] in self?.finishWithAction(.pin) },
             onSave: { [weak self] in self?.finishWithAction(.save) },
             onCancel: { [weak self] in self?.onFinish(.cancel) },
-            onCopy: { [weak self] in self?.finishWithAction(.copy) },
-            onToolbarDragChanged: { [weak self] translation in
-                self?.handleToolbarDrag(translation: translation)
-            },
-            onToolbarDragEnded: { [weak self] in
-                self?.toolbarDragStartOrigin = nil
-            }
+            onCopy: { [weak self] in self?.finishWithAction(.copy) }
         )
         let host = NSHostingView(rootView: view)
         host.isHidden = true
@@ -400,18 +407,107 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         host.isHidden = false
     }
 
-    private func handleToolbarDrag(translation: CGSize) {
-        guard let host = toolbarHost, !host.isHidden else { return }
-        if toolbarDragStartOrigin == nil {
-            toolbarDragStartOrigin = host.frame.origin
+    private func isInPrimaryToolbarDragArea(_ pt: CGPoint) -> Bool {
+        guard let host = toolbarHost, !host.isHidden else { return false }
+        let primaryHeight = min(host.frame.height, 44)
+        let primaryRect = CGRect(
+            x: host.frame.minX,
+            y: host.frame.minY,
+            width: host.frame.width,
+            height: primaryHeight
+        )
+        return primaryRect.contains(pt)
+    }
+
+    private func resetToolbarDragTracking() {
+        isTrackingToolbarPress = false
+        isToolbarDragging = false
+        pendingToolbarMouseDown = nil
+        toolbarDragStartPoint = nil
+        toolbarDragStartOrigin = nil
+        if toolbarState.isDraggingToolbar {
+            toolbarState.isDraggingToolbar = false
         }
-        guard let start = toolbarDragStartOrigin else { return }
-        let fitting = host.fittingSize
-        let nextX = max(8, min(start.x + translation.width, bounds.width - fitting.width - 8))
-        let nextY = max(8, min(start.y + translation.height, bounds.height - fitting.height - 8))
-        let clamped = CGPoint(x: nextX, y: nextY)
-        toolbarCustomOrigin = clamped
-        host.frame = CGRect(origin: clamped, size: fitting)
+    }
+
+    func enforceToolbarCursorIfNeeded(for event: NSEvent) {
+        if isToolbarDragging || toolbarState.isDraggingToolbar {
+            NSCursor.closedHand.set()
+            return
+        }
+        guard let host = toolbarHost, !host.isHidden else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        guard host.frame.contains(pt) else { return }
+        if isInPrimaryToolbarDragArea(pt) {
+            NSCursor.openHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    func handleToolbarWindowEvent(_ event: NSEvent, replay: (NSEvent) -> Void) -> Bool {
+        switch event.type {
+        case .leftMouseDown:
+            resetToolbarDragTracking()
+            let pt = convert(event.locationInWindow, from: nil)
+            if isInPrimaryToolbarDragArea(pt), let host = toolbarHost {
+                isTrackingToolbarPress = true
+                pendingToolbarMouseDown = event
+                toolbarDragStartPoint = pt
+                toolbarDragStartOrigin = host.frame.origin
+                return true
+            }
+            return false
+
+        case .leftMouseDragged:
+            guard isTrackingToolbarPress else { return false }
+            guard let host = toolbarHost, !host.isHidden,
+                  let startPt = toolbarDragStartPoint,
+                  let startOrigin = toolbarDragStartOrigin else {
+                resetToolbarDragTracking()
+                return false
+            }
+            let pt = convert(event.locationInWindow, from: nil)
+            let dx = pt.x - startPt.x
+            let dy = pt.y - startPt.y
+            if !isToolbarDragging {
+                if hypot(dx, dy) < toolbarDragThreshold {
+                    return true
+                }
+                isToolbarDragging = true
+                pendingToolbarMouseDown = nil
+                toolbarState.isDraggingToolbar = true
+            }
+            let size = host.frame.size
+            let nextX = max(8, min(startOrigin.x + dx, bounds.width - size.width - 8))
+            let nextY = max(8, min(startOrigin.y + dy, bounds.height - size.height - 8))
+            let clamped = CGPoint(x: nextX, y: nextY)
+            toolbarCustomOrigin = clamped
+            host.frame = CGRect(origin: clamped, size: size)
+            NSCursor.closedHand.set()
+            return true
+
+        case .leftMouseUp:
+            if isToolbarDragging {
+                resetToolbarDragTracking()
+                let pt = convert(event.locationInWindow, from: nil)
+                updateCursor(at: pt)
+                return true
+            }
+            if isTrackingToolbarPress {
+                let downEvent = pendingToolbarMouseDown
+                resetToolbarDragTracking()
+                if let downEvent {
+                    replay(downEvent)
+                }
+                replay(event)
+                return true
+            }
+            return false
+
+        default:
+            return false
+        }
     }
 
     // MARK: - Actions & Export
@@ -932,6 +1028,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         window?.makeKey()
         window?.makeFirstResponder(self)
         let pt = convert(event.locationInWindow, from: nil)
+        if let host = toolbarHost, !host.isHidden, host.frame.contains(pt) {
+            return
+        }
         pointerPos = pt
         dragStart = pt
         dragCurrent = pt
@@ -1096,7 +1195,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 onSelectionStarted(capture.displayID)
                 dragMode = .creatingSelection
                 toolbarCustomOrigin = nil
-                toolbarDragStartOrigin = nil
+                resetToolbarDragTracking()
                 annotations.removeAll()
                 undoSnapshots.removeAll()
                 redoSnapshots.removeAll()
@@ -2164,11 +2263,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             break
         }
 
-        // Show hand cursor over primary draggable toolbar; standard arrow over sub-panel sliders
+        // Show hand cursor over draggable primary toolbar, closed-hand while dragging, arrow on sub-panel
         if let host = toolbarHost, !host.isHidden, host.frame.contains(pt) {
-            if toolbarState.isDraggingToolbar {
+            if isToolbarDragging || toolbarState.isDraggingToolbar {
                 NSCursor.closedHand.set()
-            } else if pt.y <= host.frame.minY + 46 {
+            } else if isInPrimaryToolbarDragArea(pt) {
                 NSCursor.openHand.set()
             } else {
                 NSCursor.arrow.set()

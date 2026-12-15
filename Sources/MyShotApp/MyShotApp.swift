@@ -16,6 +16,7 @@ struct MyShotMain {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let configStore = AppConfigStore()
     private let historyStore = ScreenshotHistoryStore()
+    private let updateChecker = UpdateCheckerService()
     private var statusItem: NSStatusItem?
     private var hotkeyManager: HotkeyManager?
     private var preferencesWindow: NSWindow?
@@ -47,6 +48,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         setupMenuBar()
         setupHotkeys()
+        AutomationBridge.shared.register { [weak self] action in
+            self?.handleAutomationAction(action)
+        }
+        updateChecker.checkAutomaticallyIfEnabled(config: configStore.config) { [weak self] release in
+            self?.presentUpdateAvailableAlert(release)
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            if let action = AutomationRouter.parse(url: url) {
+                AutomationBridge.shared.dispatch(action)
+            }
+        }
+    }
+
+    private func handleAutomationAction(_ action: AutomationAction) {
+        switch action {
+        case let .captureArea(delaySeconds, beautify, ocr):
+            if let delaySeconds, delaySeconds > 0 {
+                startDelayedCapture(overrideSeconds: delaySeconds, beautifyMode: beautify, ocrMode: ocr)
+            } else {
+                startCapture(initialSelection: nil, delayMs: 80, ocrMode: ocr, beautifyMode: beautify)
+            }
+        case .captureLastArea:
+            startCapture(initialSelection: lastSelection, delayMs: 80)
+        case .captureWindowUnderCursor:
+            captureWindowUnderCursor()
+        case let .delayedCapture(seconds):
+            startDelayedCapture(overrideSeconds: seconds)
+        case .captureOCR:
+            startCapture(initialSelection: nil, delayMs: 80, ocrMode: true)
+        case .toggleRecording:
+            toggleOrStartRecording(delayMs: 80)
+        case .pinFromClipboard:
+            pinFromClipboard()
+        case .beautifyClipboard:
+            beautifyClipboardImage()
+        case .openHistory:
+            openHistoryGallery()
+        case .openPreferences:
+            openPreferences()
+        case .openSaveDir:
+            openSaveDir()
+        case .checkForUpdates:
+            menuCheckForUpdates()
+        }
     }
 
     // MARK: - Menu Bar (NSStatusItem)
@@ -123,6 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         perm.target = self
         menu.addItem(perm)
 
+        let checkUpdates = NSMenuItem(title: L10n.t("检查更新…", "Check for Updates…"), action: #selector(menuCheckForUpdates), keyEquivalent: "")
+        checkUpdates.target = self
+        menu.addItem(checkUpdates)
+
         menu.addItem(.separator())
 
         let quit = NSMenuItem(title: L10n.t("退出 myShot", "Quit myShot"), action: #selector(quitApp), keyEquivalent: "q")
@@ -171,8 +223,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let rootView = PreferencesView(
             store: configStore,
             historyStore: historyStore,
+            updateChecker: updateChecker,
             onOpenScreenPermission: { [weak self] in self?.openScreenPermissionSettings() },
             onRelaunch: { [weak self] in self?.relaunchApp() },
+            onCheckForUpdates: { [weak self] in
+                guard let self else { return }
+                self.updateChecker.checkForUpdates(manual: true)
+            },
             onTriggerCapture: { [weak self] in
                 self?.preferencesWindow?.orderOut(nil)
                 self?.startCapture(initialSelection: nil, delayMs: 120)
@@ -847,19 +904,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pins[controller.id] = controller
     }
 
-    private func startDelayedCapture() {
+    private func startDelayedCapture(
+        overrideSeconds: Int? = nil,
+        beautifyMode: Bool = false,
+        ocrMode: Bool = false
+    ) {
         guard ensurePermissionOrPrompt() else { return }
         preferencesWindow?.orderOut(nil)
         activeCountdown?.cancel()
 
-        let secs = Int(max(1, configStore.config.delay_seconds))
+        let secs = max(1, overrideSeconds ?? Int(configStore.config.delay_seconds))
         configStore.statusMessage = L10n.t("\(secs) 秒后开始截图…", "Capturing in \(secs)s…")
         activeCountdown = CountdownHUDController(
             seconds: secs,
             subtitle: L10n.t("即将截图", "Capturing")
         ) { [weak self] in
             self?.activeCountdown = nil
-            self?.startCapture(initialSelection: nil, delayMs: 0)
+            self?.startCapture(initialSelection: nil, delayMs: 0, ocrMode: ocrMode, beautifyMode: beautifyMode)
+        }
+    }
+
+    @objc private func menuCheckForUpdates() {
+        configStore.statusMessage = L10n.t("正在检查 GitHub Releases 更新…", "Checking GitHub Releases for updates…")
+        updateChecker.checkForUpdates(manual: true) { [weak self] status in
+            guard let self else { return }
+            switch status {
+            case .updateAvailable(let info):
+                self.presentUpdateAvailableAlert(info)
+            case .upToDate(let current):
+                let alert = NSAlert()
+                alert.alertStyle = .informational
+                alert.messageText = L10n.t("当前已是最新版本", "You’re Up to Date")
+                alert.informativeText = L10n.t(
+                    "myShot v\(current) 已是 GitHub Releases 上的最新版本。",
+                    "myShot v\(current) is the latest release on GitHub."
+                )
+                alert.addButton(withTitle: L10n.t("好", "OK"))
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            case .failed(let message):
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = L10n.t("检查更新失败", "Update Check Failed")
+                alert.informativeText = message
+                alert.addButton(withTitle: L10n.t("前往 GitHub Releases", "Open GitHub Releases"))
+                alert.addButton(withTitle: L10n.t("关闭", "Close"))
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertFirstButtonReturn {
+                    self.updateChecker.openReleasesPage()
+                }
+            case .idle, .checking:
+                break
+            }
+        }
+    }
+
+    private func presentUpdateAvailableAlert(_ info: GitHubReleaseInfo) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = L10n.t("发现新版本：\(info.tagName)", "New Version Available: \(info.tagName)")
+        let notesPreview = info.releaseNotes
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(360)
+        let current = updateChecker.currentVersionString
+        let baseText = L10n.t(
+            "当前版本：v\(current) → 最新版本：\(info.tagName)",
+            "Current: v\(current) → Latest: \(info.tagName)"
+        )
+        alert.informativeText = notesPreview.isEmpty ? baseText : "\(baseText)\n\n\(notesPreview)"
+        alert.addButton(withTitle: L10n.t("下载新版本", "Download Update"))
+        alert.addButton(withTitle: L10n.t("跳过此版本", "Skip This Version"))
+        alert.addButton(withTitle: L10n.t("稍后", "Later"))
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            updateChecker.openDownloadPage(for: info)
+        } else if response == .alertSecondButtonReturn {
+            configStore.config.skipped_update_version = info.tagName
         }
     }
 }

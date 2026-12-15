@@ -43,6 +43,14 @@
 
 ---
 
+## Capture Toolbar Guide
+
+<p align="center">
+  <img src="./assets/toolbar-guide-en.png" alt="myShot Capture Toolbar Guide" width="100%" />
+</p>
+
+---
+
 ## Keyboard Shortcuts
 
 ### Global Hotkeys
@@ -103,7 +111,13 @@ brew install --cask myshot
 
 ### Download Prebuilt Release
 
-Download the latest **Apple Silicon (`arm64`)** or **Universal** `.dmg` / `.zip` package from [GitHub Releases](https://github.com/xmllein/myShot/releases).
+Download the latest **Apple Silicon (`arm64`)** or **Universal** `.dmg` / `.zip` package from [GitHub Releases](https://github.com/xmllein/myShot/releases). Starting with `v1.0.0`, official releases are **signed with an Apple Developer ID and notarized** by Apple for zero Gatekeeper warnings.
+
+### Automation (URL Scheme / Shortcuts / Raycast)
+
+- **URL Scheme**: `myshot://capture`, `myshot://capture-last`, `myshot://capture-window`, `myshot://ocr`, `myshot://record`, `myshot://pin`, `myshot://delayed?seconds=3`, `myshot://beautify`, and `myshot://history`.
+- **macOS Shortcuts**: built-in `AppIntents` actions — search for `myShot` in the Shortcuts app or Spotlight.
+- **Raycast Script Commands**: add [integrations/raycast](./integrations/raycast/README.md) in `Raycast → Extensions → Script Commands`.
 
 ### Build, Test & Run from Source
 
@@ -199,13 +213,13 @@ Configuration is stored locally at:
 - [x] Local smart redaction (one-click auto-blur for emails, phone numbers, and tokens)
 - [x] Direct annotation & pixel-diff overlay mode on floating Pin windows
 
-### v0.3.1 — Capture & Annotation Polish *(Current Release)*
+### v0.3.1 — Capture & Annotation Polish
 - [x] Double-click inside capture selection to Copy / Pin / Save works seamlessly across all active annotation tools
 
-### v1.0.0 — Ecosystem & Automation
-- [ ] Apple Developer ID code signing & notarization (zero Gatekeeper warnings)
-- [ ] Opt-in in-app update notifications via GitHub Releases
-- [ ] URL Scheme, macOS Shortcuts, and Raycast workflow integration
+### v1.0.0 — Ecosystem & Automation *(Current Release)*
+- [x] Apple Developer ID code signing & notarization (Hardened Runtime + `notarytool` + `stapler`, zero Gatekeeper warnings)
+- [x] Opt-in in-app update notifications via GitHub Releases (disabled by default, zero background network calls)
+- [x] URL Scheme (`myshot://`), macOS Shortcuts (`AppIntents`), and Raycast Script Commands (`integrations/raycast/`) integration
 
 > Have a feature idea? Open a [GitHub Issue](https://github.com/xmllein/myShot/issues) to help shape the roadmap.
 
@@ -213,7 +227,7 @@ Configuration is stored locally at:
 
 ## Privacy & Local-First
 
-myShot makes **no network requests**. All screenshots, recordings, OCR text recognition, and configuration files remain strictly on your Mac.
+myShot makes **no network requests by default** (the optional GitHub Releases update check is turned off by default and only connects when manually triggered or explicitly enabled). All screenshots, recordings, OCR text recognition, and configuration files remain strictly on your Mac.
 
 ---
 

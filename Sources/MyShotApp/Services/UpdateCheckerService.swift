@@ -1,0 +1,251 @@
+import AppKit
+import Foundation
+
+struct AppSemanticVersion: Equatable, Comparable, CustomStringConvertible {
+    let major: Int
+    let minor: Int
+    let patch: Int
+    let prerelease: String?
+
+    var description: String {
+        if let prerelease, !prerelease.isEmpty {
+            return "\(major).\(minor).\(patch)-\(prerelease)"
+        }
+        return "\(major).\(minor).\(patch)"
+    }
+
+    init?(raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let withoutPrefix = trimmed.hasPrefix("v") || trimmed.hasPrefix("V")
+            ? String(trimmed.dropFirst())
+            : trimmed
+        let parts = withoutPrefix.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let coreParts = parts[0].split(separator: ".")
+        guard !coreParts.isEmpty, coreParts.count <= 3 else { return nil }
+        guard let maj = Int(coreParts[0]), maj >= 0 else { return nil }
+        let min = coreParts.count > 1 ? Int(coreParts[1]) : 0
+        let pat = coreParts.count > 2 ? Int(coreParts[2]) : 0
+        guard let min, min >= 0, let pat, pat >= 0 else { return nil }
+
+        self.major = maj
+        self.minor = min
+        self.patch = pat
+        self.prerelease = parts.count > 1 && !parts[1].isEmpty ? String(parts[1]) : nil
+    }
+
+    static func < (lhs: AppSemanticVersion, rhs: AppSemanticVersion) -> Bool {
+        if lhs.major != rhs.major { return lhs.major < rhs.major }
+        if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
+        if lhs.patch != rhs.patch { return lhs.patch < rhs.patch }
+        switch (lhs.prerelease, rhs.prerelease) {
+        case (nil, nil):
+            return false
+        case (_?, nil):
+            // Prerelease is lower precedence than normal release
+            return true
+        case (nil, _?):
+            return false
+        case let (l?, r?):
+            return l.compare(r, options: .numeric) == .orderedAscending
+        }
+    }
+}
+
+struct GitHubReleaseInfo: Equatable {
+    let tagName: String
+    let version: AppSemanticVersion
+    let title: String
+    let htmlURL: URL
+    let releaseNotes: String
+    let publishedAt: String?
+    let dmgDownloadURL: URL?
+}
+
+enum UpdateCheckStatus: Equatable {
+    case idle
+    case checking
+    case upToDate(currentVersion: String)
+    case updateAvailable(GitHubReleaseInfo)
+    case failed(String)
+}
+
+private struct GitHubReleaseAPIResponse: Decodable {
+    struct Asset: Decodable {
+        let name: String
+        let browser_download_url: String
+    }
+
+    let tag_name: String
+    let name: String?
+    let html_url: String
+    let body: String?
+    let published_at: String?
+    let draft: Bool?
+    let prerelease: Bool?
+    let assets: [Asset]?
+}
+
+final class UpdateCheckerService: ObservableObject {
+    static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/xmllein/myShot/releases/latest")!
+    static let releasesPageURL = URL(string: "https://github.com/xmllein/myShot/releases")!
+    private static let lastCheckDefaultsKey = "io.myshot.updateChecker.lastCheckTimestamp"
+    private static let autoCheckIntervalSeconds: TimeInterval = 24 * 60 * 60
+
+    @Published private(set) var status: UpdateCheckStatus = .idle
+    @Published private(set) var lastCheckedAt: Date?
+
+    private var activeTask: Task<Void, Never>?
+
+    var currentVersionString: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+    }
+
+    var currentVersion: AppSemanticVersion {
+        AppSemanticVersion(raw: currentVersionString) ?? AppSemanticVersion(raw: "1.0.0")!
+    }
+
+    init() {
+        let ts = UserDefaults.standard.double(forKey: Self.lastCheckDefaultsKey)
+        if ts > 0 {
+            self.lastCheckedAt = Date(timeIntervalSince1970: ts)
+        }
+    }
+
+    /// Runs an automatic update check ONLY when the user explicitly opted in via `check_updates_automatically`.
+    /// Never makes any network request by default.
+    func checkAutomaticallyIfEnabled(
+        config: AppConfigModel,
+        onUpdateFound: ((GitHubReleaseInfo) -> Void)? = nil
+    ) {
+        guard config.check_updates_automatically else { return }
+        let now = Date()
+        if let last = lastCheckedAt, now.timeIntervalSince(last) < Self.autoCheckIntervalSeconds {
+            return
+        }
+        checkForUpdates(
+            manual: false,
+            skippedVersion: config.skipped_update_version,
+            onCompleted: { status in
+                if case .updateAvailable(let info) = status {
+                    onUpdateFound?(info)
+                }
+            }
+        )
+    }
+
+    func checkForUpdates(
+        manual: Bool,
+        skippedVersion: String? = nil,
+        onCompleted: ((UpdateCheckStatus) -> Void)? = nil
+    ) {
+        activeTask?.cancel()
+        status = .checking
+
+        let currentVer = self.currentVersion
+        let currentStr = self.currentVersionString
+
+        activeTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let release = try await Self.fetchLatestRelease(currentVersionString: currentStr)
+                guard !Task.isCancelled else { return }
+
+                let now = Date()
+                UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastCheckDefaultsKey)
+
+                let nextStatus: UpdateCheckStatus
+                if release.version > currentVer {
+                    if !manual, let skipped = skippedVersion, skipped == release.tagName {
+                        nextStatus = .upToDate(currentVersion: currentStr)
+                    } else {
+                        nextStatus = .updateAvailable(release)
+                    }
+                } else {
+                    nextStatus = .upToDate(currentVersion: currentStr)
+                }
+                await MainActor.run {
+                    self.lastCheckedAt = now
+                    self.status = nextStatus
+                    onCompleted?(nextStatus)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let nextStatus: UpdateCheckStatus = manual ? .failed(error.localizedDescription) : .idle
+                await MainActor.run {
+                    self.status = nextStatus
+                    onCompleted?(nextStatus)
+                }
+            }
+        }
+    }
+
+    func openDownloadPage(for info: GitHubReleaseInfo) {
+        NSWorkspace.shared.open(info.dmgDownloadURL ?? info.htmlURL)
+    }
+
+    func openReleasesPage() {
+        NSWorkspace.shared.open(Self.releasesPageURL)
+    }
+
+    nonisolated static func parseReleaseResponse(data: Data, preferredArch: String = currentArchToken()) throws -> GitHubReleaseInfo {
+        let decoded = try JSONDecoder().decode(GitHubReleaseAPIResponse.self, from: data)
+        guard let semver = AppSemanticVersion(raw: decoded.tag_name),
+              let htmlURL = URL(string: decoded.html_url) else {
+            throw NSError(
+                domain: "io.myshot.updateChecker",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("无法解析 GitHub Release 版本信息", "Could not parse GitHub Release version metadata")]
+            )
+        }
+
+        let assets = decoded.assets ?? []
+        let dmgAsset = assets.first(where: { $0.name.hasSuffix(".dmg") && $0.name.localizedCaseInsensitiveContains(preferredArch) })
+            ?? assets.first(where: { $0.name.hasSuffix(".dmg") && $0.name.localizedCaseInsensitiveContains("universal") })
+            ?? assets.first(where: { $0.name.hasSuffix(".dmg") })
+        let dmgURL = dmgAsset.flatMap { URL(string: $0.browser_download_url) }
+
+        return GitHubReleaseInfo(
+            tagName: decoded.tag_name,
+            version: semver,
+            title: (decoded.name?.isEmpty == false ? decoded.name! : "myShot \(decoded.tag_name)"),
+            htmlURL: htmlURL,
+            releaseNotes: decoded.body ?? "",
+            publishedAt: decoded.published_at,
+            dmgDownloadURL: dmgURL
+        )
+    }
+
+    nonisolated private static func currentArchToken() -> String {
+        #if arch(arm64)
+        return "arm64"
+        #else
+        return "universal"
+        #endif
+    }
+
+    nonisolated private static func fetchLatestRelease(currentVersionString: String) async throws -> GitHubReleaseInfo {
+        var request = URLRequest(url: latestReleaseAPIURL)
+        request.timeoutInterval = 12
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("myShot/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw NSError(
+                domain: "io.myshot.updateChecker",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("无效的网络响应", "Invalid network response")]
+            )
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw NSError(
+                domain: "io.myshot.updateChecker",
+                code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("GitHub Releases 请求失败（HTTP \(http.statusCode)）", "GitHub Releases request failed (HTTP \(http.statusCode))")]
+            )
+        }
+        return try parseReleaseResponse(data: data)
+    }
+}

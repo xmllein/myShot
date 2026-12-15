@@ -3,10 +3,10 @@ set -euo pipefail
 
 # Update Casks/myshot.rb (and emit dist/myshot.rb) with version and SHA256 checksums from dist/SHA256SUMS.txt
 # Usage:
-#   ./scripts/update-homebrew-cask.sh v0.3.1
+#   ./scripts/update-homebrew-cask.sh v1.0.0
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-RAW_VERSION="${1:-${MYSHOT_VERSION:-v0.3.1}}"
+RAW_VERSION="${1:-${MYSHOT_VERSION:-v1.0.0}}"
 VERSION="${RAW_VERSION#v}"
 DIST_DIR="$ROOT_DIR/dist"
 SUMS_FILE="$DIST_DIR/SHA256SUMS.txt"

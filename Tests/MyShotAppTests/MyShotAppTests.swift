@@ -432,6 +432,104 @@ final class MyShotAppTests: XCTestCase {
         )
     }
 
+    func testSemanticVersionComparisonAndReleaseParsing() throws {
+        let v031 = try XCTUnwrap(AppSemanticVersion(raw: "v0.3.1"))
+        let v100Beta = try XCTUnwrap(AppSemanticVersion(raw: "1.0.0-beta.1"))
+        let v100 = try XCTUnwrap(AppSemanticVersion(raw: "v1.0.0"))
+        let v101 = try XCTUnwrap(AppSemanticVersion(raw: "1.0.1"))
+        let v120 = try XCTUnwrap(AppSemanticVersion(raw: "1.2"))
+
+        XCTAssertLessThan(v031, v100Beta)
+        XCTAssertLessThan(v100Beta, v100)
+        XCTAssertLessThan(v100, v101)
+        XCTAssertLessThan(v101, v120)
+        XCTAssertNil(AppSemanticVersion(raw: ""))
+        XCTAssertNil(AppSemanticVersion(raw: "invalid"))
+
+        let sampleJSON = """
+        {
+          "tag_name": "v1.1.0",
+          "name": "myShot v1.1.0",
+          "html_url": "https://github.com/xmllein/myShot/releases/tag/v1.1.0",
+          "body": "Bug fixes and improvements",
+          "published_at": "2026-12-20T00:00:00Z",
+          "assets": [
+            {
+              "name": "myShot-v1.1.0-macos-arm64.dmg",
+              "browser_download_url": "https://github.com/xmllein/myShot/releases/download/v1.1.0/myShot-v1.1.0-macos-arm64.dmg"
+            },
+            {
+              "name": "myShot-v1.1.0-macos-universal.dmg",
+              "browser_download_url": "https://github.com/xmllein/myShot/releases/download/v1.1.0/myShot-v1.1.0-macos-universal.dmg"
+            }
+          ]
+        }
+        """
+        let armInfo = try UpdateCheckerService.parseReleaseResponse(data: Data(sampleJSON.utf8), preferredArch: "arm64")
+        XCTAssertEqual(armInfo.tagName, "v1.1.0")
+        XCTAssertEqual(armInfo.version, AppSemanticVersion(raw: "1.1.0"))
+        XCTAssertEqual(armInfo.dmgDownloadURL?.lastPathComponent, "myShot-v1.1.0-macos-arm64.dmg")
+
+        let intelInfo = try UpdateCheckerService.parseReleaseResponse(data: Data(sampleJSON.utf8), preferredArch: "x86_64")
+        XCTAssertEqual(intelInfo.dmgDownloadURL?.lastPathComponent, "myShot-v1.1.0-macos-universal.dmg")
+
+        // Verify opt-in default is strictly false (local-first)
+        XCTAssertFalse(AppConfigModel.defaultConfig().check_updates_automatically)
+    }
+
+    func testAutomationURLSchemeRouting() throws {
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://capture"))),
+            .captureArea(delaySeconds: nil, beautify: false, ocr: false)
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://capture?delay=5&beautify=1"))),
+            .captureArea(delaySeconds: 5, beautify: true, ocr: false)
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://capture-last"))),
+            .captureLastArea
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://capture-window"))),
+            .captureWindowUnderCursor
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://delayed?seconds=4"))),
+            .delayedCapture(seconds: 4)
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://ocr"))),
+            .captureOCR
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://record"))),
+            .toggleRecording
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://pin"))),
+            .pinFromClipboard
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://beautify"))),
+            .beautifyClipboard
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://beautify?mode=capture"))),
+            .captureArea(delaySeconds: nil, beautify: true, ocr: false)
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://history"))),
+            .openHistory
+        )
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot:///check-updates"))),
+            .checkForUpdates
+        )
+        XCTAssertNil(AutomationRouter.parse(url: try XCTUnwrap(URL(string: "https://example.com/capture"))))
+        XCTAssertNil(AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://unknown-route"))))
+    }
+
     // MARK: - Helpers
 
     /// Generates a deterministic, non-repeating horizontal stripe texture shifted vertically by `scrollOffset`.

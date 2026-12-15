@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.3.0)'
+        description: 'Release tag (e.g. v1.0.0)'
         required: true
-        default: 'v0.3.0'
+        default: 'v1.0.0'
 
 permissions:
   contents: write
@@ -34,12 +34,40 @@ jobs:
       - name: Show Swift version
         run: swift --version
 
-      - name: Build & Package Apple Silicon (arm64) + Universal DMG & ZIP
+      - name: Import Apple Developer ID Certificate (if configured)
+        if: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 != '' }}
+        env:
+          CERT_P12_BASE64: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD || 'myshot-ci-keychain' }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/myshot-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          echo "$CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+      - name: Build, Sign, Notarize & Package Apple Silicon (arm64) + Universal DMG & ZIP
+        env:
+          MYSHOT_CODESIGN_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY || '-' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           chmod +x ./scripts/release.sh ./scripts/update-homebrew-cask.sh
           MYSHOT_ARCH=arm64 MYSHOT_CLEAN_DIST=1 ./scripts/release.sh "${{ steps.meta.outputs.tag }}"
           MYSHOT_ARCH=universal MYSHOT_CLEAN_DIST=0 ./scripts/release.sh "${{ steps.meta.outputs.tag }}"
           ./scripts/update-homebrew-cask.sh "${{ steps.meta.outputs.tag }}"
+
+      - name: Clean up temporary signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/myshot-signing.keychain-db" 2>/dev/null || true
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

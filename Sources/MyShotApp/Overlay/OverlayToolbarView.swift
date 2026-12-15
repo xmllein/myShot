@@ -144,11 +144,8 @@ struct OverlayToolbarView: View {
     let onSave: () -> Void
     let onCancel: () -> Void
     let onCopy: () -> Void
-    let onToolbarDragChanged: (CGSize) -> Void
-    let onToolbarDragEnded: () -> Void
 
     @State private var isCopyHovered = false
-    @State private var isPrimaryBarHovered = false
 
     private var tools: [(AnnotationToolKind, String, String)] {
         [
@@ -304,55 +301,8 @@ struct OverlayToolbarView: View {
 
     // MARK: - Primary Top Toolbar
 
-    private var dragGrip: some View {
-        VStack(spacing: 3) {
-            ForEach(0..<3, id: \.self) { _ in
-                HStack(spacing: 3) {
-                    Circle().fill(Color.white.opacity(isPrimaryBarHovered || state.isDraggingToolbar ? 0.8 : 0.45)).frame(width: 2.5, height: 2.5)
-                    Circle().fill(Color.white.opacity(isPrimaryBarHovered || state.isDraggingToolbar ? 0.8 : 0.45)).frame(width: 2.5, height: 2.5)
-                }
-            }
-        }
-        .padding(.horizontal, 6)
-        .frame(height: 28)
-        .background(isPrimaryBarHovered || state.isDraggingToolbar ? Color.white.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            isPrimaryBarHovered = hovering
-            if state.isDraggingToolbar {
-                NSCursor.closedHand.set()
-            } else if hovering {
-                NSCursor.openHand.set()
-            } else {
-                NSCursor.arrow.set()
-            }
-        }
-        .gesture(
-            DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                .onChanged { value in
-                    if !state.isDraggingToolbar {
-                        state.isDraggingToolbar = true
-                    }
-                    NSCursor.closedHand.set()
-                    onToolbarDragChanged(value.translation)
-                }
-                .onEnded { _ in
-                    state.isDraggingToolbar = false
-                    onToolbarDragEnded()
-                    if isPrimaryBarHovered {
-                        NSCursor.openHand.set()
-                    } else {
-                        NSCursor.arrow.set()
-                    }
-                }
-        )
-        .help(L10n.t("按住拖动可移动工具栏位置", "Drag to move toolbar"))
-    }
-
     private var primaryBar: some View {
         HStack(spacing: 6) {
-            dragGrip
-
             // Annotation tools
             HStack(spacing: 2) {
                 ForEach(tools, id: \.0) { kind, symbol, tooltip in
@@ -488,7 +438,7 @@ struct OverlayToolbarView: View {
         .background(Color(nsColor: NSColor(white: 0.12, alpha: 0.92)), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.white.opacity(isPrimaryBarHovered || state.isDraggingToolbar ? 0.28 : 0.16), lineWidth: 1)
+                .stroke(Color.white.opacity(state.isDraggingToolbar ? 0.34 : 0.16), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.38), radius: 14, y: 6)
     }
