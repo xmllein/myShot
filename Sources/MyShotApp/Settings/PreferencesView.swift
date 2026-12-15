@@ -31,7 +31,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     func subtitle(isEnglish: Bool) -> String {
         switch self {
         case .quickStart:
-            return L10n.t("检查权限、一键体验核心功能，30 秒掌握常用快捷键。", "Verify permissions, try core features, and master shortcuts in 30 seconds.", isEnglish: isEnglish)
+            return L10n.t("一键体验核心功能，30 秒掌握常用快捷键。", "Try core features and master shortcuts in 30 seconds.", isEnglish: isEnglish)
         case .history:
             return L10n.t("本地离线归档历史截图，支持关键词检索、二次矢量编辑、重新贴图与一键清理。", "Local-first screenshot archive with instant search, vector re-editing, re-pinning, and one-click cleanup.", isEnglish: isEnglish)
         case .capture:
@@ -85,7 +85,6 @@ struct PreferencesView: View {
     @ObservedObject var historyStore: ScreenshotHistoryStore
     @ObservedObject var updateChecker: UpdateCheckerService
     let onOpenScreenPermission: () -> Void
-    let onRelaunch: () -> Void
     let onCheckForUpdates: () -> Void
     let onTriggerCapture: () -> Void
     let onTriggerBeautifyCapture: () -> Void
@@ -126,10 +125,6 @@ struct PreferencesView: View {
             .navigationSplitViewColumnWidth(min: 185, ideal: 200, max: 225)
         } detail: {
             VStack(spacing: 0) {
-                if !store.hasScreenPermission && selectedCategory != .quickStart {
-                    permissionBanner
-                }
-
                 // Consistent detail header bar
                 pageHeader(for: selectedCategory)
 
@@ -207,7 +202,7 @@ struct PreferencesView: View {
         }
     }
 
-    // MARK: - Shared Header & Permission Banner
+    // MARK: - Shared Header
 
     private func pageHeader(for category: PrefCategory) -> some View {
         HStack(spacing: 12) {
@@ -232,46 +227,11 @@ struct PreferencesView: View {
         .background(.bar)
     }
 
-    private var permissionBanner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 18))
-                .foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.t("需要「屏幕录制」权限", "Screen Recording Permission Required", isEnglish: en))
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(L10n.t(
-                    "请在 系统设置 → 隐私与安全性 → 录屏与系统录音 中开启 myShot，然后重启应用。",
-                    "Enable myShot in System Settings → Privacy & Security → Screen & System Audio Recording, then relaunch.",
-                    isEnglish: en
-                ))
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(L10n.t("刷新", "Refresh", isEnglish: en)) {
-                store.refreshPermission()
-            }
-            .controlSize(.small)
-            Button(L10n.t("前往系统设置", "Open Settings", isEnglish: en), action: onOpenScreenPermission)
-                .controlSize(.small)
-            Button(L10n.t("重启应用", "Relaunch", isEnglish: en), action: onRelaunch)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background(Color.orange.opacity(0.11))
-    }
-
     // MARK: - 1. Quick Start Page
 
     private var quickStartPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // Permission & Status Card
-                permissionStatusCard
-
                 // Quick Actions Grid (2x2)
                 VStack(alignment: .leading, spacing: 10) {
                     sectionTitle(
@@ -348,62 +308,6 @@ struct PreferencesView: View {
             .padding(20)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var permissionStatusCard: some View {
-        HStack(spacing: 14) {
-            Image(systemName: store.hasScreenPermission ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                .font(.system(size: 26))
-                .foregroundStyle(store.hasScreenPermission ? Color.green : Color.orange)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(store.hasScreenPermission
-                         ? L10n.t("系统权限已就绪", "System Permissions Ready", isEnglish: en)
-                         : L10n.t("首次使用：请开启「屏幕录制」权限", "First-Time Setup: Enable Screen Recording", isEnglish: en))
-                        .font(.system(size: 13.5, weight: .semibold))
-                    statusPill(
-                        text: store.hasScreenPermission
-                            ? L10n.t("已授权", "Granted", isEnglish: en)
-                            : L10n.t("未授权", "Action Needed", isEnglish: en),
-                        color: store.hasScreenPermission ? .green : .orange
-                    )
-                }
-                Text(store.hasScreenPermission
-                     ? L10n.t("myShot 已常驻顶部菜单栏，随时可通过快捷键或菜单图标使用。", "myShot is running in your menu bar and ready for global hotkeys.", isEnglish: en)
-                     : L10n.t("macOS 要求授权「录屏与系统录音」后方可截取屏幕内容；授权后点击右侧重启生效。", "macOS requires Screen & System Audio Recording permission to capture displays. Grant access and relaunch.", isEnglish: en))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 8)
-
-            if store.hasScreenPermission {
-                Button(L10n.t("打开保存目录", "Open Folder", isEnglish: en), action: onOpenSaveDir)
-                    .controlSize(.small)
-            } else {
-                HStack(spacing: 8) {
-                    Button(L10n.t("刷新状态", "Refresh", isEnglish: en)) {
-                        store.refreshPermission()
-                    }
-                    .controlSize(.small)
-                    Button(L10n.t("系统设置", "Settings", isEnglish: en), action: onOpenScreenPermission)
-                        .controlSize(.small)
-                    Button(L10n.t("重启生效", "Relaunch", isEnglish: en), action: onRelaunch)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                }
-            }
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(store.hasScreenPermission ? Color.green.opacity(0.07) : Color.orange.opacity(0.09))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(store.hasScreenPermission ? Color.green.opacity(0.22) : Color.orange.opacity(0.32), lineWidth: 1)
-        )
     }
 
     private func quickActionCard(
@@ -1347,7 +1251,7 @@ struct PreferencesView: View {
                     .multilineTextAlignment(.center)
 
                     HStack(spacing: 8) {
-                        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+                        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.1"
                         statusPill(text: "v\(appVersion)", color: .blue)
                         statusPill(text: "MIT / Apache-2.0", color: .teal)
                         statusPill(text: "100% Native Swift", color: .indigo)

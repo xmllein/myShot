@@ -216,10 +216,13 @@ Configuration is stored locally at:
 ### v0.3.1 — Capture & Annotation Polish
 - [x] Double-click inside capture selection to Copy / Pin / Save works seamlessly across all active annotation tools
 
-### v1.0.0 — Ecosystem & Automation *(Current Release)*
+### v1.0.0 — Ecosystem & Automation
 - [x] Apple Developer ID code signing & notarization (Hardened Runtime + `notarytool` + `stapler`, zero Gatekeeper warnings)
 - [x] Opt-in in-app update notifications via GitHub Releases (disabled by default, zero background network calls)
 - [x] URL Scheme (`myshot://`), macOS Shortcuts (`AppIntents`), and Raycast Script Commands (`integrations/raycast/`) integration
+
+### v1.0.1 — Permission UX Polish *(Current Release)*
+- [x] Streamlined Screen Recording permission flow: relies directly on the native macOS system dialog instead of auto-opening Preferences, and removes redundant first-time permission banners from Quick Start & Preferences tabs
 
 > Have a feature idea? Open a [GitHub Issue](https://github.com/xmllein/myShot/issues) to help shape the roadmap.
 
