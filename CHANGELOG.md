@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-15
+
+### Fixed
+- **Double-Click Inside Selection Across All Tools**: double-clicking inside the capture selection now triggers the configured action (Copy / Pin / Save) regardless of the active annotation tool (Arrow, Rectangle, Ellipse, Freehand, Mosaic, Highlight, Text, or Counter), while preserving double-click inline editing on existing text annotations and rolling back accidental first-click counter dots or empty inline text fields.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

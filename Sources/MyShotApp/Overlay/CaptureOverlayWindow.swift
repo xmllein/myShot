@@ -31,6 +31,16 @@ final class CaptureOverlayPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
     }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown,
+           event.clickCount == 2,
+           let canvas = contentView as? CaptureCanvasView,
+           canvas.handleDoubleClickInEmptyNewTextField(event) {
+            return
+        }
+        super.sendEvent(event)
+    }
 }
 
 final class CaptureOverlayController {
@@ -151,7 +161,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var toolbarDragStartOrigin: CGPoint?
     private var activeTextField: NSTextField?
     private var activeTextOrigin: CGPoint?
+    private var activeTextOpenedTimestamp: TimeInterval?
     private var editingTextAnnotationIndex: Int?
+    private var lastClickPlacedCounter: (index: Int, timestamp: TimeInterval, location: CGPoint)?
 
     private var selection: CGRect?
     private var selectedWindows: [DetectedWindow] = []
@@ -646,7 +658,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Native Inline NSTextField (Full macOS CJK IME + Live Font Sizing)
 
-    private func openInlineTextField(at point: CGPoint, existingText: String = "", editingIndex: Int? = nil) {
+    private func openInlineTextField(at point: CGPoint, existingText: String = "", editingIndex: Int? = nil, openedAt: TimeInterval? = nil) {
         commitActiveTextField()
         let tf = NSTextField(frame: CGRect(x: point.x, y: point.y - 4, width: 220, height: CGFloat(toolbarState.fontSize) + 14))
         tf.stringValue = existingText
@@ -662,6 +674,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         addSubview(tf)
         activeTextField = tf
         activeTextOrigin = point
+        activeTextOpenedTimestamp = openedAt
         editingTextAnnotationIndex = editingIndex
         syncActiveTextFieldStyle()
         window?.makeFirstResponder(tf)
@@ -731,6 +744,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         tf.removeFromSuperview()
         activeTextField = nil
         activeTextOrigin = nil
+        activeTextOpenedTimestamp = nil
         editingTextAnnotationIndex = nil
         window?.makeFirstResponder(self)
         needsDisplay = true
@@ -740,9 +754,49 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         activeTextField?.removeFromSuperview()
         activeTextField = nil
         activeTextOrigin = nil
+        activeTextOpenedTimestamp = nil
         editingTextAnnotationIndex = nil
         window?.makeFirstResponder(self)
         needsDisplay = true
+    }
+
+    @discardableResult
+    private func performDoubleClickAction() -> Bool {
+        switch config.double_click_action {
+        case .copy:
+            finishWithAction(.copy)
+            return true
+        case .pin:
+            finishWithAction(.pin)
+            return true
+        case .save:
+            finishWithAction(.save)
+            return true
+        case .none:
+            return false
+        }
+    }
+
+    func handleDoubleClickInEmptyNewTextField(_ event: NSEvent) -> Bool {
+        guard !editOnlyMode,
+              config.double_click_action != .none,
+              let sel = selection,
+              let tf = activeTextField,
+              editingTextAnnotationIndex == nil,
+              tf.stringValue.isEmpty,
+              let origin = activeTextOrigin,
+              let openedAt = activeTextOpenedTimestamp,
+              event.timestamp - openedAt <= NSEvent.doubleClickInterval else {
+            return false
+        }
+        let pt = convert(event.locationInWindow, from: nil)
+        guard sel.contains(pt),
+              !(toolbarHost?.isHidden == false && toolbarHost!.frame.contains(pt)),
+              hypot(pt.x - origin.x, pt.y - origin.y) <= 10 else {
+            return false
+        }
+        cancelActiveTextField()
+        return performDoubleClickAction()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -908,27 +962,30 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
 
         // Double-click inside selection triggers the configured action (Copy / Pin / Save)
-        // only when in select mode and not clicking an editable annotation, avoiding accidental exits while drawing.
+        // across all annotation tools (after checking existing text re-edit above).
         if event.clickCount == 2,
            let sel = selection, sel.contains(pt),
            !editOnlyMode,
            config.double_click_action != .none,
-           toolbarState.activeTool == .select,
-           hitTestEditableAnnotation(at: pt, activeTool: .select) == nil {
-            switch config.double_click_action {
-            case .copy:
-                finishWithAction(.copy)
+           !(toolbarHost?.isHidden == false && toolbarHost!.frame.contains(pt)) {
+            if let placed = lastClickPlacedCounter,
+               placed.index == annotations.count - 1,
+               hypot(pt.x - placed.location.x, pt.y - placed.location.y) <= 10,
+               event.timestamp - placed.timestamp <= NSEvent.doubleClickInterval {
+                annotations.removeLast()
+                nextCounter = max(1, nextCounter - 1)
+                if !undoSnapshots.isEmpty {
+                    undoSnapshots.removeLast()
+                    toolbarState.canUndo = !undoSnapshots.isEmpty
+                }
+                selectedAnnotationIndex = nil
+            }
+            lastClickPlacedCounter = nil
+            if performDoubleClickAction() {
                 return
-            case .pin:
-                finishWithAction(.pin)
-                return
-            case .save:
-                finishWithAction(.save)
-                return
-            case .none:
-                break
             }
         }
+        lastClickPlacedCounter = nil
 
         if let sel = selection {
             // 1. Prioritize handles of the currently selected annotation (arrow endpoints / 8 resize handles)
@@ -1001,7 +1058,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
             if toolbarState.activeTool == .text && sel.contains(pt) {
                 selectedAnnotationIndex = nil
-                openInlineTextField(at: pt)
+                openInlineTextField(at: pt, openedAt: event.timestamp)
                 return
             }
             if toolbarState.activeTool == .counter && sel.contains(pt) {
@@ -1014,6 +1071,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 ))
                 nextCounter += 1
                 selectAnnotation(at: annotations.count - 1)
+                lastClickPlacedCounter = (index: annotations.count - 1, timestamp: event.timestamp, location: pt)
                 needsDisplay = true
                 return
             }

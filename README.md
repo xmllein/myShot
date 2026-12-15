@@ -193,11 +193,14 @@ Configuration is stored locally at:
 - [x] Custom filename templates & optional local watermark presets
 - [x] Homebrew Cask distribution (`brew install --cask myshot`)
 
-### v0.3.0 — Pro Recording & Smart Local Tools *(Current Release)*
+### v0.3.0 — Pro Recording & Smart Local Tools
 - [x] Microphone + system audio mixing, webcam overlay, and keystroke/click visualizer for recordings
 - [x] On-device QR code / barcode scanning in capture overlay
 - [x] Local smart redaction (one-click auto-blur for emails, phone numbers, and tokens)
 - [x] Direct annotation & pixel-diff overlay mode on floating Pin windows
+
+### v0.3.1 — Capture & Annotation Polish *(Current Release)*
+- [x] Double-click inside capture selection to Copy / Pin / Save works seamlessly across all active annotation tools
 
 ### v1.0.0 — Ecosystem & Automation
 - [ ] Apple Developer ID code signing & notarization (zero Gatekeeper warnings)
