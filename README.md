@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./assets/macos/AppIcon.png" alt="myShot" width="128" height="128" />
+
 # myShot
 
 **Fast, lightweight, local-first macOS screenshot, annotation, pin, scrolling capture, OCR, and screen recording tool — built in 100% native Swift.**
@@ -54,6 +56,7 @@
 | Delayed Countdown Capture | `⌥ D` |
 | Offline OCR Text Recognition | `⌥ O` |
 | Screen Recording / GIF (Start / Stop) | `⌥ W` |
+| Open Local Screenshot History Gallery | `⌥ H` |
 
 ### Inside Capture Overlay
 
@@ -61,6 +64,7 @@
 | :--- | :--- | :--- |
 | **Pre-Selection** | Copy `#HEX` / raw `HEX` / `rgb(...)` | `H` (or `C`) / `⇧ H` / `R` |
 | **Pre-Selection** | Multi-window selection | `⇧ + Click` |
+| **Annotations** | Select / Edit / Delete drawn annotations | `V` / `Delete` |
 | **Annotations** | Rect / Ellipse / Arrow / Freehand | `R` / `E` / `A` / `P` |
 | **Annotations** | Mosaic / Highlight / Text / Counter | `M` / `H` / `X` / `N` |
 | **Annotations** | Adjust stroke / font / mosaic size | Scroll Wheel / Two-Finger Scroll |
@@ -85,6 +89,13 @@
 
 - **macOS 13.0+** (macOS 14.0+ recommended for `SCScreenshotManager`)
 - **Swift 5.10+** / Xcode Command Line Tools
+
+### Install via Homebrew Cask
+
+```bash
+brew tap xmllein/myshot https://github.com/xmllein/myShot
+brew install --cask myshot
+```
 
 ### Download Prebuilt Release
 
@@ -161,17 +172,17 @@ Configuration is stored locally at:
 
 ## Roadmap
 
-### v0.1.0 *(Current Release)*
+### v0.1.0
 - [x] Multi-monitor Retina capture (`ScreenCaptureKit`), auto window snapping & `⇧+Click` multi-window composition
 - [x] Vector annotations, GPU `CoreImage` mosaic, 10 vector device frames & gradient/transparent beautify export
 - [x] Floating pin windows, scrolling long capture, MP4/MOV/GIF screen recording, offline Apple Vision OCR & pixel color picker
 - [x] Automated GitHub Releases with dedicated **Apple Silicon (`arm64`)** and **Universal** macOS packages
 
-### v0.2.0 — Productivity & Editing
-- [ ] Local screenshot history gallery (instant search, re-edit, re-pin, quick cleanup)
-- [ ] Selectable & editable vector annotations (move, resize, and restyle placed shapes/text)
-- [ ] Custom filename templates & optional local watermark presets
-- [ ] Homebrew Cask distribution (`brew install --cask myshot`)
+### v0.2.0 — Productivity & Editing *(Current Release)*
+- [x] Local screenshot history gallery (instant search, re-edit, re-pin, quick cleanup)
+- [x] Selectable & editable vector annotations (move, resize, and restyle placed shapes/text)
+- [x] Custom filename templates & optional local watermark presets
+- [x] Homebrew Cask distribution (`brew install --cask myshot`)
 
 ### v0.3.0 — Pro Recording & Smart Local Tools
 - [ ] Microphone + system audio mixing, webcam overlay, and keystroke/click visualizer for recordings

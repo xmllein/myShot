@@ -103,7 +103,8 @@ enum ImageExportEngine {
         annotations: [AnnotationItem],
         scale: Float,
         config: AppConfigModel,
-        beautifyOverride: Bool? = nil
+        beautifyOverride: Bool? = nil,
+        watermarkOverride: Bool? = nil
     ) -> CGImage? {
         let srcW = CGFloat(source.width)
         let srcH = CGFloat(source.height)
@@ -253,6 +254,13 @@ enum ImageExportEngine {
         ctx.restoreGState()
 
         guard var result = ctx.makeImage() else { return cropped }
+
+        // 1.5 Optional local text watermark (applied on screenshot before beautify / shadow)
+        let useWatermark = watermarkOverride ?? config.watermark_enabled
+        if useWatermark,
+           let watermarked = applyWatermark(to: result, scale: s, config: config) {
+            result = watermarked
+        }
 
         // 2. Beautify / Device Frame mode OR standard rounded-corners + drop-shadow
         let useBeautify = beautifyOverride ?? config.beautify_enabled
@@ -1134,6 +1142,116 @@ enum ImageExportEngine {
         }
 
         (content as NSString).draw(at: origin, withAttributes: attrs)
+    }
+
+    // MARK: - Local Watermark Renderer
+
+    static func applyWatermark(
+        to image: CGImage,
+        scale: CGFloat,
+        config: AppConfigModel,
+        date: Date = Date()
+    ) -> CGImage? {
+        let rawText = FilenameTemplateFormatter.expandWatermarkText(config.watermark_text, date: date)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawText.isEmpty else { return image }
+
+        let w = image.width
+        let h = image.height
+        guard w >= 16, h >= 16 else { return image }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return image }
+
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        // Flip to top-left coordinate space for crisp NSString drawing
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+
+        let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsCtx
+
+        let s = max(1.0, scale)
+        let fontSize = max(10.0, CGFloat(config.watermark_font_size) * s)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let textColor = config.watermark_color.nsColor(opacity: config.watermark_opacity)
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor(white: 0.0, alpha: CGFloat(max(0.15, min(0.55, config.watermark_opacity * 0.75))))
+        shadow.shadowOffset = NSSize(width: 0, height: -1.0 * s)
+        shadow.shadowBlurRadius = 3.0 * s
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: textColor,
+            .shadow: shadow
+        ]
+        let nsText = rawText as NSString
+        let sz = nsText.size(withAttributes: attrs)
+        let margin = max(14.0 * s, min(CGFloat(w), CGFloat(h)) * 0.03)
+
+        switch config.watermark_position {
+        case .topLeft:
+            nsText.draw(at: CGPoint(x: margin, y: margin), withAttributes: attrs)
+        case .topRight:
+            nsText.draw(at: CGPoint(x: max(margin, CGFloat(w) - sz.width - margin), y: margin), withAttributes: attrs)
+        case .bottomLeft:
+            nsText.draw(at: CGPoint(x: margin, y: max(margin, CGFloat(h) - sz.height - margin)), withAttributes: attrs)
+        case .bottomRight:
+            nsText.draw(
+                at: CGPoint(
+                    x: max(margin, CGFloat(w) - sz.width - margin),
+                    y: max(margin, CGFloat(h) - sz.height - margin)
+                ),
+                withAttributes: attrs
+            )
+        case .center:
+            ctx.saveGState()
+            ctx.translateBy(x: CGFloat(w) * 0.5, y: CGFloat(h) * 0.5)
+            ctx.rotate(by: CGFloat(config.watermark_angle) * .pi / 180.0)
+            nsText.draw(at: CGPoint(x: -sz.width * 0.5, y: -sz.height * 0.5), withAttributes: attrs)
+            ctx.restoreGState()
+        case .tiled:
+            ctx.saveGState()
+            let angleRad = CGFloat(config.watermark_angle) * .pi / 180.0
+            let diag = hypot(CGFloat(w), CGFloat(h))
+            ctx.translateBy(x: CGFloat(w) * 0.5, y: CGFloat(h) * 0.5)
+            ctx.rotate(by: angleRad)
+            let stepX = max(sz.width + 64.0 * s, 140.0 * s)
+            let stepY = max(sz.height + 56.0 * s, 96.0 * s)
+            let startX = -diag * 0.75
+            let endX = diag * 0.75
+            let startY = -diag * 0.75
+            let endY = diag * 0.75
+            var rowIdx = 0
+            var y = startY
+            while y <= endY {
+                let rowShift = (rowIdx % 2 == 0) ? 0.0 : stepX * 0.5
+                var x = startX + rowShift
+                while x <= endX {
+                    nsText.draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+                    x += stepX
+                }
+                y += stepY
+                rowIdx += 1
+            }
+            ctx.restoreGState()
+        }
+
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.restoreGState()
+        return ctx.makeImage() ?? image
     }
 }
 

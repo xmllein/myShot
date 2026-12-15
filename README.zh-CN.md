@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./assets/macos/AppIcon.png" alt="myShot" width="128" height="128" />
+
 # myShot
 
 **快速、轻量、本地优先的开源 macOS 截图、标注、贴图、滚动长截图、离线 OCR 与录屏工具 —— 100% 原生 Swift 构建。**
@@ -54,6 +56,7 @@
 | 延时倒计时截图 | `⌥ D` |
 | 离线 OCR 文字识别 | `⌥ O` |
 | 屏幕录制 / GIF（开始 / 停止） | `⌥ W` |
+| 打开本地截图历史画廊 | `⌥ H` |
 
 ### 截图浮层内快捷键
 
@@ -61,6 +64,7 @@
 | :--- | :--- | :--- |
 | **未框选状态** | 复制 `#HEX` / 无 `#` HEX / `rgb(...)` | `H`（或 `C`） / `⇧ H` / `R` |
 | **未框选状态** | 多窗口组合选区 | `⇧ + 点击` |
+| **标注工具** | 二次选中编辑 / 删除已绘制标注 | `V` / `Delete` |
 | **标注工具** | 矩形 / 椭圆 / 箭头 / 画笔 | `R` / `E` / `A` / `P` |
 | **标注工具** | 马赛克 / 高亮 / 文字 / 序号 | `M` / `H` / `X` / `N` |
 | **标注调参** | 实时调节线宽 / 字号 / 马赛克块大小 | 鼠标滚轮 / 双指上下滑 |
@@ -85,6 +89,13 @@
 
 - **macOS 13.0+**（推荐 macOS 14.0+ 以启用 `SCScreenshotManager`）
 - **Swift 5.10+** / Xcode Command Line Tools
+
+### 使用 Homebrew Cask 安装
+
+```bash
+brew tap xmllein/myshot https://github.com/xmllein/myShot
+brew install --cask myshot
+```
 
 ### 下载预编译安装包
 
@@ -161,17 +172,17 @@ myShot/
 
 ## 版本路线图
 
-### v0.1.0 *（当前版本）*
+### v0.1.0
 - [x] 多显示器 Retina 并发截图（`ScreenCaptureKit`）、窗口自动吸附与 `⇧+点击` 多窗口组合
 - [x] 矢量标注、GPU `CoreImage` 马赛克、10 款高清矢量设备带壳美化与渐变/透明导出
 - [x] 置顶悬浮贴图、滚动长截图、MP4/MOV/GIF 区域录屏、离线 Apple Vision OCR 与像素取色器
 - [x] GitHub Releases 自动发布 **Apple Silicon（`arm64`）专用包** 与 **Universal 通用包**
 
-### v0.2.0 — 效率与编辑体验打磨
-- [ ] 本地截图历史画廊（快速检索、二次编辑、重新贴图与一键清理）
-- [ ] 已绘制矢量标注二次选中编辑（支持拖拽移动、缩放与重新调整样式）
-- [ ] 自定义导出文件名模板与本地水印预设
-- [ ] 支持 Homebrew Cask 安装（`brew install --cask myshot`）
+### v0.2.0 — 效率与编辑体验打磨 *（当前版本）*
+- [x] 本地截图历史画廊（快速检索、二次编辑、重新贴图与一键清理）
+- [x] 已绘制矢量标注二次选中编辑（支持拖拽移动、缩放与重新调整样式）
+- [x] 自定义导出文件名模板与本地水印预设
+- [x] 支持 Homebrew Cask 安装（`brew install --cask myshot`）
 
 ### v0.3.0 — 进阶录屏与本地智能工具
 - [ ] 录屏支持麦克风 + 系统内音双轨混音、摄像头画中画及按键/点击高亮提示

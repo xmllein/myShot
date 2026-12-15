@@ -72,6 +72,7 @@ enum ScreenCaptureService {
                         let screenFrame = screen.frame
                         let scale = screen.backingScaleFactor
                         let cgBounds = CGDisplayBounds(dID)
+                        let colorSpaceName = screen.colorSpace?.cgColorSpace?.name
                         let scDisplay = scByID[dID]
 
                         group.addTask {
@@ -80,7 +81,8 @@ enum ScreenCaptureService {
                                     scDisplay,
                                     logicalSize: cgBounds.size,
                                     scale: scale,
-                                    showCursor: showCursor
+                                    showCursor: showCursor,
+                                    colorSpaceName: colorSpaceName
                                 ) {
                                     let actualScale = max(1.0, CGFloat(img.width) / max(1.0, cgBounds.width))
                                     return DisplayCaptureResult(
@@ -130,6 +132,7 @@ enum ScreenCaptureService {
         let screenFrame = screen.frame
         let scale = screen.backingScaleFactor
         let cgBounds = CGDisplayBounds(dID)
+        let colorSpaceName = screen.colorSpace?.cgColorSpace?.name
 
         if #available(macOS 14.0, *) {
             do {
@@ -147,7 +150,8 @@ enum ScreenCaptureService {
                         excludingApplications: excludedApps,
                         logicalSize: cgBounds.size,
                         scale: scale,
-                        showCursor: showCursor
+                        showCursor: showCursor,
+                        colorSpaceName: colorSpaceName
                     ) {
                         let actualScale = max(1.0, CGFloat(img.width) / max(1.0, cgBounds.width))
                         return DisplayCaptureResult(
@@ -175,7 +179,8 @@ enum ScreenCaptureService {
         excludingApplications: [SCRunningApplication] = [],
         logicalSize: CGSize,
         scale: CGFloat,
-        showCursor: Bool
+        showCursor: Bool,
+        colorSpaceName: CFString? = nil
     ) async -> CGImage? {
         let filter: SCContentFilter
         if excludingApplications.isEmpty {
@@ -189,6 +194,9 @@ enum ScreenCaptureService {
         config.captureResolution = .best
         config.showsCursor = showCursor
         config.scalesToFit = false
+        if let colorSpaceName {
+            config.colorSpaceName = colorSpaceName
+        }
         return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 

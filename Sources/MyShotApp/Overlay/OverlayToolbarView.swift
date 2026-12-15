@@ -12,6 +12,15 @@ final class OverlayToolbarState: ObservableObject {
             }
         }
     }
+    @Published var selectedAnnotationTool: AnnotationToolKind? = nil {
+        didSet {
+            if oldValue != selectedAnnotationTool {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
     @Published var selectedColor: FfiRgbaColor = .red {
         didSet {
             onTextStyleChange?()
@@ -24,7 +33,10 @@ final class OverlayToolbarState: ObservableObject {
         }
     }
     @Published var fontSize: Float = 20.0 {
-        didSet { onTextStyleChange?() }
+        didSet {
+            onTextStyleChange?()
+            if !isSyncingSelection { onStyleChange?() }
+        }
     }
     @Published var mosaicBlockSize: UInt32 = 10 {
         didSet {
@@ -53,21 +65,35 @@ final class OverlayToolbarState: ObservableObject {
         }
     }
     @Published var textBold: Bool = false {
-        didSet { onTextStyleChange?() }
+        didSet {
+            onTextStyleChange?()
+            if !isSyncingSelection { onStyleChange?() }
+        }
     }
     @Published var textBackground: Bool = false {
-        didSet { onTextStyleChange?() }
+        didSet {
+            onTextStyleChange?()
+            if !isSyncingSelection { onStyleChange?() }
+        }
     }
     @Published var canUndo: Bool = false
     @Published var canRedo: Bool = false
     @Published var beautifyEnabled: Bool = false
+    @Published var editOnlyMode: Bool = false
 
     var onLayoutChange: (() -> Void)?
     var onTextStyleChange: (() -> Void)?
     var onStyleChange: (() -> Void)?
 
+    var effectiveSubPanelTool: AnnotationToolKind {
+        if activeTool != .select {
+            return activeTool
+        }
+        return selectedAnnotationTool ?? .select
+    }
+
     var showsSubPanel: Bool {
-        activeTool != .select
+        activeTool != .select || selectedAnnotationTool != nil
     }
 }
 
@@ -75,6 +101,7 @@ struct OverlayToolbarView: View {
     @ObservedObject var state: OverlayToolbarState
     let onUndo: () -> Void
     let onRedo: () -> Void
+    let onDeleteSelected: () -> Void
     let onStartScrollCapture: () -> Void
     let onStartRecord: () -> Void
     let onOCR: () -> Void
@@ -87,6 +114,7 @@ struct OverlayToolbarView: View {
 
     private var tools: [(AnnotationToolKind, String, String)] {
         [
+            (.select, "cursorarrow", L10n.t("选择 / 移动编辑标注 (V)", "Select & Edit Annotations (V)")),
             (.rect, "square", L10n.t("矩形 (R)", "Rectangle (R)")),
             (.ellipse, "circle", L10n.t("椭圆 (E)", "Ellipse (E)")),
             (.arrow, "arrow.up.right", L10n.t("箭头 / 曲线箭头 (A)", "Arrow / Curved Arrow (A)")),
@@ -169,22 +197,24 @@ struct OverlayToolbarView: View {
 
             // Capture modes & Output actions
             HStack(spacing: 2) {
-                ToolbarIconButton(
-                    symbol: "arrow.up.and.down.square",
-                    isSelected: false,
-                    activeColor: Color.accentColor,
-                    disabled: false,
-                    help: L10n.t("滚动长截图 (S)", "Scrolling Capture (S)"),
-                    action: onStartScrollCapture
-                )
-                ToolbarIconButton(
-                    symbol: "video.fill",
-                    isSelected: false,
-                    activeColor: Color.accentColor,
-                    disabled: false,
-                    help: L10n.t("区域录屏 / GIF (W)", "Screen Record / GIF (W)"),
-                    action: onStartRecord
-                )
+                if !state.editOnlyMode {
+                    ToolbarIconButton(
+                        symbol: "arrow.up.and.down.square",
+                        isSelected: false,
+                        activeColor: Color.accentColor,
+                        disabled: false,
+                        help: L10n.t("滚动长截图 (S)", "Scrolling Capture (S)"),
+                        action: onStartScrollCapture
+                    )
+                    ToolbarIconButton(
+                        symbol: "video.fill",
+                        isSelected: false,
+                        activeColor: Color.accentColor,
+                        disabled: false,
+                        help: L10n.t("区域录屏 / GIF (W)", "Screen Record / GIF (W)"),
+                        action: onStartRecord
+                    )
+                }
                 ToolbarIconButton(
                     symbol: "text.viewfinder",
                     isSelected: false,
@@ -251,10 +281,11 @@ struct OverlayToolbarView: View {
     // MARK: - Secondary Contextual Sub-Panel (Size, Opacity, 2x4 Colors, Tool Options)
 
     private var contextualSubPanel: some View {
-        HStack(spacing: 12) {
+        let tool = state.effectiveSubPanelTool
+        return HStack(spacing: 12) {
             // 1. Sliders (Size / Font Size + Opacity)
             VStack(alignment: .leading, spacing: 6) {
-                if state.activeTool == .text {
+                if tool == .text {
                     // Font size slider (12 - 72pt)
                     HStack(spacing: 6) {
                         Text(L10n.t("字号", "Size"))
@@ -299,7 +330,7 @@ struct OverlayToolbarView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                } else if state.activeTool == .mosaic {
+                } else if tool == .mosaic {
                     // Mosaic / Frosted Glass strength slider
                     HStack(spacing: 6) {
                         Text(L10n.t("大小", "Size"))
@@ -387,7 +418,7 @@ struct OverlayToolbarView: View {
             }
 
             // 2. Compact 2x4 Color Palette (hidden for Mosaic)
-            if state.activeTool != .mosaic {
+            if tool != .mosaic {
                 barDivider
 
                 VStack(spacing: 2) {
@@ -397,7 +428,7 @@ struct OverlayToolbarView: View {
             }
 
             // 3. Tool-specific controls
-            if state.activeTool == .mosaic {
+            if tool == .mosaic {
                 barDivider
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -417,7 +448,7 @@ struct OverlayToolbarView: View {
                         state.mosaicMode = .frostedGlass
                     }
                 }
-            } else if state.activeTool == .arrow {
+            } else if tool == .arrow {
                 barDivider
 
                 SubPanelOptionButton(
@@ -427,7 +458,7 @@ struct OverlayToolbarView: View {
                 ) {
                     state.curvedArrow.toggle()
                 }
-            } else if state.activeTool == .text {
+            } else if tool == .text {
                 barDivider
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -447,6 +478,19 @@ struct OverlayToolbarView: View {
                         state.textBackground.toggle()
                     }
                 }
+            }
+
+            if state.selectedAnnotationTool != nil {
+                barDivider
+
+                ToolbarIconButton(
+                    symbol: "trash",
+                    isSelected: false,
+                    activeColor: Color.red,
+                    disabled: false,
+                    help: L10n.t("删除选中标注 (Delete)", "Delete Selected Annotation (Delete)"),
+                    action: onDeleteSelected
+                )
             }
         }
         .padding(.horizontal, 12)

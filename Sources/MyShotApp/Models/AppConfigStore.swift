@@ -32,6 +32,7 @@ struct HotkeyConfigModel: Codable, Equatable {
     var capture_delayed: String = "Opt + D"
     var capture_ocr: String = "Opt + O"
     var capture_record: String = "Opt + W"
+    var open_history: String = "Opt + H"
 
     init() {}
 
@@ -44,6 +45,7 @@ struct HotkeyConfigModel: Codable, Equatable {
         capture_delayed = (try? c.decode(String.self, forKey: .capture_delayed)) ?? "Opt + D"
         capture_ocr = (try? c.decode(String.self, forKey: .capture_ocr)) ?? "Opt + O"
         capture_record = (try? c.decode(String.self, forKey: .capture_record)) ?? "Opt + W"
+        open_history = (try? c.decode(String.self, forKey: .open_history)) ?? "Opt + H"
     }
 }
 
@@ -55,6 +57,28 @@ enum RecordFormat: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String { rawValue.uppercased() }
     var fileExtension: String { rawValue }
+}
+
+enum SelectionDoubleClickAction: String, Codable, CaseIterable, Identifiable {
+    case copy
+    case pin
+    case save
+    case none
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        displayName(isEnglish: L10n.isEnglish)
+    }
+
+    func displayName(isEnglish: Bool) -> String {
+        switch self {
+        case .copy: return L10n.t("复制到剪贴板", "Copy to Clipboard", isEnglish: isEnglish)
+        case .pin: return L10n.t("贴图到桌面", "Pin to Screen", isEnglish: isEnglish)
+        case .save: return L10n.t("保存到文件", "Save to File", isEnglish: isEnglish)
+        case .none: return L10n.t("无动作（禁用）", "Do Nothing (Disabled)", isEnglish: isEnglish)
+        }
+    }
 }
 
 enum BeautifyPreset: String, Codable, CaseIterable, Identifiable {
@@ -211,13 +235,83 @@ enum DeviceFrameStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum WatermarkPosition: String, Codable, CaseIterable, Identifiable {
+    case topLeft
+    case topRight
+    case bottomLeft
+    case bottomRight
+    case center
+    case tiled
+
+    var id: String { rawValue }
+
+    func displayName(isEnglish: Bool) -> String {
+        switch self {
+        case .topLeft: return L10n.t("左上角", "Top Left", isEnglish: isEnglish)
+        case .topRight: return L10n.t("右上角", "Top Right", isEnglish: isEnglish)
+        case .bottomLeft: return L10n.t("左下角", "Bottom Left", isEnglish: isEnglish)
+        case .bottomRight: return L10n.t("右下角", "Bottom Right", isEnglish: isEnglish)
+        case .center: return L10n.t("居中", "Center", isEnglish: isEnglish)
+        case .tiled: return L10n.t("全图斜铺", "Diagonal Tiled", isEnglish: isEnglish)
+        }
+    }
+}
+
+struct WatermarkPreset: Codable, Equatable, Identifiable {
+    var id: UUID = UUID()
+    var name: String
+    var text: String
+    var position: WatermarkPosition
+    var opacity: Float
+    var font_size: Float
+    var color: FfiRgbaColor
+    var angle: Float = -24.0
+
+    static func builtInPresets() -> [WatermarkPreset] {
+        [
+            WatermarkPreset(
+                id: UUID(uuidString: "11111111-1111-1111-1111-111111111101")!,
+                name: "myShot 版权角标",
+                text: "© myShot • {date}",
+                position: .bottomRight,
+                opacity: 0.55,
+                font_size: 15,
+                color: .white,
+                angle: 0
+            ),
+            WatermarkPreset(
+                id: UUID(uuidString: "11111111-1111-1111-1111-111111111102")!,
+                name: "内部资料斜铺",
+                text: "INTERNAL USE ONLY • {date}",
+                position: .tiled,
+                opacity: 0.22,
+                font_size: 18,
+                color: .white,
+                angle: -26
+            ),
+            WatermarkPreset(
+                id: UUID(uuidString: "11111111-1111-1111-1111-111111111103")!,
+                name: "审阅草稿水印",
+                text: "DRAFT • {datetime}",
+                position: .center,
+                opacity: 0.30,
+                font_size: 28,
+                color: .red,
+                angle: -18
+            )
+        ]
+    }
+}
+
 struct AppConfigModel: Codable, Equatable {
     var save_dir: String
     var default_format: ImageFormatModel = .Png
+    var filename_template: String = FilenameTemplateFormatter.defaultTemplate
     var copy_to_clipboard_after_save: Bool = true
     var capture_cursor: Bool = false
     var show_crosshair: Bool = true
     var show_magnifier: Bool = true
+    var double_click_action: SelectionDoubleClickAction = .copy
     var add_shadow: Bool = true
     var shadow_size_px: UInt32 = 18
     var auto_round_corners: Bool = false
@@ -227,6 +321,16 @@ struct AppConfigModel: Codable, Equatable {
     var beautify_padding_px: UInt32 = 48
     var beautify_frame_style: DeviceFrameStyle = .macBookPro14
     var beautify_output_mode: BeautifyOutputMode = .both
+    var watermark_enabled: Bool = false
+    var watermark_text: String = "© myShot • {date}"
+    var watermark_position: WatermarkPosition = .bottomRight
+    var watermark_opacity: Float = 0.50
+    var watermark_font_size: Float = 16.0
+    var watermark_color: FfiRgbaColor = .white
+    var watermark_angle: Float = -24.0
+    var watermark_presets: [WatermarkPreset] = WatermarkPreset.builtInPresets()
+    var history_enabled: Bool = true
+    var history_max_items: Int = 200
     var record_format: RecordFormat = .mp4
     var record_fps: Int = 30
     var record_system_audio: Bool = true
@@ -247,10 +351,12 @@ struct AppConfigModel: Codable, Equatable {
         let def = AppConfigModel.defaultConfig()
         save_dir = (try? c.decode(String.self, forKey: .save_dir)) ?? def.save_dir
         default_format = (try? c.decode(ImageFormatModel.self, forKey: .default_format)) ?? def.default_format
+        filename_template = (try? c.decode(String.self, forKey: .filename_template)) ?? def.filename_template
         copy_to_clipboard_after_save = (try? c.decode(Bool.self, forKey: .copy_to_clipboard_after_save)) ?? def.copy_to_clipboard_after_save
         capture_cursor = (try? c.decode(Bool.self, forKey: .capture_cursor)) ?? def.capture_cursor
         show_crosshair = (try? c.decode(Bool.self, forKey: .show_crosshair)) ?? def.show_crosshair
         show_magnifier = (try? c.decode(Bool.self, forKey: .show_magnifier)) ?? def.show_magnifier
+        double_click_action = (try? c.decode(SelectionDoubleClickAction.self, forKey: .double_click_action)) ?? def.double_click_action
         add_shadow = (try? c.decode(Bool.self, forKey: .add_shadow)) ?? def.add_shadow
         shadow_size_px = (try? c.decode(UInt32.self, forKey: .shadow_size_px)) ?? def.shadow_size_px
         auto_round_corners = (try? c.decode(Bool.self, forKey: .auto_round_corners)) ?? def.auto_round_corners
@@ -260,6 +366,16 @@ struct AppConfigModel: Codable, Equatable {
         beautify_padding_px = (try? c.decode(UInt32.self, forKey: .beautify_padding_px)) ?? def.beautify_padding_px
         beautify_frame_style = (try? c.decode(DeviceFrameStyle.self, forKey: .beautify_frame_style)) ?? def.beautify_frame_style
         beautify_output_mode = (try? c.decode(BeautifyOutputMode.self, forKey: .beautify_output_mode)) ?? def.beautify_output_mode
+        watermark_enabled = (try? c.decode(Bool.self, forKey: .watermark_enabled)) ?? def.watermark_enabled
+        watermark_text = (try? c.decode(String.self, forKey: .watermark_text)) ?? def.watermark_text
+        watermark_position = (try? c.decode(WatermarkPosition.self, forKey: .watermark_position)) ?? def.watermark_position
+        watermark_opacity = (try? c.decode(Float.self, forKey: .watermark_opacity)) ?? def.watermark_opacity
+        watermark_font_size = (try? c.decode(Float.self, forKey: .watermark_font_size)) ?? def.watermark_font_size
+        watermark_color = (try? c.decode(FfiRgbaColor.self, forKey: .watermark_color)) ?? def.watermark_color
+        watermark_angle = (try? c.decode(Float.self, forKey: .watermark_angle)) ?? def.watermark_angle
+        watermark_presets = (try? c.decode([WatermarkPreset].self, forKey: .watermark_presets)) ?? def.watermark_presets
+        history_enabled = (try? c.decode(Bool.self, forKey: .history_enabled)) ?? def.history_enabled
+        history_max_items = (try? c.decode(Int.self, forKey: .history_max_items)) ?? def.history_max_items
         record_format = (try? c.decode(RecordFormat.self, forKey: .record_format)) ?? def.record_format
         record_fps = (try? c.decode(Int.self, forKey: .record_fps)) ?? def.record_fps
         record_system_audio = (try? c.decode(Bool.self, forKey: .record_system_audio)) ?? def.record_system_audio
