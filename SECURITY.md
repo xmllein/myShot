@@ -5,14 +5,14 @@
 **myShot** is designed to be **100% local-first**:
 - It makes **no network requests** and contains no telemetry or analytics.
 - All screen captures, recordings, OCR text recognition, and configuration files stay strictly on the user's Mac.
-- macOS **Screen & System Audio Recording** and optional **Accessibility** permissions are used solely for user-initiated capture, recording, and auto-scroll actions.
+- macOS **Screen & System Audio Recording** and optional **Accessibility**, **Microphone**, and **Camera** permissions are used solely for user-initiated capture, recording (including audio mixing and PiP webcam), and auto-scroll actions.
 
 ## Supported Versions
 
 | Version | Supported |
 | :--- | :--- |
-| `0.2.x` (latest) | :white_check_mark: |
-| `< 0.2.0` | :x: |
+| `0.3.x` (latest) | :white_check_mark: |
+| `< 0.3.0` | :x: |
 
 ## Reporting a Vulnerability
 

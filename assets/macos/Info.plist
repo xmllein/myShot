@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>0.3.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>12.3</string>
     <key>LSUIElement</key>
@@ -30,5 +30,9 @@
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>myShot 需要屏幕录制权限以进行区域截图、窗口识别与贴图。</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>myShot 需要麦克风权限以在录屏时进行人声解说与系统内音混音。</string>
+    <key>NSCameraUsageDescription</key>
+    <string>myShot 需要摄像头权限以在录屏时展示画中画人像窗口。</string>
 </dict>
 </plist>

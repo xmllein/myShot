@@ -1,4 +1,7 @@
+import AppKit
+import AVFoundation
 import CoreGraphics
+import CoreImage
 import Foundation
 import XCTest
 @testable import MyShotApp
@@ -258,6 +261,175 @@ final class MyShotAppTests: XCTestCase {
         store.clearAll()
         XCTAssertEqual(store.items.count, 0)
         XCTAssertEqual(store.totalBytes, 0)
+    }
+
+    // MARK: - v0.3.0 Tests
+
+    func testV030RecordingConfigRoundTrip() throws {
+        var config = AppConfigModel.defaultConfig()
+        config.record_microphone = true
+        config.record_camera_pip = true
+        config.record_input_highlights = true
+
+        let encoded = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(AppConfigModel.self, from: encoded)
+        XCTAssertEqual(decoded.record_microphone, true)
+        XCTAssertEqual(decoded.record_camera_pip, true)
+        XCTAssertEqual(decoded.record_input_highlights, true)
+    }
+
+    func testDualAudioMixerMixingAndSoftClipping() {
+        let mixer = DualAudioMixer()
+        mixer.enqueueMicrophoneSamples([0.4, -0.4, 0.2, -0.2])
+        let popped = mixer.dequeueMicrophoneSamples(count: 6)
+        XCTAssertEqual(popped.count, 6)
+        XCTAssertEqual(popped[0], 0.4, accuracy: 0.001)
+        XCTAssertEqual(popped[4], 0.0, accuracy: 0.001)
+
+        let mixed = DualAudioMixer.mixFloatSamples(
+            system: [0.5, -0.9, 1.0, -1.0],
+            mic: [0.2, -0.9, 1.0, -1.0],
+            systemGain: 0.8,
+            micGain: 1.0
+        )
+        XCTAssertEqual(mixed.count, 4)
+        XCTAssertEqual(mixed[0], 0.6, accuracy: 0.001)
+        // Soft-clipped peaks must remain strictly within (-1, 1)
+        XCTAssertLessThan(abs(mixed[1]), 1.0)
+        XCTAssertLessThan(abs(mixed[2]), 1.0)
+        XCTAssertLessThan(abs(mixed[3]), 1.0)
+
+        // Verify dual-buffer mixer outputs mic even when system audio buffer is completely empty (silent system)
+        mixer.reset()
+        mixer.enqueueMicrophoneSamples([0.5, 0.5, -0.5, -0.5])
+        let micOnlyChunk = mixer.dequeueMixedChunk(frameCount: 2, includeSystem: true, includeMic: true)
+        XCTAssertEqual(micOnlyChunk.count, 4)
+        XCTAssertGreaterThan(micOnlyChunk[0], 0.4)
+        XCTAssertLessThan(micOnlyChunk[2], -0.4)
+    }
+
+    func testHeadsetMicrophone16kMonoResamplesTo48kStereo() throws {
+        // Simulate a Bluetooth HFP headset mic (16kHz mono Float32)
+        guard let inFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
+              let outFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true),
+              let converter = AVAudioConverter(from: inFmt, to: outFmt),
+              let inBuf = AVAudioPCMBuffer(pcmFormat: inFmt, frameCapacity: 320) else {
+            return XCTFail("Failed to build audio formats for resampling test")
+        }
+        inBuf.frameLength = 320 // 20ms @ 16kHz
+        if let ch = inBuf.floatChannelData?[0] {
+            for i in 0..<320 {
+                ch[i] = sinf(Float(i) * 0.25) * 0.6
+            }
+        }
+        let converted = MicrophoneAudioCapturer.convertToInterleavedStereoFloat48k(
+            buffer: inBuf,
+            converter: converter,
+            targetFormat: outFmt
+        )
+        XCTAssertNotNil(converted)
+        // 320 frames @ 16kHz -> ~960 frames @ 48kHz -> ~1920 interleaved stereo samples
+        XCTAssertGreaterThan(converted?.count ?? 0, 1500)
+        let peak = converted?.map { abs($0) }.max() ?? 0
+        XCTAssertGreaterThan(peak, 0.3)
+    }
+
+    func testKeystrokeFormatterOutput() {
+        XCTAssertEqual(
+            KeystrokeFormatter.format(keyCode: 8, charactersIgnoringModifiers: "c", modifiers: [.command]),
+            "⌘ C"
+        )
+        XCTAssertEqual(
+            KeystrokeFormatter.format(keyCode: 21, charactersIgnoringModifiers: "4", modifiers: [.command, .shift]),
+            "⇧ ⌘ 4"
+        )
+        XCTAssertEqual(
+            KeystrokeFormatter.format(keyCode: 49, charactersIgnoringModifiers: " ", modifiers: []),
+            "Space"
+        )
+        XCTAssertEqual(
+            KeystrokeFormatter.format(keyCode: 36, charactersIgnoringModifiers: "\r", modifiers: []),
+            "↩"
+        )
+        XCTAssertEqual(
+            KeystrokeFormatter.format(keyCode: 126, charactersIgnoringModifiers: nil, modifiers: [.option]),
+            "⌥ ↑"
+        )
+    }
+
+    func testSensitiveTextMatcherDetectsEmailsPhonesTokensAndSecrets() {
+        let sample = """
+        Contact: alice.dev@example.com or +86 138-1234-5678
+        OpenAI: sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz123456
+        GitHub: ghp_1234567890abcdefghijklmnopqrstuv
+        Secret: api_key=mySuperSecretValue9988
+        """
+        let matches = SensitiveTextMatcher.findMatches(in: sample)
+        let categories = Set(matches.map(\.category))
+        XCTAssertTrue(categories.contains(.email))
+        XCTAssertTrue(categories.contains(.phone))
+        XCTAssertTrue(categories.contains(.token))
+        XCTAssertTrue(categories.contains(.credential))
+        XCTAssertTrue(matches.contains(where: { $0.matchedText == "alice.dev@example.com" }))
+        XCTAssertTrue(matches.contains(where: { $0.matchedText.contains("138-1234-5678") }))
+        XCTAssertTrue(matches.contains(where: { $0.matchedText.hasPrefix("sk-proj-") }))
+        XCTAssertTrue(matches.contains(where: { $0.matchedText.hasPrefix("ghp_") }))
+        XCTAssertTrue(matches.contains(where: { $0.matchedText == "mySuperSecretValue9988" }))
+    }
+
+    func testBarcodeServiceDetectsGeneratedQRCode() async throws {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else {
+            return XCTFail("CIQRCodeGenerator unavailable")
+        }
+        let payload = "https://github.com/xmllein/myShot"
+        filter.setValue(Data(payload.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else {
+            return XCTFail("Failed to generate QR CIImage")
+        }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let padded = scaled.composited(over: CIImage(color: .white).cropped(to: scaled.extent.insetBy(dx: -24, dy: -24)))
+        let ctx = CIContext()
+        guard let cg = ctx.createCGImage(padded, from: padded.extent) else {
+            return XCTFail("Failed to render QR CGImage")
+        }
+
+        let detected = await BarcodeService.detectBarcodes(in: cg)
+        XCTAssertEqual(detected.count, 1)
+        XCTAssertEqual(detected.first?.payload, payload)
+        XCTAssertEqual(detected.first?.symbologyName, "QR Code")
+        XCTAssertEqual(detected.first?.webURL?.absoluteString, payload)
+    }
+
+    func testScreenRecorderOffsetSampleBufferTimingShiftsPTSForPauseResume() throws {
+        let samples = [Float](repeating: 0.25, count: 960 * 2)
+        let originalPTS = CMTime(seconds: 12.5, preferredTimescale: 600)
+        guard let original = DualAudioMixer.makeInterleavedStereoSampleBuffer(
+            samples: samples,
+            sampleRate: 48_000,
+            pts: originalPTS
+        ) else {
+            return XCTFail("Failed to construct sample buffer")
+        }
+
+        // Zero offset returns original timing unchanged
+        let unchanged = ScreenRecorderService.offsetSampleBufferTiming(original, by: .zero)
+        XCTAssertNotNil(unchanged)
+        XCTAssertEqual(
+            CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(unchanged!)),
+            12.5,
+            accuracy: 1e-4
+        )
+
+        // 5-second pause offset shifts PTS backward by 5.0s so video stays aligned with paused audio
+        let pauseOffset = CMTime(seconds: 5.0, preferredTimescale: 600)
+        let shifted = ScreenRecorderService.offsetSampleBufferTiming(original, by: pauseOffset)
+        XCTAssertNotNil(shifted)
+        XCTAssertEqual(
+            CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(shifted!)),
+            7.5,
+            accuracy: 1e-4
+        )
     }
 
     // MARK: - Helpers

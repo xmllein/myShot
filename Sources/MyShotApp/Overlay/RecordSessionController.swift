@@ -6,17 +6,52 @@ final class RecordSessionState: ObservableObject {
     @Published var format: RecordFormat
     @Published var fps: Int
     @Published var captureSystemAudio: Bool
+    @Published var captureMicrophone: Bool
+    @Published var selectedMicDeviceUID: String?
+    @Published var availableMicDevices: [AudioInputDevice] = []
+    @Published var defaultMicName: String = ""
+    @Published var micLevel: Float = 0
+    @Published var cameraPipEnabled: Bool
+    @Published var showInputHighlights: Bool
     @Published var showCursor: Bool
     @Published var isRecording: Bool = false
     @Published var isPaused: Bool = false
     @Published var elapsedSeconds: Int = 0
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet {
+            if oldValue != errorMessage {
+                onLayoutChange?()
+            }
+        }
+    }
+    var onLayoutChange: (() -> Void)?
 
     init(config: AppConfigModel) {
         self.format = config.record_format
         self.fps = config.record_fps
         self.captureSystemAudio = config.record_system_audio
+        self.captureMicrophone = config.record_microphone
+        self.selectedMicDeviceUID = config.record_mic_device_uid
+        self.cameraPipEnabled = config.record_camera_pip
+        self.showInputHighlights = config.record_input_highlights
         self.showCursor = config.capture_cursor
+        refreshMicDevices()
+    }
+
+    func refreshMicDevices() {
+        self.availableMicDevices = AudioInputDeviceManager.listInputDevices()
+        self.defaultMicName = AudioInputDeviceManager.defaultInputDeviceName() ?? L10n.t("默认麦克风", "Default Mic")
+        if let uid = selectedMicDeviceUID, !availableMicDevices.contains(where: { $0.uid == uid }) {
+            selectedMicDeviceUID = nil
+        }
+    }
+
+    var activeMicDisplayName: String {
+        if let uid = selectedMicDeviceUID,
+           let dev = availableMicDevices.first(where: { $0.uid == uid }) {
+            return dev.name
+        }
+        return defaultMicName
     }
 
     var formattedTime: String {
@@ -28,6 +63,7 @@ final class RecordSessionState: ObservableObject {
 
 struct RecordControlBarView: View {
     @ObservedObject var state: RecordSessionState
+    let onToggleCameraPip: () -> Void
     let onStart: () -> Void
     let onTogglePause: () -> Void
     let onStop: () -> Void
@@ -89,6 +125,97 @@ struct RecordControlBarView: View {
                     .disabled(state.format == .gif)
                     .help(state.format == .gif ? L10n.t("GIF 格式不含音频", "GIF does not include audio") : L10n.t("录制系统内音", "Capture system audio"))
 
+                    HStack(spacing: 1) {
+                        Button {
+                            state.refreshMicDevices()
+                            state.captureMicrophone.toggle()
+                        } label: {
+                            Image(systemName: state.captureMicrophone && state.format != .gif ? "mic.fill" : "mic.slash.fill")
+                                .font(.system(size: 13))
+                                .frame(width: 24, height: 26)
+                                .background(state.captureMicrophone && state.format != .gif ? Color.accentColor.opacity(0.22) : Color.clear)
+                                .foregroundStyle(state.format == .gif ? Color.secondary.opacity(0.4) : (state.captureMicrophone ? Color.accentColor : Color.secondary))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.format == .gif)
+                        .help(state.format == .gif
+                              ? L10n.t("GIF 格式不含音频", "GIF does not include audio")
+                              : L10n.t("录制麦克风：\(state.activeMicDisplayName)（与系统内音双轨混音）", "Capture microphone: \(state.activeMicDisplayName)"))
+
+                        if state.format != .gif {
+                            Menu {
+                                Button {
+                                    state.selectedMicDeviceUID = nil
+                                    state.captureMicrophone = true
+                                } label: {
+                                    if state.selectedMicDeviceUID == nil {
+                                        Label(L10n.t("跟随系统默认 (\(state.defaultMicName))", "System Default (\(state.defaultMicName))"), systemImage: "checkmark")
+                                    } else {
+                                        Text(L10n.t("跟随系统默认 (\(state.defaultMicName))", "System Default (\(state.defaultMicName))"))
+                                    }
+                                }
+                                if !state.availableMicDevices.isEmpty {
+                                    Divider()
+                                    ForEach(state.availableMicDevices) { dev in
+                                        Button {
+                                            state.selectedMicDeviceUID = dev.uid
+                                            state.captureMicrophone = true
+                                        } label: {
+                                            if state.selectedMicDeviceUID == dev.uid {
+                                                Label(dev.name, systemImage: "checkmark")
+                                            } else {
+                                                Text(dev.name)
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .frame(width: 14, height: 26)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help(L10n.t("选择麦克风设备（支持蓝牙耳机 / USB 麦 / 内置麦）", "Select microphone input device"))
+                        }
+                    }
+
+                    Button(action: onToggleCameraPip) {
+                        Image(systemName: state.cameraPipEnabled ? "person.crop.circle.fill" : "person.crop.circle")
+                            .font(.system(size: 13.5))
+                            .frame(width: 26, height: 26)
+                            .background(state.cameraPipEnabled ? Color.accentColor.opacity(0.22) : Color.clear)
+                            .foregroundStyle(state.cameraPipEnabled ? Color.accentColor : .secondary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("摄像头画中画（可拖拽/滚轮缩放/双击切换形状）", "Camera PiP (drag to move, scroll to resize, double-click for shape)"))
+
+                    Button {
+                        state.showInputHighlights.toggle()
+                        if state.showInputHighlights && !RecordInputHighlightController.hasInputMonitoringPermission() {
+                            RecordInputHighlightController.requestInputMonitoringPermission()
+                            state.errorMessage = L10n.t(
+                                "全局按键提示需在「系统设置 > 隐私与安全性 > 输入监控」中授权 myShot",
+                                "Global keystroke HUD requires Input Monitoring permission in System Settings"
+                            )
+                        } else if !state.showInputHighlights {
+                            state.errorMessage = nil
+                        }
+                    } label: {
+                        Image(systemName: "command.circle.fill")
+                            .font(.system(size: 13.5))
+                            .frame(width: 26, height: 26)
+                            .background(state.showInputHighlights ? Color.accentColor.opacity(0.22) : Color.clear)
+                            .foregroundStyle(state.showInputHighlights ? Color.accentColor : .secondary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("按键与鼠标点击高亮提示", "Keystroke & Mouse Click Highlights"))
+
                     Button {
                         state.showCursor.toggle()
                     } label: {
@@ -141,6 +268,23 @@ struct RecordControlBarView: View {
                     Text("\(state.format.displayName) • \(state.fps)fps")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+
+                    if state.captureMicrophone && state.format != .gif {
+                        HStack(spacing: 3) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(state.micLevel > 0.03 ? Color.green : Color.secondary)
+                            Capsule()
+                                .fill(Color.secondary.opacity(0.25))
+                                .frame(width: 24, height: 5)
+                                .overlay(alignment: .leading) {
+                                    Capsule()
+                                        .fill(state.micLevel > 0.7 ? Color.orange : Color.green)
+                                        .frame(width: max(3, CGFloat(min(1.0, state.micLevel * 2.2)) * 24), height: 5)
+                                }
+                        }
+                        .help(state.activeMicDisplayName)
+                    }
 
                     Divider().frame(height: 16)
 
@@ -209,6 +353,9 @@ final class RecordSessionController {
     private let borderView: RecordBorderView
     private let controlPanel: NSPanel
     private var countdownHUD: CountdownHUDController?
+    private var cameraPipController: RecordCameraPiPController?
+    private var cameraPipInitTask: Task<Void, Never>?
+    private var inputHighlightController: RecordInputHighlightController?
 
     private var timer: Timer?
     private var keyMonitor: Any?
@@ -276,6 +423,7 @@ final class RecordSessionController {
 
         let barView = RecordControlBarView(
             state: state,
+            onToggleCameraPip: { [weak self] in self?.toggleCameraPipPreview() },
             onStart: { [weak self] in self?.startRecording() },
             onTogglePause: { [weak self] in self?.togglePause() },
             onStop: { [weak self] in self?.stopAndSave() },
@@ -283,16 +431,31 @@ final class RecordSessionController {
         )
         let host = NSHostingView(rootView: barView)
         cPanel.contentView = host
+        state.onLayoutChange = { [weak self] in
+            self?.repositionControlPanelAsync()
+        }
         repositionControlPanel(for: appKitSel, fittingSize: host.fittingSize)
 
         borderPanel.orderFrontRegardless()
         controlPanel.orderFrontRegardless()
+
+        if state.cameraPipEnabled {
+            enableCameraPipOverlay(in: appKitSel)
+        }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, !self.state.isRecording else { return event }
             if event.keyCode == 53 { self.cancel(); return nil }
             if event.keyCode == 36 || event.keyCode == 76 { self.startRecording(); return nil }
             return event
+        }
+    }
+
+    private func repositionControlPanelAsync() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let host = self.controlPanel.contentView else { return }
+            host.layoutSubtreeIfNeeded()
+            self.repositionControlPanel(for: self.appKitSelectionRect, fittingSize: host.fittingSize)
         }
     }
 
@@ -305,6 +468,48 @@ final class RecordSessionController {
         controlPanel.setFrame(NSRect(x: cx, y: cy, width: fittingSize.width, height: fittingSize.height), display: true)
     }
 
+    private var appKitSelectionRect: NSRect {
+        NSRect(
+            x: screenFrame.minX + selectionTopLeft.minX,
+            y: screenFrame.maxY - selectionTopLeft.maxY,
+            width: selectionTopLeft.width,
+            height: selectionTopLeft.height
+        )
+    }
+
+    private func toggleCameraPipPreview() {
+        if state.cameraPipEnabled {
+            state.cameraPipEnabled = false
+            cameraPipController?.close()
+            cameraPipController = nil
+        } else {
+            state.cameraPipEnabled = true
+            enableCameraPipOverlay(in: appKitSelectionRect)
+        }
+    }
+
+    private func enableCameraPipOverlay(in appKitSel: NSRect) {
+        guard cameraPipController == nil else { return }
+        cameraPipInitTask?.cancel()
+        cameraPipInitTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.cameraPipInitTask = nil }
+            do {
+                let pip = try await RecordCameraPiPController.create(in: appKitSel)
+                if self.state.cameraPipEnabled {
+                    self.cameraPipController = pip
+                    self.state.errorMessage = nil
+                } else {
+                    pip.close()
+                }
+            } catch {
+                self.state.cameraPipEnabled = false
+                self.state.errorMessage = error.localizedDescription
+                self.repositionControlPanelAsync()
+            }
+        }
+    }
+
     private func startRecording() {
         guard countdownHUD == nil, !state.isRecording else { return }
 
@@ -312,15 +517,14 @@ final class RecordSessionController {
         configStore.config.record_format = state.format
         configStore.config.record_fps = state.fps
         configStore.config.record_system_audio = state.captureSystemAudio
+        configStore.config.record_microphone = state.captureMicrophone
+        configStore.config.record_mic_device_uid = state.selectedMicDeviceUID
+        configStore.config.record_camera_pip = state.cameraPipEnabled
+        configStore.config.record_input_highlights = state.showInputHighlights
 
         // Hide setup bar during 3-second countdown centered inside the recording region
         controlPanel.orderOut(nil)
-        let appKitSel = NSRect(
-            x: screenFrame.minX + selectionTopLeft.minX,
-            y: screenFrame.maxY - selectionTopLeft.maxY,
-            width: selectionTopLeft.width,
-            height: selectionTopLeft.height
-        )
+        let appKitSel = appKitSelectionRect
         countdownHUD = CountdownHUDController(
             seconds: 3,
             centerIn: appKitSel,
@@ -333,19 +537,53 @@ final class RecordSessionController {
     }
 
     private func beginActualRecording() {
-        let opts = RecordOptions(
-            displayID: displayID,
-            selectionTopLeft: selectionTopLeft,
-            scaleFactor: scaleFactor,
-            format: state.format,
-            fps: state.fps,
-            captureSystemAudio: state.captureSystemAudio,
-            showCursor: state.showCursor,
-            outputDirectory: configStore.config.save_dir
-        )
+        let appKitSel = appKitSelectionRect
+        var createdNewOverlay = false
+        if state.showInputHighlights && inputHighlightController == nil {
+            inputHighlightController = RecordInputHighlightController(selectionAppKitFrame: appKitSel)
+            createdNewOverlay = true
+        }
+
+        let stateForLevel = self.state
+        recorder.onMicrophoneLevel = { peak in
+            DispatchQueue.main.async {
+                stateForLevel.micLevel = peak
+            }
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
+            // Ensure any in-flight Camera PiP initialization completes so its windowID is captured in SCContentFilter.
+            if self.state.cameraPipEnabled, let initTask = self.cameraPipInitTask {
+                await initTask.value
+            }
+            // Allow WindowServer a brief tick to register newly ordered-front overlay windows for SCShareableContent.
+            if createdNewOverlay || self.cameraPipController != nil {
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+
+            var includedIDs: [CGWindowID] = []
+            if self.state.cameraPipEnabled, let pip = self.cameraPipController {
+                includedIDs.append(pip.windowID)
+            }
+            if self.state.showInputHighlights, let hl = self.inputHighlightController {
+                includedIDs.append(hl.windowID)
+            }
+
+            let opts = RecordOptions(
+                displayID: self.displayID,
+                selectionTopLeft: self.selectionTopLeft,
+                scaleFactor: self.scaleFactor,
+                format: self.state.format,
+                fps: self.state.fps,
+                captureSystemAudio: self.state.captureSystemAudio,
+                captureMicrophone: self.state.captureMicrophone,
+                preferredMicDeviceUID: self.state.selectedMicDeviceUID,
+                showCursor: self.state.showCursor,
+                includedWindowIDs: includedIDs,
+                outputDirectory: self.configStore.config.save_dir
+            )
+
             do {
                 _ = try await self.recorder.start(options: opts)
                 self.state.errorMessage = nil
@@ -354,28 +592,21 @@ final class RecordSessionController {
                 self.state.elapsedSeconds = 0
                 self.borderView.isRecording = true
 
-                // Show compact active recording pill
-                if let host = self.controlPanel.contentView {
-                    let appKitSel = NSRect(
-                        x: self.screenFrame.minX + self.selectionTopLeft.minX,
-                        y: self.screenFrame.maxY - self.selectionTopLeft.maxY,
-                        width: self.selectionTopLeft.width,
-                        height: self.selectionTopLeft.height
-                    )
-                    self.repositionControlPanel(for: appKitSel, fittingSize: host.fittingSize)
-                }
+                // Show compact active recording pill after SwiftUI updates fittingSize
+                self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
 
-                let stateRef = self.state
-                self.timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
-                    DispatchQueue.main.async {
-                        if !stateRef.isPaused {
-                            stateRef.elapsedSeconds += 1
-                        }
+                self.timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, !self.state.isPaused else { return }
+                        self.state.elapsedSeconds += 1
                     }
                 }
             } catch {
+                self.inputHighlightController?.close()
+                self.inputHighlightController = nil
                 self.state.errorMessage = L10n.t("启动录屏失败：\(error.localizedDescription)", "Failed to start recording: \(error.localizedDescription)")
+                self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
             }
         }
@@ -384,6 +615,7 @@ final class RecordSessionController {
     private func togglePause() {
         state.isPaused.toggle()
         recorder.setPaused(state.isPaused)
+        inputHighlightController?.isPaused = state.isPaused
     }
 
     func stopAndSave() {
@@ -414,6 +646,12 @@ final class RecordSessionController {
     private func teardown() {
         countdownHUD?.cancel()
         countdownHUD = nil
+        cameraPipInitTask?.cancel()
+        cameraPipInitTask = nil
+        cameraPipController?.close()
+        cameraPipController = nil
+        inputHighlightController?.close()
+        inputHighlightController = nil
         if let mon = keyMonitor {
             NSEvent.removeMonitor(mon)
             keyMonitor = nil

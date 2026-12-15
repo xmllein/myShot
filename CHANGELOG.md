@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- **Advanced Screen Recording**:
+  - Real-time **Microphone + System Audio dual-track PCM mixing** (`DualAudioMixer`) with soft-clipping for MP4/MOV recordings.
+  - **Camera Picture-in-Picture (PiP)** floating webcam overlay (draggable, scroll-to-resize, double-click/right-click to toggle circle or rounded rectangle) captured directly into recordings via `SCContentFilter` window exceptions.
+  - **Keystroke & Mouse Click Highlights**: live expanding click ripple rings and bottom-center keycap HUD captured during screen recording.
+- **Instant Local QR / Barcode Recognition**: automatic offline Apple Vision `VNDetectBarcodesRequest` inside the capture overlay with green corner bracket highlights, one-click Copy Payload, and one-click Open Link for URLs.
+- **Local Smart Auto-Redaction (`I`)**: one-click offline Vision OCR + pattern engine (`SmartRedactService`) that automatically detects and blurs emails, phone numbers, API tokens (OpenAI/GitHub/AWS/JWT/Bearer), secret credentials, ID numbers, and bank cards using editable, undoable vector mosaic annotations.
+- **Pin Direct Annotation & Translucent UI Compare Mode**:
+  - Direct vector annotation (`A`) on floating pin windows (Rectangle, Ellipse, Arrow, Freehand, Mosaic, Highlight, Text) with Undo/Redo and Retina composited copy.
+  - Semi-transparent **UI Pixel Comparison Mode (`C`)** with quick opacity presets (30%/50%/70%), toggleable 16px alignment grid & pixel coordinate crosshair (`G`), 1px/10px arrow-key nudging, and Mouse Click-Through mode.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

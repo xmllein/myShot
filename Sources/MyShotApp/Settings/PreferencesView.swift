@@ -603,6 +603,9 @@ struct PreferencesView: View {
                 }
 
                 Toggle(L10n.t("默认录制系统内音（MP4 / MOV）", "Capture system audio by default (MP4 / MOV)", isEnglish: en), isOn: $store.config.record_system_audio)
+                Toggle(L10n.t("默认录制麦克风并双轨混音（MP4 / MOV）", "Capture microphone with dual-track mixing (MP4 / MOV)", isEnglish: en), isOn: $store.config.record_microphone)
+                Toggle(L10n.t("默认开启摄像头画中画", "Enable camera picture-in-picture by default", isEnglish: en), isOn: $store.config.record_camera_pip)
+                Toggle(L10n.t("默认开启按键 / 鼠标点击高亮提示", "Show keystroke & mouse click highlights by default", isEnglish: en), isOn: $store.config.record_input_highlights)
             } header: {
                 Text(L10n.t("录屏默认参数", "Recording Defaults", isEnglish: en))
             } footer: {
@@ -1280,7 +1283,8 @@ struct PreferencesView: View {
                     .multilineTextAlignment(.center)
 
                     HStack(spacing: 8) {
-                        statusPill(text: "v0.2.0", color: .blue)
+                        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.0"
+                        statusPill(text: "v\(appVersion)", color: .blue)
                         statusPill(text: "MIT / Apache-2.0", color: .teal)
                         statusPill(text: "100% Native Swift", color: .indigo)
                     }

@@ -21,6 +21,8 @@ enum CaptureOverlayResult {
     case startScrollCapture(CGRect, CGDirectDisplayID, CGFloat)
     case startRecord(CGRect, CGDirectDisplayID, CGFloat)
     case copyColor(String)
+    case copyBarcode(String)
+    case openBarcodeURL(URL)
 }
 
 final class CaptureOverlayPanel: NSPanel {
@@ -145,6 +147,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private let toolbarState = OverlayToolbarState()
     private var toolbarHost: NSHostingView<OverlayToolbarView>?
+    private var toolbarCustomOrigin: CGPoint?
+    private var toolbarDragStartOrigin: CGPoint?
     private var activeTextField: NSTextField?
     private var activeTextOrigin: CGPoint?
     private var editingTextAnnotationIndex: Int?
@@ -181,6 +185,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var mosaicPatchCache: [MosaicCacheKey: CGImage] = [:]
     private var nextCounter: UInt32 = 1
     private var draftFreehand: [FfiPoint] = []
+    private var barcodeTask: Task<Void, Never>?
+    private var smartRedactTask: Task<Void, Never>?
+    private var toastDismissWorkItem: DispatchWorkItem?
 
     // Raw pixel buffer for instant magnifier sampling
     private let sampleBitmap: NSBitmapImageRep
@@ -237,10 +244,19 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         setupToolbar()
         updateToolbarVisibility()
+        if selection != nil {
+            scheduleBarcodeDetection()
+        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        barcodeTask?.cancel()
+        smartRedactTask?.cancel()
+        toastDismissWorkItem?.cancel()
     }
 
     override func updateTrackingAreas() {
@@ -266,6 +282,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         selectedAnnotationIndex = nil
         mosaicPatchCache.removeAll()
         nextCounter = 1
+        barcodeTask?.cancel()
+        barcodeTask = nil
+        smartRedactTask?.cancel()
+        smartRedactTask = nil
+        toolbarCustomOrigin = nil
+        toolbarDragStartOrigin = nil
+        toolbarState.detectedBarcodes = []
+        toolbarState.isSmartRedacting = false
+        toolbarState.statusToast = nil
         toolbarState.canUndo = false
         toolbarState.canRedo = false
         toolbarState.activeTool = .select
@@ -293,13 +318,28 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onUndo: { [weak self] in self?.performUndo() },
             onRedo: { [weak self] in self?.performRedo() },
             onDeleteSelected: { [weak self] in self?.deleteSelectedAnnotation() },
+            onSmartRedact: { [weak self] in self?.performSmartRedact() },
+            onCopyBarcode: { [weak self] barcode in
+                guard let self else { return }
+                ClipboardService.copyText(barcode.payload)
+                self.showOverlayToast(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode payload"))
+            },
+            onOpenBarcodeURL: { [weak self] url in
+                self?.onFinish(.openBarcodeURL(url))
+            },
             onStartScrollCapture: { [weak self] in self?.triggerScrollCapture() },
             onStartRecord: { [weak self] in self?.triggerRecord() },
             onOCR: { [weak self] in self?.finishWithAction(.ocr) },
             onPin: { [weak self] in self?.finishWithAction(.pin) },
             onSave: { [weak self] in self?.finishWithAction(.save) },
             onCancel: { [weak self] in self?.onFinish(.cancel) },
-            onCopy: { [weak self] in self?.finishWithAction(.copy) }
+            onCopy: { [weak self] in self?.finishWithAction(.copy) },
+            onToolbarDragChanged: { [weak self] translation in
+                self?.handleToolbarDrag(translation: translation)
+            },
+            onToolbarDragEnded: { [weak self] in
+                self?.toolbarDragStartOrigin = nil
+            }
         )
         let host = NSHostingView(rootView: view)
         host.isHidden = true
@@ -328,6 +368,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
         let fitting = host.fittingSize
+        if let custom = toolbarCustomOrigin {
+            let cx = max(8, min(custom.x, bounds.width - fitting.width - 8))
+            let cy = max(8, min(custom.y, bounds.height - fitting.height - 8))
+            let clamped = CGPoint(x: cx, y: cy)
+            toolbarCustomOrigin = clamped
+            host.frame = CGRect(origin: clamped, size: fitting)
+            host.isHidden = false
+            return
+        }
         let x = max(8, min(sel.minX, bounds.width - fitting.width - 8))
         let y: CGFloat
         if sel.maxY + 8 + fitting.height <= bounds.height - 8 {
@@ -337,6 +386,20 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         host.frame = CGRect(x: x, y: y, width: fitting.width, height: fitting.height)
         host.isHidden = false
+    }
+
+    private func handleToolbarDrag(translation: CGSize) {
+        guard let host = toolbarHost, !host.isHidden else { return }
+        if toolbarDragStartOrigin == nil {
+            toolbarDragStartOrigin = host.frame.origin
+        }
+        guard let start = toolbarDragStartOrigin else { return }
+        let fitting = host.fittingSize
+        let nextX = max(8, min(start.x + translation.width, bounds.width - fitting.width - 8))
+        let nextY = max(8, min(start.y + translation.height, bounds.height - fitting.height - 8))
+        let clamped = CGPoint(x: nextX, y: nextY)
+        toolbarCustomOrigin = clamped
+        host.frame = CGRect(origin: clamped, size: fitting)
     }
 
     // MARK: - Actions & Export
@@ -356,6 +419,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func finishWithAction(_ kind: ExportKind) {
+        barcodeTask?.cancel()
+        smartRedactTask?.cancel()
         commitActiveTextField()
         let scaleX = CGFloat(capture.image.width) / max(1.0, bounds.width)
         let scaleY = CGFloat(capture.image.height) / max(1.0, bounds.height)
@@ -739,6 +804,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             switch chars {
             case "t" where !mods.contains(.command): finishWithAction(.pin)
             case "o" where !mods.contains(.command): finishWithAction(.ocr)
+            case "i" where !mods.contains(.command) && selection != nil: performSmartRedact()
             case "s" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerScrollCapture()
             case "w" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerRecord()
             case "v": toolbarState.activeTool = .select
@@ -841,9 +907,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // Double-click inside selection triggers the configured action (unless disabled or clicking an editable annotation)
+        // Double-click inside selection triggers the configured action (Copy / Pin / Save)
+        // only when in select mode and not clicking an editable annotation, avoiding accidental exits while drawing.
         if event.clickCount == 2,
            let sel = selection, sel.contains(pt),
+           !editOnlyMode,
+           config.double_click_action != .none,
            toolbarState.activeTool == .select,
            hitTestEditableAnnotation(at: pt, activeTool: .select) == nil {
             switch config.double_click_action {
@@ -968,6 +1037,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             } else {
                 onSelectionStarted(capture.displayID)
                 dragMode = .creatingSelection
+                toolbarCustomOrigin = nil
+                toolbarDragStartOrigin = nil
                 annotations.removeAll()
                 undoSnapshots.removeAll()
                 redoSnapshots.removeAll()
@@ -1177,6 +1248,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             pushUndoSnapshot(snapshot)
         }
 
+        let previousDragMode = dragMode
         dragSnapshotBeforeEdit = nil
         dragOriginalAnnotation = nil
         dragDidModifyAnnotation = false
@@ -1184,6 +1256,128 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         updateCursor(at: pt)
         updateToolbarVisibility()
         needsDisplay = true
+
+        switch previousDragMode {
+        case .creatingSelection, .movingSelection,
+             .resizeN, .resizeS, .resizeW, .resizeE,
+             .resizeNW, .resizeNE, .resizeSW, .resizeSE:
+            scheduleBarcodeDetection()
+        default:
+            break
+        }
+    }
+
+    // MARK: - Local QR/Barcode Instant Recognition & Smart Auto-Redaction
+
+    private func croppedSelectionCGImage(for sel: CGRect) -> CGImage? {
+        let scaleX = CGFloat(capture.image.width) / max(1.0, bounds.width)
+        let scaleY = CGFloat(capture.image.height) / max(1.0, bounds.height)
+        let cropPx = CGRect(
+            x: max(0, min((sel.minX * scaleX).rounded(), CGFloat(capture.image.width - 1))),
+            y: max(0, min((sel.minY * scaleY).rounded(), CGFloat(capture.image.height - 1))),
+            width: max(1, min((sel.width * scaleX).rounded(), CGFloat(capture.image.width) - max(0, (sel.minX * scaleX).rounded()))),
+            height: max(1, min((sel.height * scaleY).rounded(), CGFloat(capture.image.height) - max(0, (sel.minY * scaleY).rounded())))
+        )
+        return capture.image.cropping(to: cropPx)
+    }
+
+    private func scheduleBarcodeDetection() {
+        barcodeTask?.cancel()
+        guard let sel = selection, sel.width >= 20, sel.height >= 20,
+              let cropped = croppedSelectionCGImage(for: sel) else {
+            toolbarState.detectedBarcodes = []
+            return
+        }
+        let targetSel = sel
+        barcodeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            let found = await BarcodeService.detectBarcodes(in: cropped)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self, self.selection == targetSel else { return }
+                self.toolbarState.detectedBarcodes = found
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    private func performSmartRedact() {
+        guard !toolbarState.isSmartRedacting,
+              let sel = selection, sel.width >= 20, sel.height >= 20,
+              let cropped = croppedSelectionCGImage(for: sel) else {
+            return
+        }
+        commitActiveTextField()
+        toolbarState.isSmartRedacting = true
+        let targetSel = sel
+
+        smartRedactTask?.cancel()
+        smartRedactTask = Task { [weak self] in
+            let matches = await SmartRedactService.detectSensitiveRegions(
+                in: cropped,
+                selectionRectInCanvas: targetSel
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self else { return }
+                self.toolbarState.isSmartRedacting = false
+                guard self.selection == targetSel else { return }
+
+                // Filter out regions already covered by an existing mosaic annotation
+                let existingMosaics: [CGRect] = self.annotations.compactMap { item in
+                    if case let .mosaic(r, _, _, _) = item {
+                        return self.cgRect(from: r)
+                    }
+                    return nil
+                }
+
+                var newMosaics: [AnnotationItem] = []
+                for match in matches {
+                    let r = match.rectInCanvas
+                    let alreadyCovered = existingMosaics.contains { existing in
+                        let inter = existing.intersection(r)
+                        guard !inter.isNull else { return false }
+                        let areaRatio = (inter.width * inter.height) / max(1.0, r.width * r.height)
+                        return areaRatio >= 0.75
+                    }
+                    if !alreadyCovered {
+                        newMosaics.append(.mosaic(
+                            rect: self.ffiRect(from: r),
+                            block_size: max(10, self.toolbarState.mosaicBlockSize),
+                            mode: self.toolbarState.mosaicMode,
+                            opacity: 1.0
+                        ))
+                    }
+                }
+
+                if newMosaics.isEmpty {
+                    let msg = matches.isEmpty
+                        ? L10n.t("未检测到邮箱、手机号或 Token 等敏感信息", "No emails, phone numbers, or tokens detected")
+                        : L10n.t("检测到的敏感区域已全部打码", "All detected sensitive regions are already blurred")
+                    self.showOverlayToast(msg)
+                } else {
+                    self.pushUndoSnapshot()
+                    self.annotations.append(contentsOf: newMosaics)
+                    self.selectedAnnotationIndex = self.annotations.count - 1
+                    self.needsDisplay = true
+                    self.showOverlayToast(L10n.t(
+                        "已本地智能打码 \(newMosaics.count) 处敏感信息（⌘Z 可撤销）",
+                        "Auto-redacted \(newMosaics.count) sensitive item(s) locally (⌘Z to undo)"
+                    ))
+                }
+            }
+        }
+    }
+
+    private func showOverlayToast(_ message: String) {
+        toastDismissWorkItem?.cancel()
+        toolbarState.statusToast = message
+        let work = DispatchWorkItem { [weak self] in
+            self?.toolbarState.statusToast = nil
+        }
+        toastDismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8, execute: work)
     }
 
     // MARK: - Drawing
@@ -1215,6 +1409,24 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 drawDraftAnnotation(ctx: ctx)
             }
             ctx.restoreGState()
+
+            // Draw detected QR / barcode corner brackets inside selection
+            if !toolbarState.detectedBarcodes.isEmpty {
+                ctx.saveGState()
+                ctx.clip(to: sel)
+                for (bIdx, barcode) in toolbarState.detectedBarcodes.enumerated() {
+                    let bb = barcode.boundingBoxTopLeft
+                    let rect = CGRect(
+                        x: sel.minX + bb.minX * sel.width,
+                        y: sel.minY + bb.minY * sel.height,
+                        width: bb.width * sel.width,
+                        height: bb.height * sel.height
+                    )
+                    let isSelected = (bIdx == toolbarState.selectedBarcodeIndex)
+                    drawBarcodeCornerBrackets(ctx: ctx, rect: rect, highlighted: isSelected)
+                }
+                ctx.restoreGState()
+            }
 
             // Selection border + 8 handles (hidden in editOnlyMode)
             if !editOnlyMode {
@@ -1318,6 +1530,37 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.fill(CGRect(x: 0, y: cutout.maxY, width: bounds.width, height: bounds.height - cutout.maxY))
         ctx.fill(CGRect(x: 0, y: cutout.minY, width: cutout.minX, height: cutout.height))
         ctx.fill(CGRect(x: cutout.maxX, y: cutout.minY, width: bounds.width - cutout.maxX, height: cutout.height))
+    }
+
+    private func drawBarcodeCornerBrackets(ctx: CGContext, rect: CGRect, highlighted: Bool) {
+        let color = highlighted ? NSColor.systemGreen : NSColor.systemGreen.withAlphaComponent(0.65)
+        let cornerLen = max(8.0, min(18.0, min(rect.width, rect.height) * 0.24))
+        ctx.saveGState()
+        ctx.setFillColor(color.withAlphaComponent(highlighted ? 0.12 : 0.06).cgColor)
+        ctx.fill(rect)
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(highlighted ? 2.6 : 1.8)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        // Top-left
+        ctx.move(to: CGPoint(x: rect.minX, y: rect.minY + cornerLen))
+        ctx.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        ctx.addLine(to: CGPoint(x: rect.minX + cornerLen, y: rect.minY))
+        // Top-right
+        ctx.move(to: CGPoint(x: rect.maxX - cornerLen, y: rect.minY))
+        ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + cornerLen))
+        // Bottom-right
+        ctx.move(to: CGPoint(x: rect.maxX, y: rect.maxY - cornerLen))
+        ctx.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        ctx.addLine(to: CGPoint(x: rect.maxX - cornerLen, y: rect.maxY))
+        // Bottom-left
+        ctx.move(to: CGPoint(x: rect.minX + cornerLen, y: rect.maxY))
+        ctx.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        ctx.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - cornerLen))
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     private func drawDimensionBadge(sel: CGRect) {
@@ -1863,9 +2106,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             break
         }
 
-        // Always use standard pointer when hovering over the floating toolbar
+        // Show hand cursor over primary draggable toolbar; standard arrow over sub-panel sliders
         if let host = toolbarHost, !host.isHidden, host.frame.contains(pt) {
-            NSCursor.arrow.set()
+            if toolbarState.isDraggingToolbar {
+                NSCursor.closedHand.set()
+            } else if pt.y <= host.frame.minY + 46 {
+                NSCursor.openHand.set()
+            } else {
+                NSCursor.arrow.set()
+            }
             return
         }
 
