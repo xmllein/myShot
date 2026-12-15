@@ -9,6 +9,7 @@ enum HotkeyAction: UInt32, CaseIterable {
     case captureDelayed = 5
     case captureOCR = 6
     case captureRecord = 7
+    case openHistory = 8
 }
 
 final class HotkeyManager {
@@ -40,6 +41,7 @@ final class HotkeyManager {
         register(action: .captureDelayed, spec: config.capture_delayed, fallbackCode: UInt32(kVK_ANSI_D), fallbackMods: UInt32(optionKey))
         register(action: .captureOCR, spec: config.capture_ocr, fallbackCode: UInt32(kVK_ANSI_O), fallbackMods: UInt32(optionKey))
         register(action: .captureRecord, spec: config.capture_record, fallbackCode: UInt32(kVK_ANSI_W), fallbackMods: UInt32(optionKey))
+        register(action: .openHistory, spec: config.open_history, fallbackCode: UInt32(kVK_ANSI_H), fallbackMods: UInt32(optionKey))
     }
 
     private func unregisterAll() {

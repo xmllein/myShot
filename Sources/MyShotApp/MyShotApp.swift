@@ -15,11 +15,14 @@ struct MyShotMain {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let configStore = AppConfigStore()
+    private let historyStore = ScreenshotHistoryStore()
     private var statusItem: NSStatusItem?
     private var hotkeyManager: HotkeyManager?
     private var preferencesWindow: NSWindow?
+    private var historyWindow: NSWindow?
 
     private var activeOverlays: [CaptureOverlayController] = []
+    private var activeReEditWindow: HistoryReEditWindowController?
     private var activeCountdown: CountdownHUDController?
     private var activeScrollCapture: ScrollCaptureController?
     private var activeRecordSession: RecordSessionController?
@@ -40,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         configStore.onLanguageChanged = { [weak self] in
             self?.rebuildMenuBarMenu()
             self?.preferencesWindow?.title = L10n.t("myShot 偏好设置", "myShot Preferences")
+            self?.historyWindow?.title = L10n.t("myShot 截图历史画廊", "myShot Screenshot History")
         }
         setupMenuBar()
         setupHotkeys()
@@ -50,9 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            let img = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "myShot")
-            img?.isTemplate = true
-            button.image = img
+            button.image = AppBrandIcon.menuBarIcon()
+            button.imageScaling = .scaleProportionallyDown
             button.toolTip = "myShot"
         }
 
@@ -67,6 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let prefs = NSMenuItem(title: L10n.t("偏好设置与快速上手…", "Preferences & Quick Start…"), action: #selector(openPreferences), keyEquivalent: ",")
         prefs.target = self
         menu.addItem(prefs)
+
+        let historyItem = NSMenuItem(title: L10n.t("截图历史画廊…", "Screenshot History Gallery…"), action: #selector(openHistoryGallery), keyEquivalent: "h")
+        historyItem.keyEquivalentModifierMask = [.option]
+        historyItem.target = self
+        menu.addItem(historyItem)
 
         menu.addItem(.separator())
 
@@ -142,6 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.startCapture(initialSelection: nil, delayMs: 0, ocrMode: true)
             case .captureRecord:
                 self.toggleOrStartRecording(delayMs: 0)
+            case .openHistory:
+                self.openHistoryGallery()
             }
         }
         manager.registerAll(from: configStore.config.hotkeys)
@@ -160,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let rootView = PreferencesView(
             store: configStore,
+            historyStore: historyStore,
             onOpenScreenPermission: { [weak self] in self?.openScreenPermissionSettings() },
             onRelaunch: { [weak self] in self?.relaunchApp() },
             onTriggerCapture: { [weak self] in
@@ -189,7 +200,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             },
             onOpenSaveDir: { [weak self] in
                 self?.openSaveDir()
-            }
+            },
+            onCopyHistoryItem: { [weak self] item in self?.copyHistoryItem(item) },
+            onReEditHistoryItem: { [weak self] item in self?.reEditHistoryItem(item) },
+            onRePinHistoryItem: { [weak self] item in self?.rePinHistoryItem(item) },
+            onSaveOrRevealHistoryItem: { [weak self] item in self?.saveOrRevealHistoryItem(item) }
         )
 
         let win = NSWindow(
@@ -216,18 +231,131 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
+    // MARK: - Screenshot History Gallery & Re-Edit
+
+    @objc func openHistoryGallery() {
+        if let win = historyWindow {
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let view = HistoryGalleryView(
+            historyStore: historyStore,
+            configStore: configStore,
+            onCopy: { [weak self] item in self?.copyHistoryItem(item) },
+            onReEdit: { [weak self] item in self?.reEditHistoryItem(item) },
+            onRePin: { [weak self] item in self?.rePinHistoryItem(item) },
+            onSaveOrReveal: { [weak self] item in self?.saveOrRevealHistoryItem(item) }
+        )
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = L10n.t("myShot 截图历史画廊", "myShot Screenshot History")
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.center()
+        win.contentView = NSHostingView(rootView: view)
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        self.historyWindow = win
+    }
+
+    private func recordToHistoryIfEnabled(
+        image: CGImage,
+        rawImage: CGImage? = nil,
+        annotations: [AnnotationItem] = [],
+        scaleFactor: CGFloat,
+        actionKind: HistoryActionKind,
+        sourceAppName: String? = nil,
+        savedFilePath: String? = nil
+    ) {
+        guard configStore.config.history_enabled else { return }
+        historyStore.record(
+            image: image,
+            rawImage: rawImage,
+            annotations: annotations,
+            scaleFactor: scaleFactor,
+            actionKind: actionKind,
+            sourceAppName: sourceAppName,
+            savedFilePath: savedFilePath,
+            maxItems: configStore.config.history_max_items
+        )
+    }
+
+    private func copyHistoryItem(_ item: ScreenshotHistoryItem) {
+        guard let cg = historyStore.loadImage(for: item) else { return }
+        ClipboardService.copyImage(cg, scaleFactor: CGFloat(item.scaleFactor))
+        configStore.statusMessage = L10n.t(
+            "已从历史记录复制截图 (\(item.dimensionText))",
+            "Copied screenshot from history (\(item.dimensionText))"
+        )
+    }
+
+    private func rePinHistoryItem(_ item: ScreenshotHistoryItem) {
+        guard let cg = historyStore.loadImage(for: item) else { return }
+        spawnPin(cgImage: cg, targetDisplayID: nil)
+        configStore.statusMessage = L10n.t(
+            "已从历史记录重新贴图 (\(item.dimensionText))",
+            "Re-pinned screenshot from history (\(item.dimensionText))"
+        )
+    }
+
+    private func saveOrRevealHistoryItem(_ item: ScreenshotHistoryItem) {
+        if let path = item.savedFilePath, FileManager.default.fileExists(atPath: path) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            return
+        }
+        guard let cg = historyStore.loadImage(for: item) else { return }
+        if let url = ClipboardService.saveImage(
+            cg,
+            directory: configStore.config.save_dir,
+            format: configStore.config.default_format,
+            filenameTemplate: configStore.config.filename_template,
+            appName: item.sourceAppName
+        ) {
+            configStore.statusMessage = L10n.t(
+                "已导出到 \(url.lastPathComponent)",
+                "Exported to \(url.lastPathComponent)"
+            )
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    private func reEditHistoryItem(_ item: ScreenshotHistoryItem) {
+        guard let rawImg = historyStore.loadRawOrFinalImage(for: item) else { return }
+        activeReEditWindow?.close()
+        historyWindow?.orderOut(nil)
+        preferencesWindow?.orderOut(nil)
+        activeReEditWindow = HistoryReEditWindowController(
+            rawImage: rawImg,
+            annotations: item.annotations,
+            scaleFactor: CGFloat(item.scaleFactor),
+            config: configStore.config,
+            onFinish: { [weak self] result in
+                self?.handleOverlayResult(result)
+            },
+            onClose: { [weak self] in
+                self?.activeReEditWindow = nil
+            }
+        )
+    }
+
     // MARK: - Menu Actions
 
     @objc private func menuCaptureArea() {
-        startCapture(initialSelection: nil, delayMs: 50)
+        startCapture(initialSelection: nil, delayMs: 180)
     }
 
     @objc private func menuCaptureLastArea() {
-        startCapture(initialSelection: lastSelection, delayMs: 50)
+        startCapture(initialSelection: lastSelection, delayMs: 180)
     }
 
     @objc private func menuCaptureWindowUnderCursor() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(180)) {
             self.captureWindowUnderCursor()
         }
     }
@@ -241,11 +369,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func menuCaptureOCR() {
-        startCapture(initialSelection: nil, delayMs: 50, ocrMode: true)
+        startCapture(initialSelection: nil, delayMs: 180, ocrMode: true)
     }
 
     @objc private func menuRecordScreen() {
-        toggleOrStartRecording(delayMs: 50)
+        toggleOrStartRecording(delayMs: 180)
     }
 
     private func toggleOrStartRecording(delayMs: Int) {
@@ -382,30 +510,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch result {
         case .cancel:
             configStore.statusMessage = L10n.t("已取消截图", "Capture cancelled")
-        case let .copy(img, sel, displayID, scaleFactor):
-            lastSelection = (displayID, sel)
+        case let .copy(payload):
+            lastSelection = (payload.displayID, payload.selection)
             if wasBeautifySession {
-                deliverBeautifiedOutput(img, scaleFactor: scaleFactor)
+                deliverBeautifiedOutput(
+                    payload.image,
+                    scaleFactor: payload.scaleFactor,
+                    rawImage: payload.rawCroppedImage,
+                    annotations: payload.annotationsLocal,
+                    sourceAppName: payload.sourceAppName
+                )
             } else {
-                ClipboardService.copyImage(img, scaleFactor: scaleFactor)
+                ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
+                recordToHistoryIfEnabled(
+                    image: payload.image,
+                    rawImage: payload.rawCroppedImage,
+                    annotations: payload.annotationsLocal,
+                    scaleFactor: payload.scaleFactor,
+                    actionKind: .copy,
+                    sourceAppName: payload.sourceAppName
+                )
                 configStore.statusMessage = L10n.t(
-                    "已复制 \(img.width)×\(img.height) 高清截图到剪贴板",
-                    "Copied \(img.width)×\(img.height) Retina screenshot to clipboard"
+                    "已复制 \(payload.image.width)×\(payload.image.height) 高清截图到剪贴板",
+                    "Copied \(payload.image.width)×\(payload.image.height) Retina screenshot to clipboard"
                 )
             }
-        case let .pin(img, sel, displayID, _):
-            lastSelection = (displayID, sel)
-            spawnPin(cgImage: img, targetDisplayID: displayID)
-            configStore.statusMessage = L10n.t(
-                "已创建悬浮贴图 (\(img.width)×\(img.height))",
-                "Pinned floating screenshot (\(img.width)×\(img.height))"
+        case let .pin(payload):
+            lastSelection = (payload.displayID, payload.selection)
+            spawnPin(cgImage: payload.image, targetDisplayID: payload.displayID)
+            recordToHistoryIfEnabled(
+                image: payload.image,
+                rawImage: payload.rawCroppedImage,
+                annotations: payload.annotationsLocal,
+                scaleFactor: payload.scaleFactor,
+                actionKind: .pin,
+                sourceAppName: payload.sourceAppName
             )
-        case let .save(img, sel, displayID, scaleFactor):
-            lastSelection = (displayID, sel)
-            if let url = ClipboardService.saveImage(img, directory: configStore.config.save_dir, format: configStore.config.default_format) {
+            configStore.statusMessage = L10n.t(
+                "已创建悬浮贴图 (\(payload.image.width)×\(payload.image.height))",
+                "Pinned floating screenshot (\(payload.image.width)×\(payload.image.height))"
+            )
+        case let .save(payload):
+            lastSelection = (payload.displayID, payload.selection)
+            if let url = ClipboardService.saveImage(
+                payload.image,
+                directory: configStore.config.save_dir,
+                format: configStore.config.default_format,
+                filenameTemplate: configStore.config.filename_template,
+                appName: payload.sourceAppName
+            ) {
                 if configStore.config.copy_to_clipboard_after_save {
-                    ClipboardService.copyImage(img, scaleFactor: scaleFactor)
+                    ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
                 }
+                recordToHistoryIfEnabled(
+                    image: payload.image,
+                    rawImage: payload.rawCroppedImage,
+                    annotations: payload.annotationsLocal,
+                    scaleFactor: payload.scaleFactor,
+                    actionKind: .save,
+                    sourceAppName: payload.sourceAppName,
+                    savedFilePath: url.path
+                )
                 configStore.statusMessage = L10n.t(
                     "已保存到 \(url.lastPathComponent)",
                     "Saved to \(url.lastPathComponent)"
@@ -489,22 +654,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.configStore.statusMessage = L10n.t("已取消长截图", "Scrolling capture cancelled")
             case let .copy(img, sf):
                 ClipboardService.copyImage(img, scaleFactor: sf)
+                self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
                 self.configStore.statusMessage = L10n.t(
                     "已复制长截图 (\(img.width)×\(img.height)) 到剪贴板",
                     "Copied stitched screenshot (\(img.width)×\(img.height)) to clipboard"
                 )
             case let .save(img, sf):
-                if let url = ClipboardService.saveImage(img, directory: self.configStore.config.save_dir, format: self.configStore.config.default_format) {
+                if let url = ClipboardService.saveImage(
+                    img,
+                    directory: self.configStore.config.save_dir,
+                    format: self.configStore.config.default_format,
+                    filenameTemplate: self.configStore.config.filename_template,
+                    appName: "ScrollCapture"
+                ) {
                     if self.configStore.config.copy_to_clipboard_after_save {
                         ClipboardService.copyImage(img, scaleFactor: sf)
                     }
+                    self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture", savedFilePath: url.path)
                     self.configStore.statusMessage = L10n.t(
                         "长截图已保存到 \(url.lastPathComponent)",
                         "Stitched screenshot saved to \(url.lastPathComponent)"
                     )
                 }
-            case let .pin(img, _):
+            case let .pin(img, sf):
                 self.spawnPin(cgImage: img, targetDisplayID: displayID)
+                self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
                 self.configStore.statusMessage = L10n.t(
                     "已贴图长截图 (\(img.width)×\(img.height))",
                     "Pinned stitched screenshot (\(img.width)×\(img.height))"
@@ -554,6 +728,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ) {
                 ClipboardService.copyImage(exported, scaleFactor: capture.scaleFactor)
                 let name = target.title.isEmpty ? target.appName : target.title
+                self.recordToHistoryIfEnabled(
+                    image: exported,
+                    rawImage: capture.image.cropping(to: cropPx),
+                    scaleFactor: capture.scaleFactor,
+                    actionKind: .window,
+                    sourceAppName: target.appName
+                )
                 self.configStore.statusMessage = L10n.t(
                     "已截取窗口「\(name)」(\(exported.width)×\(exported.height))",
                     "Captured window \"\(name)\" (\(exported.width)×\(exported.height))"
@@ -562,17 +743,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func deliverBeautifiedOutput(_ img: CGImage, scaleFactor: CGFloat) {
+    private func deliverBeautifiedOutput(
+        _ img: CGImage,
+        scaleFactor: CGFloat,
+        rawImage: CGImage? = nil,
+        annotations: [AnnotationItem] = [],
+        sourceAppName: String? = nil
+    ) {
         let mode = configStore.config.beautify_output_mode
         switch mode {
         case .clipboard:
             ClipboardService.copyImage(img, scaleFactor: scaleFactor)
+            recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
             configStore.statusMessage = L10n.t(
                 "已复制带壳截图 (\(img.width)×\(img.height)) 到剪贴板",
                 "Copied framed mockup (\(img.width)×\(img.height)) to clipboard"
             )
         case .localFile:
-            if let url = ClipboardService.saveImage(img, directory: configStore.config.save_dir, format: configStore.config.default_format) {
+            if let url = ClipboardService.saveImage(
+                img,
+                directory: configStore.config.save_dir,
+                format: configStore.config.default_format,
+                filenameTemplate: configStore.config.filename_template,
+                appName: sourceAppName
+            ) {
+                recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
                 configStore.statusMessage = L10n.t(
                     "带壳截图已保存到 \(url.lastPathComponent)",
                     "Framed mockup saved to \(url.lastPathComponent)"
@@ -583,13 +778,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         case .both:
             ClipboardService.copyImage(img, scaleFactor: scaleFactor)
-            if let url = ClipboardService.saveImage(img, directory: configStore.config.save_dir, format: configStore.config.default_format) {
+            if let url = ClipboardService.saveImage(
+                img,
+                directory: configStore.config.save_dir,
+                format: configStore.config.default_format,
+                filenameTemplate: configStore.config.filename_template,
+                appName: sourceAppName
+            ) {
+                recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
                 configStore.statusMessage = L10n.t(
                     "带壳截图已保存并复制：\(url.lastPathComponent)",
                     "Framed mockup saved & copied: \(url.lastPathComponent)"
                 )
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             } else {
+                recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
                 configStore.statusMessage = L10n.t(
                     "已复制带壳截图到剪贴板（保存本地失败）",
                     "Copied framed mockup (local save failed)"

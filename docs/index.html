@@ -9,7 +9,9 @@
   <meta property="og:title" content="myShot — Native macOS Screenshot, Pin, OCR &amp; Recorder" />
   <meta property="og:description" content="Fast, lightweight, local-first macOS screenshot, annotation, pin, scrolling capture, offline OCR, and screen recording tool built in 100% native Swift." />
   <meta property="og:type" content="website" />
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <meta property="og:image" content="./app-icon.png" />
+  <link rel="icon" type="image/png" href="./app-icon.png" />
+  <link rel="apple-touch-icon" href="./app-icon.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -28,9 +30,9 @@
   <header class="site-header" id="top">
     <div class="container nav-inner">
       <a href="#top" class="brand" aria-label="myShot Home">
-        <img src="./favicon.svg" alt="" width="28" height="28" class="brand-icon" />
+        <img src="./app-icon.png" alt="" width="32" height="32" class="brand-icon" />
         <span class="brand-name">myShot</span>
-        <span class="brand-badge" id="nav-version-badge">v0.1.0</span>
+        <span class="brand-badge" id="nav-version-badge">v0.2.0</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary Navigation">
@@ -61,6 +63,10 @@
     <!-- Hero Section with Multi-Layer Parallax Stage -->
     <section class="hero">
       <div class="container hero-content">
+        <div class="hero-icon-wrap">
+          <img src="./app-icon.png" alt="myShot" width="88" height="88" class="hero-app-icon" />
+        </div>
+
         <div class="hero-pill">
           <span class="pulse-dot" aria-hidden="true"></span>
           <span data-i18n="hero.pill">100% 原生 Swift 构建 · macOS 13+ · MIT / Apache-2.0 双协议开源</span>
@@ -514,7 +520,7 @@ MYSHOT_BUILD_CONFIG=release ./scripts/dev-app.sh</code></pre>
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-brand">
-        <img src="./favicon.svg" alt="" width="22" height="22" />
+        <img src="./app-icon.png" alt="" width="26" height="26" class="footer-brand-icon" />
         <span>myShot</span>
         <span class="footer-sep">·</span>
         <span data-i18n="footer.license">MIT / Apache-2.0 开源项目</span>

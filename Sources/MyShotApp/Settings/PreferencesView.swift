@@ -3,6 +3,7 @@ import SwiftUI
 
 enum PrefCategory: String, CaseIterable, Identifiable {
     case quickStart
+    case history
     case capture
     case beautify
     case annotation
@@ -16,6 +17,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     func title(isEnglish: Bool) -> String {
         switch self {
         case .quickStart: return L10n.t("快速上手", "Quick Start", isEnglish: isEnglish)
+        case .history: return L10n.t("历史画廊", "History", isEnglish: isEnglish)
         case .capture: return L10n.t("截图与录制", "Capture & Record", isEnglish: isEnglish)
         case .beautify: return L10n.t("带壳美化", "Beautify", isEnglish: isEnglish)
         case .annotation: return L10n.t("标注工具", "Annotations", isEnglish: isEnglish)
@@ -30,12 +32,14 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         switch self {
         case .quickStart:
             return L10n.t("检查权限、一键体验核心功能，30 秒掌握常用快捷键。", "Verify permissions, try core features, and master shortcuts in 30 seconds.", isEnglish: isEnglish)
+        case .history:
+            return L10n.t("本地离线归档历史截图，支持关键词检索、二次矢量编辑、重新贴图与一键清理。", "Local-first screenshot archive with instant search, vector re-editing, re-pinning, and one-click cleanup.", isEnglish: isEnglish)
         case .capture:
-            return L10n.t("配置全局快捷键、辅助线、圆角阴影导出、录屏参数与保存路径。", "Configure global hotkeys, capture aids, export effects, recording defaults, and save paths.", isEnglish: isEnglish)
+            return L10n.t("配置全局快捷键、文件名模板、本地水印预设、圆角阴影导出与保存路径。", "Configure global hotkeys, filename templates, local watermark presets, export effects, and save paths.", isEnglish: isEnglish)
         case .beautify:
             return L10n.t("为截图自动套用渐变背景与 macOS 窗口外壳，适合文档与社交媒体分享。", "Wrap screenshots in curated gradients and macOS window frames for docs and social posts.", isEnglish: isEnglish)
         case .annotation:
-            return L10n.t("自定义默认线宽，查看框选后的单键标注与滚轮调参技巧。", "Set default stroke width and review single-key annotation & scroll-wheel controls.", isEnglish: isEnglish)
+            return L10n.t("自定义默认线宽，查看框选后的单键标注、二次选中编辑与滚轮调参技巧。", "Set default stroke width and review single-key annotation, selection editing & scroll-wheel controls.", isEnglish: isEnglish)
         case .pin:
             return L10n.t("将截图或剪贴板图片置顶悬浮于所有桌面与全屏应用之上，方便对照参考。", "Keep screenshots floating above all Spaces and full-screen apps for side-by-side reference.", isEnglish: isEnglish)
         case .colorPicker:
@@ -50,6 +54,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .quickStart: return "sparkles"
+        case .history: return "photo.on.rectangle.angled"
         case .capture: return "viewfinder"
         case .beautify: return "macwindow.on.rectangle"
         case .annotation: return "pencil.and.outline"
@@ -63,6 +68,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     var badgeColor: Color {
         switch self {
         case .quickStart: return .blue
+        case .history: return .cyan
         case .capture: return .indigo
         case .beautify: return .purple
         case .annotation: return .orange
@@ -76,6 +82,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 
 struct PreferencesView: View {
     @ObservedObject var store: AppConfigStore
+    @ObservedObject var historyStore: ScreenshotHistoryStore
     let onOpenScreenPermission: () -> Void
     let onRelaunch: () -> Void
     let onTriggerCapture: () -> Void
@@ -86,9 +93,14 @@ struct PreferencesView: View {
     let onTriggerPin: () -> Void
     let onTriggerDelayed: () -> Void
     let onOpenSaveDir: () -> Void
+    let onCopyHistoryItem: (ScreenshotHistoryItem) -> Void
+    let onReEditHistoryItem: (ScreenshotHistoryItem) -> Void
+    let onRePinHistoryItem: (ScreenshotHistoryItem) -> Void
+    let onSaveOrRevealHistoryItem: (ScreenshotHistoryItem) -> Void
 
     @State private var selectedCategory: PrefCategory = .quickStart
     @State private var showResetConfirm: Bool = false
+    @State private var newWatermarkPresetName: String = ""
 
     private var en: Bool { store.isEnglish }
 
@@ -124,6 +136,15 @@ struct PreferencesView: View {
                 Group {
                     switch selectedCategory {
                     case .quickStart: quickStartPage
+                    case .history:
+                        HistoryGalleryView(
+                            historyStore: historyStore,
+                            configStore: store,
+                            onCopy: onCopyHistoryItem,
+                            onReEdit: onReEditHistoryItem,
+                            onRePin: onRePinHistoryItem,
+                            onSaveOrReveal: onSaveOrRevealHistoryItem
+                        )
                     case .capture: capturePage
                     case .beautify: beautifyPage
                     case .annotation: annotationPage
@@ -489,6 +510,11 @@ struct PreferencesView: View {
                     key: store.config.hotkeys.capture_record
                 )
                 shortcutRow(
+                    title: L10n.t("打开本地截图历史画廊", "Open Screenshot History Gallery", isEnglish: en),
+                    subtitle: L10n.t("随时检索历史截图、二次编辑矢量标注或重新贴图", "Search past captures, re-edit vector annotations, or re-pin anytime", isEnglish: en),
+                    key: store.config.hotkeys.open_history
+                )
+                shortcutRow(
                     title: L10n.t("滚动长截图 / 多窗口组合", "Scrolling Capture & Multi-Window", isEnglish: en),
                     subtitle: L10n.t("框选后按 S 启动滚动拼接 • 按住 ⇧ 点击可组合多个窗口", "Press S after selecting to stitch • ⇧+Click merges multiple windows", isEnglish: en),
                     key: "S / ⇧+Click"
@@ -524,6 +550,12 @@ struct PreferencesView: View {
                 Toggle(L10n.t("显示截图辅助十字线", "Show alignment crosshair", isEnglish: en), isOn: $store.config.show_crosshair)
                 Toggle(L10n.t("显示像素放大镜与取色器", "Show pixel magnifier & color loupe", isEnglish: en), isOn: $store.config.show_magnifier)
                 Toggle(L10n.t("截图时包含鼠标光标", "Include mouse cursor in captures", isEnglish: en), isOn: $store.config.capture_cursor)
+
+                Picker(L10n.t("选区内双击动作", "Double-Click Inside Selection", isEnglish: en), selection: $store.config.double_click_action) {
+                    ForEach(SelectionDoubleClickAction.allCases) { action in
+                        Text(action.displayName(isEnglish: en)).tag(action)
+                    }
+                }
 
                 Toggle(L10n.t("导出时自动裁剪圆角", "Auto-apply rounded corners on export", isEnglish: en), isOn: $store.config.auto_round_corners)
                 if store.config.auto_round_corners {
@@ -602,8 +634,212 @@ struct PreferencesView: View {
                 }
 
                 Toggle(L10n.t("保存文件后同时复制到剪贴板", "Also copy image to clipboard after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(L10n.t("导出文件名模板", "Filename Template", isEnglish: en))
+                        Spacer()
+                        Menu(L10n.t("快速模板", "Presets", isEnglish: en)) {
+                            ForEach(FilenameTemplateFormatter.presetTemplates, id: \.template) { preset in
+                                Button(L10n.t(preset.labelZh, preset.labelEn, isEnglish: en)) {
+                                    store.config.filename_template = preset.template
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+                        .frame(width: 100)
+                    }
+
+                    TextField("myShot_{date}_{time}", text: $store.config.filename_template)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+
+                    HStack(spacing: 6) {
+                        Text(L10n.t("预览：", "Preview:", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        let previewName = FilenameTemplateFormatter.renderBaseName(
+                            template: store.config.filename_template,
+                            width: 1920,
+                            height: 1080,
+                            appName: "Safari",
+                            format: store.config.default_format.fileExtension
+                        )
+                        Text("\(previewName).\(store.config.default_format.fileExtension)")
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(Color.accentColor)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(FilenameTemplateFormatter.availableTokens, id: \.token) { item in
+                                Button {
+                                    if store.config.filename_template.isEmpty {
+                                        store.config.filename_template = item.token
+                                    } else {
+                                        store.config.filename_template += "_\(item.token)"
+                                    }
+                                } label: {
+                                    Text(item.token)
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Color.secondary.opacity(0.14), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .help(L10n.t(item.descZh, item.descEn, isEnglish: en))
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
             } header: {
-                Text(L10n.t("文件保存与剪贴板", "Saving & Clipboard", isEnglish: en))
+                Text(L10n.t("文件保存、命名模板与剪贴板", "Saving, Filename Templates & Clipboard", isEnglish: en))
+            }
+
+            Section {
+                Toggle(L10n.t("导出截图时自动添加本地水印", "Apply local text watermark on export", isEnglish: en), isOn: $store.config.watermark_enabled)
+
+                if store.config.watermark_enabled {
+                    TextField(
+                        L10n.t("水印文字（支持 {date} / {time} / {year}）", "Watermark text (supports {date} / {time} / {year})", isEnglish: en),
+                        text: $store.config.watermark_text
+                    )
+                    .textFieldStyle(.roundedBorder)
+
+                    Picker(L10n.t("水印位置", "Position", isEnglish: en), selection: $store.config.watermark_position) {
+                        ForEach(WatermarkPosition.allCases) { pos in
+                            Text(pos.displayName(isEnglish: en)).tag(pos)
+                        }
+                    }
+
+                    sliderRow(
+                        title: L10n.t("水印字号", "Font Size", isEnglish: en),
+                        value: Binding(
+                            get: { Double(store.config.watermark_font_size) },
+                            set: { store.config.watermark_font_size = Float($0.rounded()) }
+                        ),
+                        range: 10...48,
+                        readout: "\(Int(store.config.watermark_font_size.rounded())) pt"
+                    )
+
+                    sliderRow(
+                        title: L10n.t("不透明度", "Opacity", isEnglish: en),
+                        value: Binding(
+                            get: { Double(store.config.watermark_opacity) },
+                            set: { store.config.watermark_opacity = Float($0) }
+                        ),
+                        range: 0.1...1.0,
+                        readout: "\(Int((store.config.watermark_opacity * 100).rounded()))%"
+                    )
+
+                    if store.config.watermark_position == .tiled || store.config.watermark_position == .center {
+                        sliderRow(
+                            title: L10n.t("旋转角度", "Angle", isEnglish: en),
+                            value: Binding(
+                                get: { Double(store.config.watermark_angle) },
+                                set: { store.config.watermark_angle = Float($0.rounded()) }
+                            ),
+                            range: -45...45,
+                            readout: "\(Int(store.config.watermark_angle.rounded()))°"
+                        )
+                    }
+
+                    HStack(spacing: 8) {
+                        Text(L10n.t("水印颜色", "Color", isEnglish: en))
+                        Spacer()
+                        let colors: [FfiRgbaColor] = [.white, .red, .orange, .yellow, .green, .cyan, .blue, .purple]
+                        ForEach(Array(colors.enumerated()), id: \.offset) { _, col in
+                            let selected = store.config.watermark_color == col
+                            Button {
+                                store.config.watermark_color = col
+                            } label: {
+                                Circle()
+                                    .fill(Color(nsColor: col.nsColor))
+                                    .frame(width: 18, height: 18)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(selected ? Color.accentColor : Color.primary.opacity(0.22), lineWidth: selected ? 2.2 : 1)
+                                            .padding(selected ? -2 : 0)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Preset chips + Save current as preset
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L10n.t("本地水印预设（点击应用）", "Local Watermark Presets (Click to Apply)", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(store.config.watermark_presets) { preset in
+                                    HStack(spacing: 4) {
+                                        Button {
+                                            applyWatermarkPreset(preset)
+                                        } label: {
+                                            Text(preset.name)
+                                                .font(.system(size: 11.5, weight: .medium))
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        if store.config.watermark_presets.count > 1 {
+                                            Button {
+                                                store.config.watermark_presets.removeAll { $0.id == preset.id }
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.system(size: 9, weight: .semibold))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            TextField(
+                                L10n.t("输入新预设名称…", "New preset name…", isEnglish: en),
+                                text: $newWatermarkPresetName
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+
+                            Button(L10n.t("存为预设", "Save Preset", isEnglish: en)) {
+                                saveCurrentWatermarkPreset()
+                            }
+                            .controlSize(.small)
+                            .disabled(newWatermarkPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            } header: {
+                Text(L10n.t("本地水印预设", "Local Watermark Presets", isEnglish: en))
+            } footer: {
+                Text(L10n.t("水印在本地 CoreGraphics 管线中实时绘制；OCR 识字时会自动跳过水印以保证识别准确率。", "Watermarks render locally via CoreGraphics and are automatically bypassed during OCR for maximum accuracy.", isEnglish: en))
+            }
+
+            Section {
+                Toggle(L10n.t("自动归档截图到本地历史画廊", "Archive captures to local history gallery", isEnglish: en), isOn: $store.config.history_enabled)
+                if store.config.history_enabled {
+                    Picker(L10n.t("最大保留条数", "Maximum History Items", isEnglish: en), selection: $store.config.history_max_items) {
+                        Text("50").tag(50)
+                        Text("100").tag(100)
+                        Text("200").tag(200)
+                        Text("500").tag(500)
+                    }
+                }
+            } header: {
+                Text(L10n.t("本地历史归档", "Local History Archive", isEnglish: en))
             }
         }
         .formStyle(.grouped)
@@ -853,6 +1089,7 @@ struct PreferencesView: View {
             }
 
             Section {
+                shortcutRow(title: L10n.t("选择 / 二次编辑已绘制标注", "Select & Edit Drawn Annotations", isEnglish: en), subtitle: L10n.t("点击任意标注即可拖拽移动、8 控制点缩放、改样式；双击文字可重编辑内容", "Click any annotation to drag, resize with handles, or restyle; double-click text to edit", isEnglish: en), key: "V / Delete")
                 shortcutRow(title: L10n.t("矩形 / 椭圆 / 箭头", "Rectangle / Ellipse / Arrow", isEnglish: en), subtitle: L10n.t("基础矢量图形标注", "Crisp vector shapes", isEnglish: en), key: "R / E / A")
                 shortcutRow(title: L10n.t("画笔 / 马赛克 / 高亮", "Freehand / Mosaic / Highlight", isEnglish: en), subtitle: L10n.t("支持 GPU CoreImage 隐私打码", "Includes GPU CoreImage pixelation", isEnglish: en), key: "P / M / H")
                 shortcutRow(title: L10n.t("文字 / 序号步骤", "Text / Step Counter", isEnglish: en), subtitle: L10n.t("原生支持中文输入法（CJK IME）与自动递增编号", "Native CJK IME text input & auto-incrementing counters", isEnglish: en), key: "X / N")
@@ -1020,9 +1257,17 @@ struct PreferencesView: View {
         ScrollView {
             VStack(spacing: 18) {
                 VStack(spacing: 10) {
-                    Image(systemName: "viewfinder.circle.fill")
-                        .font(.system(size: 58))
-                        .foregroundStyle(Color.accentColor.gradient)
+                    if let appIcon = AppBrandIcon.appIcon() {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 76, height: 76)
+                    } else {
+                        Image(systemName: "viewfinder.circle.fill")
+                            .font(.system(size: 58))
+                            .foregroundStyle(Color.accentColor.gradient)
+                    }
                     Text("myShot")
                         .font(.system(size: 24, weight: .bold))
                     Text(L10n.t(
@@ -1035,7 +1280,7 @@ struct PreferencesView: View {
                     .multilineTextAlignment(.center)
 
                     HStack(spacing: 8) {
-                        statusPill(text: "v0.1.0", color: .blue)
+                        statusPill(text: "v0.2.0", color: .blue)
                         statusPill(text: "MIT / Apache-2.0", color: .teal)
                         statusPill(text: "100% Native Swift", color: .indigo)
                     }
@@ -1193,6 +1438,34 @@ struct PreferencesView: View {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .stroke(Color.secondary.opacity(0.24), lineWidth: 0.7)
             )
+    }
+
+    private func applyWatermarkPreset(_ preset: WatermarkPreset) {
+        store.config.watermark_enabled = true
+        store.config.watermark_text = preset.text
+        store.config.watermark_position = preset.position
+        store.config.watermark_opacity = preset.opacity
+        store.config.watermark_font_size = preset.font_size
+        store.config.watermark_color = preset.color
+        store.config.watermark_angle = preset.angle
+        store.statusMessage = L10n.t("已应用水印预设「\(preset.name)」", "Applied watermark preset \"\(preset.name)\"")
+    }
+
+    private func saveCurrentWatermarkPreset() {
+        let name = newWatermarkPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let preset = WatermarkPreset(
+            name: name,
+            text: store.config.watermark_text,
+            position: store.config.watermark_position,
+            opacity: store.config.watermark_opacity,
+            font_size: store.config.watermark_font_size,
+            color: store.config.watermark_color,
+            angle: store.config.watermark_angle
+        )
+        store.config.watermark_presets.append(preset)
+        newWatermarkPresetName = ""
+        store.statusMessage = L10n.t("已保存本地水印预设「\(name)」", "Saved local watermark preset \"\(name)\"")
     }
 
     private func chooseSaveDir() {

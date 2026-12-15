@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
-- Automated CI workflow (`swift build` and `swift test` on macOS) and initial unit test suite (`MyShotAppTests`).
+- **Local Screenshot History Gallery** (`⌥ H`, Menu Bar, and Preferences tab): offline local archive with instant search (app, dimensions, date, note), category filters, quick copy, re-pin, one-click cleanup with disk usage display, and a manual Enable/Disable switch.
+- **Lossless Re-Editing**: re-open any archived screenshot in the interactive editor with original un-annotated pixels and fully editable vector annotations restored.
+- **Full Selectable & Editable Vector Annotations** (`V` / `Delete`): click any drawn shape (rectangle, ellipse, arrow, freehand, mosaic/frosted glass, highlight, text, step counter) to drag-move, resize via 8 control handles, restyle live in the contextual sub-panel, or double-click text to edit inline.
+- **Custom Export Filename Templates**: configurable filename templates with `{date}`, `{time}`, `{datetime}`, `{timestamp}`, `{width}`, `{height}`, `{app}`, and `{format}` tokens, live preview, preset picker, and collision-safe numbering.
+- **Local Watermark Presets**: optional on-device CoreGraphics text watermarks (4 corners, center, diagonal tiled) with font size, opacity, angle, color, built-in & custom presets (automatically bypassed during OCR).
+- **Homebrew Cask Distribution**: added `Casks/myshot.rb` (`arm64` + `universal`), `scripts/update-homebrew-cask.sh`, and automated Cask generation in `.github/workflows/release.yml`.
+- **Configurable Double-Click Action & App Brand Icon**: customize double-click inside capture selection (Copy / Pin / Save / Disabled) and updated native macOS brand icon.
+- Automated CI workflow (`swift build` and `swift test` on macOS) and expanded unit test suite (`MyShotAppTests`).
+
+### Improved
+- Directional resize cursors (`↕`, `↔`, `⤡`, `⤢`) and hover-highlighted control handles on both capture selections and vector annotations.
 - Open-source governance and community documentation (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`, issue forms, and PR template).
 
 ## [0.1.0] - 2026-12-15

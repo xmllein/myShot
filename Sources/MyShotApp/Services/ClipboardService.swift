@@ -48,12 +48,24 @@ enum ClipboardService {
         pb.setString(text, forType: .string)
     }
 
-    static func saveImage(_ cgImage: CGImage, directory: String, format: ImageFormatModel) -> URL? {
+    static func saveImage(
+        _ cgImage: CGImage,
+        directory: String,
+        format: ImageFormatModel,
+        filenameTemplate: String = FilenameTemplateFormatter.defaultTemplate,
+        appName: String? = nil
+    ) -> URL? {
         let dirURL = URL(fileURLWithPath: directory, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
-        let ts = Int(Date().timeIntervalSince1970)
-        let fileURL = dirURL.appendingPathComponent("myShot_\(ts).\(format.fileExtension)")
+        let fileURL = FilenameTemplateFormatter.uniqueFileURL(
+            in: dirURL,
+            template: filenameTemplate,
+            width: cgImage.width,
+            height: cgImage.height,
+            appName: appName,
+            fileExtension: format.fileExtension
+        )
 
         let utType: UTType
         switch format {

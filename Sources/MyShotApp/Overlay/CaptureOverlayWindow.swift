@@ -2,11 +2,21 @@ import AppKit
 import CoreGraphics
 import SwiftUI
 
+struct CaptureExportPayload {
+    let image: CGImage
+    let rawCroppedImage: CGImage?
+    let annotationsLocal: [AnnotationItem]
+    let selection: CGRect
+    let displayID: CGDirectDisplayID
+    let scaleFactor: CGFloat
+    let sourceAppName: String?
+}
+
 enum CaptureOverlayResult {
     case cancel
-    case copy(CGImage, CGRect, CGDirectDisplayID, CGFloat)
-    case pin(CGImage, CGRect, CGDirectDisplayID, CGFloat)
-    case save(CGImage, CGRect, CGDirectDisplayID, CGFloat)
+    case copy(CaptureExportPayload)
+    case pin(CaptureExportPayload)
+    case save(CaptureExportPayload)
     case ocr(CGImage)
     case startScrollCapture(CGRect, CGDirectDisplayID, CGFloat)
     case startRecord(CGRect, CGDirectDisplayID, CGFloat)
@@ -15,7 +25,6 @@ enum CaptureOverlayResult {
 
 final class CaptureOverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
     /// Prevent AppKit from clamping secondary-display panels to the primary screen or below the menu bar.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
@@ -33,9 +42,11 @@ final class CaptureOverlayController {
         windows: [DetectedWindow],
         config: AppConfigModel,
         initialSelection: CGRect?,
+        initialAnnotations: [AnnotationItem] = [],
         ocrMode: Bool = false,
         recordMode: Bool = false,
         beautifyMode: Bool = false,
+        editOnlyMode: Bool = false,
         onSelectionStarted: @escaping (CGDirectDisplayID) -> Void,
         onFinish: @escaping (CaptureOverlayResult) -> Void
     ) {
@@ -49,8 +60,9 @@ final class CaptureOverlayController {
         )
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.animationBehavior = .none
         panel.hasShadow = false
-        panel.isOpaque = true
+        panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.ignoresMouseEvents = false
         panel.acceptsMouseMovedEvents = true
@@ -62,9 +74,11 @@ final class CaptureOverlayController {
             windows: windows,
             config: config,
             initialSelection: initialSelection,
+            initialAnnotations: initialAnnotations,
             ocrMode: ocrMode,
             recordMode: recordMode,
             beautifyMode: beautifyMode,
+            editOnlyMode: editOnlyMode,
             onSelectionStarted: onSelectionStarted
         ) { result in
             onFinish(result)
@@ -73,10 +87,11 @@ final class CaptureOverlayController {
     }
 
     func show(makeKey: Bool) {
-        panel.setFrame(screenFrame, display: true)
+        panel.setFrame(screenFrame, display: false)
+        panel.display()
         panel.orderFrontRegardless()
         if makeKey {
-            panel.makeKeyAndOrderFront(nil)
+            panel.makeKey()
             panel.makeFirstResponder(canvasView)
         }
     }
@@ -90,7 +105,7 @@ final class CaptureOverlayController {
     }
 }
 
-private enum MosaicHandle: Equatable {
+private enum AnnotationHandle: Equatable {
     case nw, n, ne, e, se, s, sw, w
 }
 
@@ -102,9 +117,8 @@ private enum OverlayDragMode: Equatable {
     case drawingAnnotation
     case draggingArrowStart(Int)
     case draggingArrowEnd(Int)
-    case movingArrow(Int)
-    case movingMosaic(Int)
-    case resizingMosaic(Int, MosaicHandle)
+    case movingAnnotation(Int)
+    case resizingAnnotation(Int, AnnotationHandle)
 }
 
 private struct MosaicCacheKey: Hashable {
@@ -125,6 +139,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private let config: AppConfigModel
     private let ocrMode: Bool
     private let recordMode: Bool
+    private let editOnlyMode: Bool
     private let onSelectionStarted: (CGDirectDisplayID) -> Void
     private let onFinish: (CaptureOverlayResult) -> Void
 
@@ -132,11 +147,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var toolbarHost: NSHostingView<OverlayToolbarView>?
     private var activeTextField: NSTextField?
     private var activeTextOrigin: CGPoint?
+    private var editingTextAnnotationIndex: Int?
 
     private var selection: CGRect?
     private var selectedWindows: [DetectedWindow] = []
     private var hoveredWindow: DetectedWindow?
     private var pointerPos: CGPoint?
+    private var hoveredResizeHandlePoint: CGPoint?
     private var dragMode: OverlayDragMode = .none
     private var dragStart: CGPoint = .zero
     private var dragCurrent: CGPoint = .zero
@@ -145,8 +162,19 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var annotations: [AnnotationItem] = []
     private var undoSnapshots: [[AnnotationItem]] = []
     private var redoSnapshots: [[AnnotationItem]] = []
-    private var selectedAnnotationIndex: Int?
+    private var selectedAnnotationIndex: Int? {
+        didSet {
+            if let idx = selectedAnnotationIndex, annotations.indices.contains(idx) {
+                toolbarState.selectedAnnotationTool = annotations[idx].toolKind
+            } else {
+                toolbarState.selectedAnnotationTool = nil
+            }
+            hasPushedStyleUndoForSelection = false
+        }
+    }
+    private var hasPushedStyleUndoForSelection: Bool = false
     private var dragSnapshotBeforeEdit: [AnnotationItem]?
+    private var dragOriginalAnnotation: AnnotationItem?
     private var dragArrowOriginStart: CGPoint = .zero
     private var dragArrowOriginEnd: CGPoint = .zero
     private var dragDidModifyAnnotation: Bool = false
@@ -163,9 +191,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         windows: [DetectedWindow],
         config: AppConfigModel,
         initialSelection: CGRect?,
+        initialAnnotations: [AnnotationItem] = [],
         ocrMode: Bool,
         recordMode: Bool,
         beautifyMode: Bool = false,
+        editOnlyMode: Bool = false,
         onSelectionStarted: @escaping (CGDirectDisplayID) -> Void,
         onFinish: @escaping (CaptureOverlayResult) -> Void
     ) {
@@ -174,6 +204,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         self.config = config
         self.ocrMode = ocrMode
         self.recordMode = recordMode
+        self.editOnlyMode = editOnlyMode
         self.onSelectionStarted = onSelectionStarted
         self.onFinish = onFinish
         self.sampleBitmap = NSBitmapImageRep(cgImage: capture.image)
@@ -181,11 +212,27 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         toolbarState.strokeWidth = config.default_stroke_width
         toolbarState.beautifyEnabled = beautifyMode || config.beautify_enabled
+        toolbarState.editOnlyMode = editOnlyMode
         if let initSel = initialSelection {
             let clipped = initSel.intersection(bounds)
             if !clipped.isNull && clipped.width >= 4 && clipped.height >= 4 {
                 self.selection = clipped
             }
+        } else {
+            let mouseLoc = NSEvent.mouseLocation
+            if capture.screenFrame.contains(mouseLoc) {
+                let localPt = CGPoint(
+                    x: mouseLoc.x - capture.screenFrame.minX,
+                    y: capture.screenFrame.maxY - mouseLoc.y
+                )
+                self.pointerPos = localPt
+                self.hoveredWindow = windows.first(where: { $0.rectTopLeft.contains(localPt) })
+            }
+        }
+
+        if !initialAnnotations.isEmpty {
+            self.annotations = initialAnnotations
+            self.recomputeNextCounter()
         }
 
         setupToolbar()
@@ -245,6 +292,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             state: toolbarState,
             onUndo: { [weak self] in self?.performUndo() },
             onRedo: { [weak self] in self?.performRedo() },
+            onDeleteSelected: { [weak self] in self?.deleteSelectedAnnotation() },
             onStartScrollCapture: { [weak self] in self?.triggerScrollCapture() },
             onStartRecord: { [weak self] in self?.triggerRecord() },
             onOCR: { [weak self] in self?.finishWithAction(.ocr) },
@@ -314,7 +362,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let avgScale = Float((scaleX + scaleY) * 0.5)
 
         let exported: CGImage?
+        var rawCropped: CGImage? = nil
+        var localAnnotations: [AnnotationItem] = []
         let outSel: CGRect
+        var sourceApp: String? = hoveredWindow?.appName
 
         if !selectedWindows.isEmpty, selection == nil, let unionR = multiWindowUnionRect() {
             let rectsPx = selectedWindows.map { w in
@@ -332,6 +383,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 config: config
             )
             outSel = unionR
+            sourceApp = selectedWindows.first?.appName
         } else if let sel = selection, sel.width >= 2, sel.height >= 2 {
             let cropPx = CGRect(
                 x: sel.minX * scaleX,
@@ -339,15 +391,29 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 width: sel.width * scaleX,
                 height: sel.height * scaleY
             )
-            // OCR runs on clean unframed pixels for maximum text accuracy
+            let clampedCrop = CGRect(
+                x: max(0, min(cropPx.origin.x.rounded(), CGFloat(capture.image.width - 1))),
+                y: max(0, min(cropPx.origin.y.rounded(), CGFloat(capture.image.height - 1))),
+                width: max(1, min(cropPx.width.rounded(), CGFloat(capture.image.width) - max(0, cropPx.origin.x.rounded()))),
+                height: max(1, min(cropPx.height.rounded(), CGFloat(capture.image.height) - max(0, cropPx.origin.y.rounded())))
+            )
+            rawCropped = capture.image.cropping(to: clampedCrop)
+            localAnnotations = annotations.map { $0.translated(dx: -sel.minX, dy: -sel.minY) }
+            if sourceApp == nil {
+                let center = CGPoint(x: sel.midX, y: sel.midY)
+                sourceApp = windows.first(where: { $0.rectTopLeft.contains(center) })?.appName
+            }
+            // OCR runs on clean unframed & unwatermarked pixels for maximum text accuracy
             let beautify = (kind == .ocr) ? false : toolbarState.beautifyEnabled
+            let watermarkOverride: Bool? = (kind == .ocr) ? false : nil
             exported = ImageExportEngine.renderExport(
                 source: capture.image,
                 cropPx: cropPx,
                 annotations: annotations,
                 scale: avgScale,
                 config: config,
-                beautifyOverride: beautify
+                beautifyOverride: beautify,
+                watermarkOverride: watermarkOverride
             )
             outSel = sel
         } else {
@@ -359,10 +425,20 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
+        let payload = CaptureExportPayload(
+            image: finalImg,
+            rawCroppedImage: rawCropped,
+            annotationsLocal: localAnnotations,
+            selection: outSel,
+            displayID: capture.displayID,
+            scaleFactor: capture.scaleFactor,
+            sourceAppName: sourceApp
+        )
+
         switch kind {
-        case .copy: onFinish(.copy(finalImg, outSel, capture.displayID, capture.scaleFactor))
-        case .pin: onFinish(.pin(finalImg, outSel, capture.displayID, capture.scaleFactor))
-        case .save: onFinish(.save(finalImg, outSel, capture.displayID, capture.scaleFactor))
+        case .copy: onFinish(.copy(payload))
+        case .pin: onFinish(.pin(payload))
+        case .save: onFinish(.save(payload))
         case .ocr: onFinish(.ocr(finalImg))
         }
     }
@@ -419,6 +495,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.isSyncingSelection = true
         defer { toolbarState.isSyncingSelection = false }
         switch annotations[idx] {
+        case let .rect(_, style, _),
+             let .ellipse(_, style),
+             let .freehand(_, style):
+            toolbarState.selectedColor = style.color
+            toolbarState.strokeWidth = style.stroke_width
+            toolbarState.opacity = style.opacity
         case let .arrow(_, _, style):
             toolbarState.selectedColor = style.color
             toolbarState.strokeWidth = style.stroke_width
@@ -428,8 +510,17 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             toolbarState.mosaicBlockSize = blockSize
             toolbarState.mosaicMode = mode
             toolbarState.mosaicOpacity = opacity
-        default:
-            break
+        case let .highlight(_, color):
+            toolbarState.selectedColor = color
+        case let .text(_, _, style):
+            toolbarState.selectedColor = style.color
+            toolbarState.fontSize = style.font_size
+            toolbarState.opacity = style.opacity
+            toolbarState.textBold = style.text_bold
+            toolbarState.textBackground = style.text_background
+        case let .counter(_, _, style):
+            toolbarState.selectedColor = style.color
+            toolbarState.opacity = style.opacity
         }
     }
 
@@ -438,26 +529,30 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             selectedAnnotationIndex = nil
             return
         }
-        switch toolbarState.activeTool {
-        case .select:
-            break
-        case .arrow:
-            if case .arrow = annotations[idx] { return }
-            selectedAnnotationIndex = nil
-        case .mosaic:
-            if case .mosaic = annotations[idx] { return }
-            selectedAnnotationIndex = nil
-        default:
+        if toolbarState.activeTool == .select {
+            return
+        }
+        if annotations[idx].toolKind != toolbarState.activeTool {
             selectedAnnotationIndex = nil
         }
     }
 
     private func applyToolbarStyleToSelectedAnnotation() {
         guard let idx = selectedAnnotationIndex, annotations.indices.contains(idx) else { return }
+        if !hasPushedStyleUndoForSelection {
+            pushUndoSnapshot()
+            hasPushedStyleUndoForSelection = true
+        }
+        let style = currentStyle()
         switch annotations[idx] {
+        case let .rect(rect, _, cr):
+            annotations[idx] = .rect(rect: rect, style: style, corner_radius: cr)
+        case let .ellipse(rect, _):
+            annotations[idx] = .ellipse(rect: rect, style: style)
         case let .arrow(start, end, _):
-            annotations[idx] = .arrow(start: start, end: end, style: currentStyle())
-            needsDisplay = true
+            annotations[idx] = .arrow(start: start, end: end, style: style)
+        case let .freehand(points, _):
+            annotations[idx] = .freehand(points: points, style: style)
         case let .mosaic(rect, _, _, _):
             annotations[idx] = .mosaic(
                 rect: rect,
@@ -465,10 +560,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 mode: toolbarState.mosaicMode,
                 opacity: toolbarState.mosaicOpacity
             )
-            needsDisplay = true
-        default:
-            break
+        case let .highlight(rect, _):
+            annotations[idx] = .highlight(rect: rect, color: style.color)
+        case let .text(pos, content, _):
+            annotations[idx] = .text(position: pos, content: content, style: style)
+        case let .counter(pos, number, _):
+            annotations[idx] = .counter(position: pos, number: number, style: style)
         }
+        needsDisplay = true
     }
 
     private func deleteSelectedAnnotation() {
@@ -482,9 +581,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Native Inline NSTextField (Full macOS CJK IME + Live Font Sizing)
 
-    private func openInlineTextField(at point: CGPoint) {
+    private func openInlineTextField(at point: CGPoint, existingText: String = "", editingIndex: Int? = nil) {
         commitActiveTextField()
         let tf = NSTextField(frame: CGRect(x: point.x, y: point.y - 4, width: 220, height: CGFloat(toolbarState.fontSize) + 14))
+        tf.stringValue = existingText
         tf.isBordered = true
         tf.isBezeled = false
         tf.drawsBackground = true
@@ -497,8 +597,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         addSubview(tf)
         activeTextField = tf
         activeTextOrigin = point
+        editingTextAnnotationIndex = editingIndex
         syncActiveTextFieldStyle()
         window?.makeFirstResponder(tf)
+        if !existingText.isEmpty {
+            tf.currentEditor()?.selectAll(nil)
+        }
+        needsDisplay = true
     }
 
     private func syncActiveTextFieldStyle() {
@@ -534,7 +639,21 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private func commitActiveTextField() {
         guard let tf = activeTextField, let origin = activeTextOrigin else { return }
         let trimmed = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
+        let editIdx = editingTextAnnotationIndex
+        if let idx = editIdx, annotations.indices.contains(idx) {
+            pushUndoSnapshot()
+            if trimmed.isEmpty {
+                annotations.remove(at: idx)
+                selectedAnnotationIndex = nil
+            } else {
+                annotations[idx] = .text(
+                    position: FfiPoint(x: Float(origin.x), y: Float(origin.y)),
+                    content: trimmed,
+                    style: currentStyle()
+                )
+                selectAnnotation(at: idx)
+            }
+        } else if !trimmed.isEmpty {
             pushUndoSnapshot()
             let style = currentStyle()
             annotations.append(.text(
@@ -542,11 +661,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 content: trimmed,
                 style: style
             ))
-            selectedAnnotationIndex = nil
+            selectAnnotation(at: annotations.count - 1)
         }
         tf.removeFromSuperview()
         activeTextField = nil
         activeTextOrigin = nil
+        editingTextAnnotationIndex = nil
         window?.makeFirstResponder(self)
         needsDisplay = true
     }
@@ -555,6 +675,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         activeTextField?.removeFromSuperview()
         activeTextField = nil
         activeTextOrigin = nil
+        editingTextAnnotationIndex = nil
         window?.makeFirstResponder(self)
         needsDisplay = true
     }
@@ -618,8 +739,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             switch chars {
             case "t" where !mods.contains(.command): finishWithAction(.pin)
             case "o" where !mods.contains(.command): finishWithAction(.ocr)
-            case "s" where !mods.contains(.command) && selection != nil: triggerScrollCapture()
-            case "w" where !mods.contains(.command) && selection != nil: triggerRecord()
+            case "s" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerScrollCapture()
+            case "w" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerRecord()
+            case "v": toolbarState.activeTool = .select
             case "r": toolbarState.activeTool = .rect
             case "e": toolbarState.activeTool = .ellipse
             case "a": toolbarState.activeTool = .arrow
@@ -700,15 +822,47 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             commitActiveTextField()
         }
 
-        // Double-click inside selection copies immediately (unless clicking an editable annotation)
-        if event.clickCount == 2, let sel = selection, sel.contains(pt), toolbarState.activeTool == .select,
-           hitTestEditableAnnotation(at: pt, allowArrow: true, allowMosaic: true) == nil {
-            finishWithAction(.copy)
+        // Double-click on an existing text annotation -> inline re-edit its text content
+        if event.clickCount == 2,
+           selection != nil,
+           let textIdx = annotations.indices.reversed().first(where: { idx in
+               if case .text = annotations[idx] {
+                   return annotations[idx].hitTest(at: pt, preferInterior: true)
+               }
+               return false
+           }),
+           case let .text(pos, content, _) = annotations[textIdx] {
+            selectAnnotation(at: textIdx)
+            openInlineTextField(
+                at: CGPoint(x: CGFloat(pos.x), y: CGFloat(pos.y)),
+                existingText: content,
+                editingIndex: textIdx
+            )
             return
         }
 
+        // Double-click inside selection triggers the configured action (unless disabled or clicking an editable annotation)
+        if event.clickCount == 2,
+           let sel = selection, sel.contains(pt),
+           toolbarState.activeTool == .select,
+           hitTestEditableAnnotation(at: pt, activeTool: .select) == nil {
+            switch config.double_click_action {
+            case .copy:
+                finishWithAction(.copy)
+                return
+            case .pin:
+                finishWithAction(.pin)
+                return
+            case .save:
+                finishWithAction(.save)
+                return
+            case .none:
+                break
+            }
+        }
+
         if let sel = selection {
-            // 1. Prioritize handles of the currently selected annotation (arrow endpoints / mosaic 8 handles)
+            // 1. Prioritize handles of the currently selected annotation (arrow endpoints / 8 resize handles)
             if let idx = selectedAnnotationIndex, annotations.indices.contains(idx) {
                 switch annotations[idx] {
                 case let .arrow(start, end, _):
@@ -732,27 +886,26 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                         needsDisplay = true
                         return
                     }
-                case let .mosaic(r, _, _, _):
-                    let mRect = cgRect(from: r)
-                    if let handle = hitTestMosaicHandles(rect: mRect, pt: pt) {
-                        dragMode = .resizingMosaic(idx, handle)
-                        dragOriginRect = mRect
+                case .rect, .ellipse, .mosaic, .highlight, .freehand, .text:
+                    let box = annotations[idx].boundingBox
+                    if let handle = hitTestAnnotationHandles(rect: box, pt: pt) {
+                        dragMode = .resizingAnnotation(idx, handle)
+                        dragOriginRect = box
+                        dragOriginalAnnotation = annotations[idx]
                         dragSnapshotBeforeEdit = annotations
                         updateCursor(at: pt)
                         needsDisplay = true
                         return
                     }
-                default:
+                case .counter:
                     break
                 }
             }
 
-            // 2. Hit-test existing editable annotations (arrows & mosaics) when in matching tool or .select
-            let allowArrow = (toolbarState.activeTool == .arrow || toolbarState.activeTool == .select)
-            let allowMosaic = (toolbarState.activeTool == .mosaic || toolbarState.activeTool == .select)
-            if let hit = hitTestEditableAnnotation(at: pt, allowArrow: allowArrow, allowMosaic: allowMosaic) {
+            // 2. Hit-test any existing vector annotation (all types in .select mode, or matching type in active tool)
+            if let hit = hitTestEditableAnnotation(at: pt, activeTool: toolbarState.activeTool) {
                 switch hit {
-                case let .draggingArrowStart(idx), let .draggingArrowEnd(idx), let .movingArrow(idx):
+                case let .draggingArrowStart(idx), let .draggingArrowEnd(idx):
                     if case let .arrow(start, end, _) = annotations[idx] {
                         selectAnnotation(at: idx)
                         dragMode = hit
@@ -763,16 +916,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                         needsDisplay = true
                         return
                     }
-                case let .movingMosaic(idx):
-                    if case let .mosaic(r, _, _, _) = annotations[idx] {
-                        selectAnnotation(at: idx)
-                        dragMode = hit
-                        dragOriginRect = cgRect(from: r)
-                        dragSnapshotBeforeEdit = annotations
-                        updateCursor(at: pt)
-                        needsDisplay = true
-                        return
-                    }
+                case let .movingAnnotation(idx):
+                    selectAnnotation(at: idx)
+                    dragMode = hit
+                    dragOriginRect = annotations[idx].boundingBox
+                    dragOriginalAnnotation = annotations[idx]
+                    dragSnapshotBeforeEdit = annotations
+                    updateCursor(at: pt)
+                    needsDisplay = true
+                    return
                 default:
                     break
                 }
@@ -792,6 +944,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     style: currentStyle()
                 ))
                 nextCounter += 1
+                selectAnnotation(at: annotations.count - 1)
                 needsDisplay = true
                 return
             }
@@ -801,14 +954,17 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 if toolbarState.activeTool == .freehand {
                     draftFreehand = [FfiPoint(x: Float(pt.x), y: Float(pt.y))]
                 }
-            } else if let handle = hitTestHandles(sel: sel, pt: pt) {
+            } else if !editOnlyMode, let handle = hitTestHandles(sel: sel, pt: pt) {
                 selectedAnnotationIndex = nil
                 dragMode = handle
                 dragOriginRect = sel
-            } else if sel.contains(pt) {
+            } else if !editOnlyMode, sel.contains(pt) {
                 selectedAnnotationIndex = nil
                 dragMode = .movingSelection
                 dragOriginRect = sel
+            } else if editOnlyMode {
+                selectedAnnotationIndex = nil
+                dragMode = .none
             } else {
                 onSelectionStarted(capture.displayID)
                 dragMode = .creatingSelection
@@ -821,7 +977,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 toolbarState.canUndo = false
                 toolbarState.canRedo = false
                 toolbarState.activeTool = .select
-                selection = CGRect(origin: pt, size: .zero)
+                hoveredWindow = windows.first(where: { $0.rectTopLeft.contains(pt) })
+                selection = nil
             }
         } else {
             // Shift + Click toggles multi-window selection (iShot multi-window capture)
@@ -841,7 +998,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             selectedWindows.removeAll()
             onSelectionStarted(capture.displayID)
             dragMode = .creatingSelection
-            selection = CGRect(origin: pt, size: .zero)
+            hoveredWindow = windows.first(where: { $0.rectTopLeft.contains(pt) })
         }
 
         updateCursor(at: pt)
@@ -856,7 +1013,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         switch dragMode {
         case .creatingSelection:
-            selection = rectFromTwoPoints(dragStart, pt).intersection(bounds)
+            if selection != nil || hypot(pt.x - dragStart.x, pt.y - dragStart.y) >= 4 {
+                selection = rectFromTwoPoints(dragStart, pt).intersection(bounds)
+            }
         case .movingSelection:
             let dx = pt.x - dragStart.x
             let dy = pt.y - dragStart.y
@@ -909,43 +1068,25 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 end: FfiPoint(x: Float(clamped.x), y: Float(clamped.y)),
                 style: style
             )
-        case let .movingArrow(idx):
+        case let .movingAnnotation(idx):
             guard annotations.indices.contains(idx),
-                  case let .arrow(_, _, style) = annotations[idx] else { break }
-            let dx = pt.x - dragStart.x
-            let dy = pt.y - dragStart.y
+                  let original = dragOriginalAnnotation else { break }
+            var dx = pt.x - dragStart.x
+            var dy = pt.y - dragStart.y
             if hypot(dx, dy) > 0.5 {
                 dragDidModifyAnnotation = true
             }
-            let newStart = CGPoint(x: dragArrowOriginStart.x + dx, y: dragArrowOriginStart.y + dy)
-            let newEnd = CGPoint(x: dragArrowOriginEnd.x + dx, y: dragArrowOriginEnd.y + dy)
-            annotations[idx] = .arrow(
-                start: FfiPoint(x: Float(newStart.x), y: Float(newStart.y)),
-                end: FfiPoint(x: Float(newEnd.x), y: Float(newEnd.y)),
-                style: style
-            )
-        case let .movingMosaic(idx):
-            guard annotations.indices.contains(idx),
-                  case let .mosaic(_, blockSize, mode, opacity) = annotations[idx] else { break }
-            let dx = pt.x - dragStart.x
-            let dy = pt.y - dragStart.y
-            if hypot(dx, dy) > 0.5 {
-                dragDidModifyAnnotation = true
-            }
-            var moved = dragOriginRect.offsetBy(dx: dx, dy: dy)
             if let sel = selection {
-                moved.origin.x = max(sel.minX, min(moved.origin.x, sel.maxX - moved.width))
-                moved.origin.y = max(sel.minY, min(moved.origin.y, sel.maxY - moved.height))
+                let proposed = dragOriginRect.offsetBy(dx: dx, dy: dy)
+                if proposed.minX < sel.minX { dx += sel.minX - proposed.minX }
+                if proposed.maxX > sel.maxX { dx -= proposed.maxX - sel.maxX }
+                if proposed.minY < sel.minY { dy += sel.minY - proposed.minY }
+                if proposed.maxY > sel.maxY { dy -= proposed.maxY - sel.maxY }
             }
-            annotations[idx] = .mosaic(
-                rect: ffiRect(from: moved),
-                block_size: blockSize,
-                mode: mode,
-                opacity: opacity
-            )
-        case let .resizingMosaic(idx, handle):
+            annotations[idx] = original.translated(dx: dx, dy: dy)
+        case let .resizingAnnotation(idx, handle):
             guard annotations.indices.contains(idx),
-                  case let .mosaic(_, blockSize, mode, opacity) = annotations[idx] else { break }
+                  let original = dragOriginalAnnotation else { break }
             var minX = dragOriginRect.minX
             var minY = dragOriginRect.minY
             var maxX = dragOriginRect.maxX
@@ -962,14 +1103,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             case .se: maxX = clamped.x; maxY = clamped.y
             }
             let resized = rectFromTwoPoints(CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: maxY))
-            if resized.width >= 6 && resized.height >= 6 {
+            if resized.width >= 8 && resized.height >= 8 {
                 dragDidModifyAnnotation = true
-                annotations[idx] = .mosaic(
-                    rect: ffiRect(from: resized),
-                    block_size: blockSize,
-                    mode: mode,
-                    opacity: opacity
-                )
+                annotations[idx] = original.resized(from: dragOriginRect, to: resized)
+                if case let .text(_, _, style) = annotations[idx] {
+                    toolbarState.isSyncingSelection = true
+                    toolbarState.fontSize = style.font_size
+                    toolbarState.isSyncingSelection = false
+                }
             }
         case .none:
             break
@@ -984,7 +1125,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         dragCurrent = pt
 
         if dragMode == .creatingSelection {
-            if let sel = selection, (sel.width < 4 || sel.height < 4) {
+            if selection == nil || (selection!.width < 4 || selection!.height < 4) {
                 selection = hoveredWindow?.rectTopLeft
             }
             if ocrMode, selection != nil {
@@ -1029,14 +1170,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if let item = newItem {
                 pushUndoSnapshot()
                 annotations.append(item)
-                // Keep newly created arrows and mosaics immediately selected with live control handles
-                if case .arrow = item {
-                    selectedAnnotationIndex = annotations.count - 1
-                } else if case .mosaic = item {
-                    selectedAnnotationIndex = annotations.count - 1
-                } else {
-                    selectedAnnotationIndex = nil
-                }
+                selectAnnotation(at: annotations.count - 1)
             }
             draftFreehand.removeAll()
         } else if dragDidModifyAnnotation, let snapshot = dragSnapshotBeforeEdit {
@@ -1044,6 +1178,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
 
         dragSnapshotBeforeEdit = nil
+        dragOriginalAnnotation = nil
         dragDidModifyAnnotation = false
         dragMode = .none
         updateCursor(at: pt)
@@ -1072,7 +1207,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             // Draw annotations clipped to selection
             ctx.saveGState()
             ctx.clip(to: sel)
-            for item in annotations {
+            for (idx, item) in annotations.enumerated() {
+                if editingTextAnnotationIndex == idx { continue }
                 drawAnnotation(ctx: ctx, item: item)
             }
             if dragMode == .drawingAnnotation {
@@ -1080,26 +1216,34 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
             ctx.restoreGState()
 
-            // Selection border + 8 handles
-            ctx.setStrokeColor(accent.cgColor)
-            ctx.setLineWidth(1.5)
-            ctx.stroke(sel)
-
-            for h in selectionHandles(sel) {
-                let hr = CGRect(x: h.x - 4, y: h.y - 4, width: 8, height: 8)
-                ctx.setFillColor(NSColor.white.cgColor)
-                ctx.fillEllipse(in: hr)
+            // Selection border + 8 handles (hidden in editOnlyMode)
+            if !editOnlyMode {
                 ctx.setStrokeColor(accent.cgColor)
                 ctx.setLineWidth(1.5)
-                ctx.strokeEllipse(in: hr)
+                ctx.stroke(sel)
+
+                for h in selectionHandles(sel) {
+                    let isHovered = hoveredResizeHandlePoint.map { hypot($0.x - h.x, $0.y - h.y) < 1.0 } ?? false
+                    let r: CGFloat = isHovered ? 5.5 : 4.0
+                    let hr = CGRect(x: h.x - r, y: h.y - r, width: r * 2, height: r * 2)
+                    ctx.setFillColor((isHovered ? accent : NSColor.white).cgColor)
+                    ctx.fillEllipse(in: hr)
+                    ctx.setStrokeColor((isHovered ? NSColor.white : accent).cgColor)
+                    ctx.setLineWidth(isHovered ? 2.0 : 1.5)
+                    ctx.strokeEllipse(in: hr)
+                }
             }
 
-            // Draw interactive control handles for selected arrow (2 endpoint dots) or mosaic (8 resize handles)
-            if let selIdx = selectedAnnotationIndex, annotations.indices.contains(selIdx) {
+            // Draw interactive control handles for any selected vector annotation
+            if let selIdx = selectedAnnotationIndex,
+               editingTextAnnotationIndex != selIdx,
+               annotations.indices.contains(selIdx) {
                 drawSelectedAnnotationHandles(ctx: ctx, item: annotations[selIdx])
             }
 
-            drawDimensionBadge(sel: sel)
+            if !editOnlyMode {
+                drawDimensionBadge(sel: sel)
+            }
         } else if !selectedWindows.isEmpty {
             // Multi-window Shift-select mode: dim background, punch out all selected windows with numbered badges
             ctx.setFillColor(scrimColor.cgColor)
@@ -1434,11 +1578,45 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             let p0 = CGPoint(x: CGFloat(start.x), y: CGFloat(start.y))
             let p1 = CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
             drawArrowEndpointHandles(ctx: ctx, start: p0, end: p1, borderColor: style.color.nsColor)
-        case let .mosaic(r, _, _, _):
-            drawMosaicSelectionOverlay(ctx: ctx, rect: cgRect(from: r))
-        default:
-            break
+        case .rect, .ellipse, .mosaic, .highlight, .freehand, .text:
+            drawBoundingBoxSelectionOverlay(ctx: ctx, rect: item.boundingBox, dashed: item.toolKind != .mosaic)
+        case let .counter(pos, _, _):
+            let c = CGPoint(x: CGFloat(pos.x), y: CGFloat(pos.y))
+            let ring = CGRect(x: c.x - 16, y: c.y - 16, width: 32, height: 32)
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor.white.cgColor)
+            ctx.setLineWidth(2.0)
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            ctx.strokeEllipse(in: ring)
+            ctx.restoreGState()
         }
+    }
+
+    private func drawBoundingBoxSelectionOverlay(ctx: CGContext, rect: CGRect, dashed: Bool) {
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor(white: 1.0, alpha: 0.78).cgColor)
+        ctx.setLineWidth(1.1)
+        if dashed {
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+        }
+        ctx.stroke(rect)
+        ctx.setLineDash(phase: 0, lengths: [])
+
+        for h in selectionHandles(rect) {
+            let isHovered = hoveredResizeHandlePoint.map { hypot($0.x - h.x, $0.y - h.y) < 1.0 } ?? false
+            let radius: CGFloat = isHovered ? 5.6 : 4.2
+            let hr = CGRect(x: h.x - radius, y: h.y - radius, width: radius * 2, height: radius * 2)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: NSColor(white: 0, alpha: 0.38).cgColor)
+            ctx.setFillColor((isHovered ? NSColor.controlAccentColor : NSColor.white).cgColor)
+            ctx.fillEllipse(in: hr)
+            ctx.restoreGState()
+
+            ctx.setStrokeColor((isHovered ? NSColor.white : NSColor.controlAccentColor).cgColor)
+            ctx.setLineWidth(isHovered ? 1.8 : 1.2)
+            ctx.strokeEllipse(in: hr)
+        }
+        ctx.restoreGState()
     }
 
     /// Crisp white circular handles with colored border at both arrow endpoints (matching reference).
@@ -1539,27 +1717,107 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private func hitTestHandles(sel: CGRect, pt: CGPoint) -> OverlayDragMode? {
         let modes: [OverlayDragMode] = [.resizeNW, .resizeN, .resizeNE, .resizeE, .resizeSE, .resizeS, .resizeSW, .resizeW]
         for (h, mode) in zip(selectionHandles(sel), modes) {
-            if hypot(pt.x - h.x, pt.y - h.y) <= 8 {
+            if hypot(pt.x - h.x, pt.y - h.y) <= 10 {
                 return mode
             }
         }
         return nil
     }
 
-    private func hitTestMosaicHandles(rect: CGRect, pt: CGPoint) -> MosaicHandle? {
-        let handles: [MosaicHandle] = [.nw, .n, .ne, .e, .se, .s, .sw, .w]
+    private func hitTestAnnotationHandles(rect: CGRect, pt: CGPoint) -> AnnotationHandle? {
+        let handles: [AnnotationHandle] = [.nw, .n, .ne, .e, .se, .s, .sw, .w]
         for (h, kind) in zip(selectionHandles(rect), handles) {
-            if hypot(pt.x - h.x, pt.y - h.y) <= 9 {
+            if hypot(pt.x - h.x, pt.y - h.y) <= 10 {
                 return kind
             }
         }
         return nil
     }
 
-    private func hitTestEditableAnnotation(at pt: CGPoint, allowArrow: Bool, allowMosaic: Bool) -> OverlayDragMode? {
+    private func handlePoint(for mode: OverlayDragMode, in rect: CGRect) -> CGPoint? {
+        switch mode {
+        case .resizeNW: return CGPoint(x: rect.minX, y: rect.minY)
+        case .resizeN:  return CGPoint(x: rect.midX, y: rect.minY)
+        case .resizeNE: return CGPoint(x: rect.maxX, y: rect.minY)
+        case .resizeE:  return CGPoint(x: rect.maxX, y: rect.midY)
+        case .resizeSE: return CGPoint(x: rect.maxX, y: rect.maxY)
+        case .resizeS:  return CGPoint(x: rect.midX, y: rect.maxY)
+        case .resizeSW: return CGPoint(x: rect.minX, y: rect.maxY)
+        case .resizeW:  return CGPoint(x: rect.minX, y: rect.midY)
+        default: return nil
+        }
+    }
+
+    private func handlePoint(for handle: AnnotationHandle, in rect: CGRect) -> CGPoint {
+        switch handle {
+        case .nw: return CGPoint(x: rect.minX, y: rect.minY)
+        case .n:  return CGPoint(x: rect.midX, y: rect.minY)
+        case .ne: return CGPoint(x: rect.maxX, y: rect.minY)
+        case .e:  return CGPoint(x: rect.maxX, y: rect.midY)
+        case .se: return CGPoint(x: rect.maxX, y: rect.maxY)
+        case .s:  return CGPoint(x: rect.midX, y: rect.maxY)
+        case .sw: return CGPoint(x: rect.minX, y: rect.maxY)
+        case .w:  return CGPoint(x: rect.minX, y: rect.midY)
+        }
+    }
+
+    private func cursorForResize(nwse: Bool) -> NSCursor {
+        nwse ? CaptureCanvasView.diagonalNWSECursor : CaptureCanvasView.diagonalNESWCursor
+    }
+
+    private static let diagonalNWSECursor: NSCursor = makeDiagonalResizeCursor(nwse: true)
+    private static let diagonalNESWCursor: NSCursor = makeDiagonalResizeCursor(nwse: false)
+
+    private static func makeDiagonalResizeCursor(nwse: Bool) -> NSCursor {
+        let selName = nwse ? "_windowResizeNorthWestSouthEastCursor" : "_windowResizeNorthEastSouthWestCursor"
+        let selector = NSSelectorFromString(selName)
+        if NSCursor.responds(to: selector),
+           let unmanaged = NSCursor.perform(selector),
+           let cursor = unmanaged.takeUnretainedValue() as? NSCursor {
+            return cursor
+        }
+        // Fallback: crisp vector double-headed diagonal arrow cursor
+        let size = NSSize(width: 22, height: 22)
+        let img = NSImage(size: size, flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return true }
+            ctx.translateBy(x: 11, y: 11)
+            ctx.rotate(by: nwse ? -.pi / 4 : .pi / 4)
+
+            let arrowPath = CGMutablePath()
+            arrowPath.move(to: CGPoint(x: -8, y: 0))
+            arrowPath.addLine(to: CGPoint(x: -3.5, y: 4))
+            arrowPath.addLine(to: CGPoint(x: -3.5, y: 1.5))
+            arrowPath.addLine(to: CGPoint(x: 3.5, y: 1.5))
+            arrowPath.addLine(to: CGPoint(x: 3.5, y: 4))
+            arrowPath.addLine(to: CGPoint(x: 8, y: 0))
+            arrowPath.addLine(to: CGPoint(x: 3.5, y: -4))
+            arrowPath.addLine(to: CGPoint(x: 3.5, y: -1.5))
+            arrowPath.addLine(to: CGPoint(x: -3.5, y: -1.5))
+            arrowPath.addLine(to: CGPoint(x: -3.5, y: -4))
+            arrowPath.closeSubpath()
+
+            ctx.setStrokeColor(NSColor.white.cgColor)
+            ctx.setLineWidth(2.4)
+            ctx.setLineJoin(.round)
+            ctx.addPath(arrowPath)
+            ctx.strokePath()
+
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.addPath(arrowPath)
+            ctx.fillPath()
+            return true
+        }
+        return NSCursor(image: img, hotSpot: NSPoint(x: 11, y: 11))
+    }
+
+    private func hitTestEditableAnnotation(at pt: CGPoint, activeTool: AnnotationToolKind) -> OverlayDragMode? {
+        let isSelect = (activeTool == .select)
         for idx in annotations.indices.reversed() {
-            switch annotations[idx] {
-            case let .arrow(start, end, style) where allowArrow:
+            let item = annotations[idx]
+            if !isSelect && item.toolKind != activeTool {
+                continue
+            }
+            if case let .arrow(start, end, _) = item {
                 let p0 = CGPoint(x: CGFloat(start.x), y: CGFloat(start.y))
                 let p1 = CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
                 if hypot(pt.x - p0.x, pt.y - p0.y) <= 11 {
@@ -1568,52 +1826,47 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 if hypot(pt.x - p1.x, pt.y - p1.y) <= 11 {
                     return .draggingArrowEnd(idx)
                 }
-                if ImageExportEngine.hitTestArrow(
-                    point: pt,
-                    start: p0,
-                    end: p1,
-                    strokeWidth: CGFloat(style.stroke_width),
-                    curved: style.curved_arrow
-                ) {
-                    return .movingArrow(idx)
-                }
-            case let .mosaic(r, _, _, _) where allowMosaic:
-                let mRect = cgRect(from: r)
-                if mRect.contains(pt) {
-                    return .movingMosaic(idx)
-                }
-            default:
-                break
+            }
+            if item.hitTest(at: pt, preferInterior: isSelect) {
+                return .movingAnnotation(idx)
             }
         }
         return nil
     }
 
     private func updateCursor(at pt: CGPoint) {
-        // Always use standard pointer when hovering over the floating toolbar
-        if let host = toolbarHost, !host.isHidden, host.frame.contains(pt) {
-            NSCursor.arrow.set()
-            return
-        }
+        hoveredResizeHandlePoint = nil
 
         switch dragMode {
-        case .movingArrow, .movingMosaic, .movingSelection:
+        case .movingAnnotation, .movingSelection:
             NSCursor.closedHand.set()
             return
         case .draggingArrowStart, .draggingArrowEnd:
             NSCursor.pointingHand.set()
             return
-        case .resizingMosaic(_, .n), .resizingMosaic(_, .s), .resizeN, .resizeS:
+        case .resizingAnnotation(_, .n), .resizingAnnotation(_, .s), .resizeN, .resizeS:
             NSCursor.resizeUpDown.set()
             return
-        case .resizingMosaic(_, .e), .resizingMosaic(_, .w), .resizeE, .resizeW:
+        case .resizingAnnotation(_, .e), .resizingAnnotation(_, .w), .resizeE, .resizeW:
             NSCursor.resizeLeftRight.set()
             return
-        case .resizingMosaic, .resizeNW, .resizeNE, .resizeSW, .resizeSE, .drawingAnnotation, .creatingSelection:
+        case .resizingAnnotation(_, .nw), .resizingAnnotation(_, .se), .resizeNW, .resizeSE:
+            cursorForResize(nwse: true).set()
+            return
+        case .resizingAnnotation(_, .ne), .resizingAnnotation(_, .sw), .resizeNE, .resizeSW:
+            cursorForResize(nwse: false).set()
+            return
+        case .drawingAnnotation, .creatingSelection:
             NSCursor.crosshair.set()
             return
         case .none:
             break
+        }
+
+        // Always use standard pointer when hovering over the floating toolbar
+        if let host = toolbarHost, !host.isHidden, host.frame.contains(pt) {
+            NSCursor.arrow.set()
+            return
         }
 
         guard let sel = selection else {
@@ -1631,27 +1884,28 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     NSCursor.pointingHand.set()
                     return
                 }
-            case let .mosaic(r, _, _, _):
-                if let h = hitTestMosaicHandles(rect: cgRect(from: r), pt: pt) {
+            case .rect, .ellipse, .mosaic, .highlight, .freehand, .text:
+                let box = annotations[idx].boundingBox
+                if let h = hitTestAnnotationHandles(rect: box, pt: pt) {
+                    hoveredResizeHandlePoint = handlePoint(for: h, in: box)
                     switch h {
                     case .n, .s: NSCursor.resizeUpDown.set()
                     case .e, .w: NSCursor.resizeLeftRight.set()
-                    default: NSCursor.crosshair.set()
+                    case .nw, .se: cursorForResize(nwse: true).set()
+                    case .ne, .sw: cursorForResize(nwse: false).set()
                     }
                     return
                 }
-            default:
+            case .counter:
                 break
             }
         }
 
-        let allowArrow = (toolbarState.activeTool == .arrow || toolbarState.activeTool == .select)
-        let allowMosaic = (toolbarState.activeTool == .mosaic || toolbarState.activeTool == .select)
-        if let hit = hitTestEditableAnnotation(at: pt, allowArrow: allowArrow, allowMosaic: allowMosaic) {
+        if let hit = hitTestEditableAnnotation(at: pt, activeTool: toolbarState.activeTool) {
             switch hit {
             case .draggingArrowStart, .draggingArrowEnd:
                 NSCursor.pointingHand.set()
-            case .movingArrow, .movingMosaic:
+            case .movingAnnotation:
                 NSCursor.openHand.set()
             default:
                 NSCursor.arrow.set()
@@ -1659,10 +1913,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        if let selHandle = hitTestHandles(sel: sel, pt: pt) {
+        if !editOnlyMode, let selHandle = hitTestHandles(sel: sel, pt: pt) {
+            hoveredResizeHandlePoint = handlePoint(for: selHandle, in: sel)
             switch selHandle {
             case .resizeN, .resizeS: NSCursor.resizeUpDown.set()
             case .resizeE, .resizeW: NSCursor.resizeLeftRight.set()
+            case .resizeNW, .resizeSE: cursorForResize(nwse: true).set()
+            case .resizeNE, .resizeSW: cursorForResize(nwse: false).set()
             default: NSCursor.crosshair.set()
             }
             return
@@ -1670,7 +1927,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         if sel.contains(pt) {
             switch toolbarState.activeTool {
-            case .select: NSCursor.openHand.set()
+            case .select:
+                if editOnlyMode {
+                    NSCursor.arrow.set()
+                } else {
+                    NSCursor.openHand.set()
+                }
             case .text: NSCursor.iBeam.set()
             default: NSCursor.crosshair.set()
             }

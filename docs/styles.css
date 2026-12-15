@@ -188,8 +188,9 @@ button {
 }
 
 .brand-icon {
-  border-radius: 7px;
-  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.38);
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 12px rgba(99, 102, 241, 0.35));
 }
 
 .brand-badge {
@@ -317,13 +318,32 @@ button {
    Hero & Multi-Layer Parallax Stage
    ========================================================================== */
 .hero {
-  padding: 5.5rem 0 4rem;
+  padding: 4.5rem 0 4rem;
   position: relative;
 }
 
 .hero-content {
   text-align: center;
   max-width: 860px;
+}
+
+.hero-icon-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 1.15rem;
+}
+
+.hero-app-icon {
+  display: block;
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 28px rgba(99, 102, 241, 0.36));
+}
+
+.footer-brand-icon {
+  display: block;
+  object-fit: contain;
 }
 
 .hero-pill {

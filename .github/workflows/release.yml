@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0)'
+        description: 'Release tag (e.g. v0.2.0)'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.2.0'
 
 permissions:
   contents: write
@@ -36,9 +36,10 @@ jobs:
 
       - name: Build & Package Apple Silicon (arm64) + Universal DMG & ZIP
         run: |
-          chmod +x ./scripts/release.sh
+          chmod +x ./scripts/release.sh ./scripts/update-homebrew-cask.sh
           MYSHOT_ARCH=arm64 MYSHOT_CLEAN_DIST=1 ./scripts/release.sh "${{ steps.meta.outputs.tag }}"
           MYSHOT_ARCH=universal MYSHOT_CLEAN_DIST=0 ./scripts/release.sh "${{ steps.meta.outputs.tag }}"
+          ./scripts/update-homebrew-cask.sh "${{ steps.meta.outputs.tag }}"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -50,3 +51,4 @@ jobs:
             dist/*.dmg
             dist/*.zip
             dist/SHA256SUMS.txt
+            dist/myshot.rb
