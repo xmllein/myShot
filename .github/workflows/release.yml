@@ -1,0 +1,52 @@
+name: Release macOS
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Apple Silicon & Universal macOS App & Publish Release
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Build & Package Apple Silicon (arm64) + Universal DMG & ZIP
+        run: |
+          chmod +x ./scripts/release.sh
+          MYSHOT_ARCH=arm64 MYSHOT_CLEAN_DIST=1 ./scripts/release.sh "${{ steps.meta.outputs.tag }}"
+          MYSHOT_ARCH=universal MYSHOT_CLEAN_DIST=0 ./scripts/release.sh "${{ steps.meta.outputs.tag }}"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: myShot ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            dist/*.dmg
+            dist/*.zip
+            dist/SHA256SUMS.txt

@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>myShot — 原生、极速、本地优先的 macOS 截图与录屏工具</title>
+  <meta name="description" content="100% 原生 Swift 构建的开源 macOS 截图、矢量标注、置顶贴图、滚动长截图、离线 OCR 与录屏工具。仅 1–3 MB，零遥测、零云端上传。" />
+  <meta name="theme-color" content="#06070b" />
+  <meta property="og:title" content="myShot — Native macOS Screenshot, Pin, OCR &amp; Recorder" />
+  <meta property="og:description" content="Fast, lightweight, local-first macOS screenshot, annotation, pin, scrolling capture, offline OCR, and screen recording tool built in 100% native Swift." />
+  <meta property="og:type" content="website" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Scroll progress bar -->
+  <div class="scroll-progress" aria-hidden="true"></div>
+
+  <!-- Ambient parallax background layers -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+    <div class="ambient-grid"></div>
+  </div>
+
+  <!-- Navigation -->
+  <header class="site-header" id="top">
+    <div class="container nav-inner">
+      <a href="#top" class="brand" aria-label="myShot Home">
+        <img src="./favicon.svg" alt="" width="28" height="28" class="brand-icon" />
+        <span class="brand-name">myShot</span>
+        <span class="brand-badge" id="nav-version-badge">v0.1.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="#features" data-i18n="nav.features">核心功能</a>
+        <a href="#beautify" data-i18n="nav.beautify">带壳美化</a>
+        <a href="#shortcuts" data-i18n="nav.shortcuts">快捷键流</a>
+        <a href="#opensource" data-i18n="nav.opensource">开源与隐私</a>
+        <a href="#download" data-i18n="nav.download">下载</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language Switcher">
+          <button type="button" class="lang-btn active" data-lang="zh-CN" aria-pressed="true">中文</button>
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <a href="#download" class="btn btn-sm btn-ghost js-github-repo" target="_blank" rel="noopener noreferrer" aria-label="GitHub Repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <a href="#download" class="btn btn-sm btn-primary" data-i18n="nav.getApp">免费下载</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero Section with Multi-Layer Parallax Stage -->
+    <section class="hero">
+      <div class="container hero-content">
+        <div class="hero-pill">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <span data-i18n="hero.pill">100% 原生 Swift 构建 · macOS 13+ · MIT / Apache-2.0 双协议开源</span>
+        </div>
+
+        <h1 class="hero-title">
+          <span data-i18n="hero.titleLine1">为 macOS 而生的</span>
+          <span class="gradient-text" data-i18n="hero.titleLine2">极速原生截图与录屏套件</span>
+        </h1>
+
+        <p class="hero-subtitle" data-i18n="hero.subtitle">
+          零 Electron 冗余，Release 体积仅 1–3 MB。集多屏 Retina 截图、矢量标注、GPU 马赛克、10 款设备带壳美化、置顶贴图、滚动长截图、离线 OCR 与区域录屏于一身——全部在你的 Mac 本地离线完成。
+        </p>
+
+        <div class="hero-cta">
+          <a href="#download" class="btn btn-lg btn-primary js-latest-download">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span data-i18n="hero.downloadBtn">下载 macOS 版本</span>
+          </a>
+          <a href="#opensource" class="btn btn-lg btn-glass js-github-repo" target="_blank" rel="noopener noreferrer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+            </svg>
+            <span data-i18n="hero.githubBtn">查看 GitHub 源码</span>
+          </a>
+        </div>
+
+        <div class="hero-metrics">
+          <div class="metric-item">
+            <span class="metric-value">1–3 MB</span>
+            <span class="metric-label" data-i18n="metrics.size">原生 Release 体积</span>
+          </div>
+          <div class="metric-divider" aria-hidden="true"></div>
+          <div class="metric-item">
+            <span class="metric-value">0</span>
+            <span class="metric-label" data-i18n="metrics.network">网络请求与遥测</span>
+          </div>
+          <div class="metric-divider" aria-hidden="true"></div>
+          <div class="metric-item">
+            <span class="metric-value">10</span>
+            <span class="metric-label" data-i18n="metrics.frames">高清矢量设备外壳</span>
+          </div>
+          <div class="metric-divider" aria-hidden="true"></div>
+          <div class="metric-item">
+            <span class="metric-value">60 fps</span>
+            <span class="metric-label" data-i18n="metrics.record">硬件加速 MP4 / GIF</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Parallax Visual Showcase Stage -->
+      <div class="container">
+        <div class="parallax-stage" data-parallax-wrapper>
+          <!-- Layer 0: Deep glow backdrop -->
+          <div class="parallax-layer stage-backdrop" data-parallax-depth="0.18" aria-hidden="true"></div>
+
+          <!-- Layer 1: Main macOS Capture Canvas Mockup -->
+          <div class="parallax-layer stage-main" data-parallax-depth="0.06">
+            <div class="mac-window">
+              <div class="mac-titlebar">
+                <div class="traffic-lights" aria-hidden="true">
+                  <span class="dot red"></span>
+                  <span class="dot yellow"></span>
+                  <span class="dot green"></span>
+                </div>
+                <span class="mac-title">myShot — ScreenCaptureKit Canvas (Retina 2×)</span>
+                <span class="mac-shortcut-chip">⌥ A</span>
+              </div>
+              <div class="mac-canvas">
+                <!-- Simulated code/app workspace underneath -->
+                <div class="mock-editor">
+                  <div class="mock-sidebar">
+                    <span class="mock-line w-60"></span>
+                    <span class="mock-line w-80 active"></span>
+                    <span class="mock-line w-50"></span>
+                    <span class="mock-line w-70"></span>
+                    <span class="mock-line w-40"></span>
+                  </div>
+                  <div class="mock-code">
+                    <div class="code-row"><span class="tok-k">import</span> <span class="tok-t">ScreenCaptureKit</span></div>
+                    <div class="code-row"><span class="tok-k">import</span> <span class="tok-t">Vision</span></div>
+                    <div class="code-row"><span class="tok-c">// 100% Native Swift · Zero Telemetry</span></div>
+                    <div class="code-row"><span class="tok-k">let</span> capture = <span class="tok-f">SCScreenshotManager</span>.<span class="tok-f">captureImage</span>(filter)</div>
+                    <div class="code-row"><span class="tok-k">let</span> mosaic = <span class="tok-f">CIFilter</span>.<span class="tok-f">pixellate</span>(scale: <span class="tok-n">12.0</span>)</div>
+                  </div>
+                </div>
+
+                <!-- Active capture selection marquee -->
+                <div class="capture-selection">
+                  <div class="selection-size">1280 × 720 · 2× Retina</div>
+                  <!-- Vector annotation callouts -->
+                  <div class="anno-rect" aria-hidden="true"></div>
+                  <div class="anno-badge" aria-hidden="true">1</div>
+                  <svg class="anno-arrow" viewBox="0 0 120 56" fill="none" aria-hidden="true">
+                    <path d="M12 44 C 46 42, 74 28, 108 12" stroke="#F43F5E" stroke-width="3.5" stroke-linecap="round"/>
+                    <path d="M96 8 L110 11 L102 24" stroke="#F43F5E" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <div class="anno-mosaic" aria-hidden="true"></div>
+                </div>
+
+                <!-- Floating frosted annotation toolbar -->
+                <div class="overlay-toolbar" aria-label="Annotation Toolbar Preview">
+                  <span class="tool-btn active" title="Rectangle (R)">▭</span>
+                  <span class="tool-btn" title="Arrow (A)">↗</span>
+                  <span class="tool-btn" title="Mosaic (M)">▦</span>
+                  <span class="tool-btn" title="Text (X)">T</span>
+                  <span class="tool-btn" title="Counter (N)">①</span>
+                  <span class="tool-sep" aria-hidden="true"></span>
+                  <span class="tool-btn" title="Scroll Capture (S)">↕</span>
+                  <span class="tool-btn" title="Record (W)">●</span>
+                  <span class="tool-btn" title="OCR (O)">文</span>
+                  <span class="tool-sep" aria-hidden="true"></span>
+                  <span class="tool-btn accent" title="Pin (T)">📌</span>
+                  <span class="tool-btn primary" title="Copy (Enter)">✓</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Layer 2: Floating Parallax Card - Pixel Loupe & Color Picker -->
+          <div class="parallax-layer float-card card-loupe" data-parallax-depth="0.28">
+            <div class="loupe-ring">
+              <div class="loupe-grid"></div>
+              <div class="loupe-crosshair"></div>
+            </div>
+            <div class="loupe-meta">
+              <div class="loupe-hex"><span class="swatch"></span>#6366F1</div>
+              <div class="loupe-rgb">RGB(99, 102, 241) · <kbd>H</kbd></div>
+            </div>
+          </div>
+
+          <!-- Layer 3: Floating Parallax Card - Offline Vision OCR -->
+          <div class="parallax-layer float-card card-ocr" data-parallax-depth="0.38">
+            <div class="float-card-head">
+              <span class="chip-dot green"></span>
+              <span data-i18n="stage.ocrTitle">Apple Vision 离线 OCR</span>
+              <kbd>⌥ O</kbd>
+            </div>
+            <p class="float-card-body" data-i18n="stage.ocrBody">中英文高精度本地识字，支持可逆合并换行与一键复制。</p>
+          </div>
+
+          <!-- Layer 4: Floating Parallax Card - Floating Pin Window -->
+          <div class="parallax-layer float-card card-pin" data-parallax-depth="0.22">
+            <div class="float-card-head">
+              <span class="chip-dot blue"></span>
+              <span data-i18n="stage.pinTitle">置顶悬浮贴图</span>
+              <kbd>⌥ S</kbd>
+            </div>
+            <div class="pin-opacity-bar">
+              <span data-i18n="stage.opacity">透明度</span>
+              <div class="slider-track"><div class="slider-fill"></div></div>
+              <span>85%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Features Bento Grid -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-header reveal-item">
+          <span class="eyebrow" data-i18n="features.eyebrow">核心能力</span>
+          <h2 class="section-title" data-i18n="features.title">一个原生应用，覆盖全部视觉工作流</h2>
+          <p class="section-desc" data-i18n="features.desc">
+            深度调用 ScreenCaptureKit、CoreImage、Vision 与 AVFoundation，每个交互都为速度与 Retina 清晰度打磨。
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <!-- Feature 1: Wide -->
+          <article class="bento-card span-2 reveal-item">
+            <div class="card-icon icon-sky">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </div>
+            <h3 data-i18n="feat.capture.title">多显示器 Retina 并发截图</h3>
+            <p data-i18n="feat.capture.desc">基于 ScreenCaptureKit 并发捕获所有外接显示器，完整保留各屏独立 DPI 缩放。支持悬停自动吸附窗口、⇧+点击多窗口组合、复现上次选区与延时倒计时 HUD。</p>
+            <div class="tag-row">
+              <span>ScreenCaptureKit</span>
+              <span>⇧ + Click</span>
+              <span>Retina DPI</span>
+              <span data-i18n="feat.capture.tag">倒计时 HUD</span>
+            </div>
+          </article>
+
+          <!-- Feature 2 -->
+          <article class="bento-card reveal-item">
+            <div class="card-icon icon-rose">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg>
+            </div>
+            <h3 data-i18n="feat.annotate.title">矢量标注与 GPU 马赛克</h3>
+            <p data-i18n="feat.annotate.desc">矩形、椭圆、箭头、画笔、GPU CoreImage 马赛克、高亮、原生中文输入法文字与自动递增序号；滚轮实时调节粗细与字号，完整撤销/重做。</p>
+          </article>
+
+          <!-- Feature 3 -->
+          <article class="bento-card reveal-item">
+            <div class="card-icon icon-violet">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+            </div>
+            <h3 data-i18n="feat.pin.title">置顶悬浮贴图</h3>
+            <p data-i18n="feat.pin.desc">无边框 NSPanel 悬浮于所有桌面（Spaces）与全屏应用之上。滚轮 25%–400% 无级缩放，⌘+滚轮调透明度，双击或 Esc 秒关。</p>
+          </article>
+
+          <!-- Feature 4 -->
+          <article class="bento-card reveal-item">
+            <div class="card-icon icon-emerald">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 8 12 3 17 8"/><polyline points="7 16 12 21 17 16"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+            </div>
+            <h3 data-i18n="feat.scroll.title">滚动长截图</h3>
+            <p data-i18n="feat.scroll.desc">实时纵向重叠检测拼接引擎与侧边实时预览条。无需权限即可手动滑动拼接，也支持开启辅助功能后的自动滚轮。</p>
+          </article>
+
+          <!-- Feature 5 -->
+          <article class="bento-card reveal-item">
+            <div class="card-icon icon-amber">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>
+            </div>
+            <h3 data-i18n="feat.record.title">区域录屏与 GIF</h3>
+            <p data-i18n="feat.record.desc">先设置、后录制：支持 MP4 / MOV / GIF、15/30/60 fps、系统内音与光标开关，3 秒倒计时 HUD 与紧凑暂停/停止条。</p>
+          </article>
+
+          <!-- Feature 6 -->
+          <article class="bento-card reveal-item">
+            <div class="card-icon icon-indigo">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h3"/><path d="M20 7V4h-3"/><path d="M4 17v3h3"/><path d="M20 17v3h-3"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="9" y1="16" x2="15" y2="16"/></svg>
+            </div>
+            <h3 data-i18n="feat.ocr.title">离线 Apple Vision OCR</h3>
+            <p data-i18n="feat.ocr.desc">本地高精度中英文识别，提供可编辑校对结果窗、可逆「合并换行」与一键复制，绝不上传任何图片到云端。</p>
+          </article>
+
+          <!-- Feature 7: Wide -->
+          <article class="bento-card span-2 reveal-item">
+            <div class="card-icon icon-cyan">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+            </div>
+            <h3 data-i18n="feat.picker.title">像素放大镜、精准取色与原生双语</h3>
+            <p data-i18n="feat.picker.desc">十字准星配合像素级放大镜实时读取坐标、RGB 与 HEX；未框选时单键复制 #HEX、纯 HEX 或 rgb(...)。应用内置简体中文 / English 实时切换与快速上手引导。</p>
+            <div class="tag-row">
+              <span>#HEX (H)</span>
+              <span>HEX (⇧ H)</span>
+              <span>rgb(...) (R)</span>
+              <span>中文 / English</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Parallax Beautify & Device Frames Showcase -->
+    <section class="section section-beautify" id="beautify">
+      <div class="container">
+        <div class="beautify-layout">
+          <div class="beautify-info reveal-item">
+            <span class="eyebrow" data-i18n="beautify.eyebrow">一键出图</span>
+            <h2 class="section-title" data-i18n="beautify.title">10 款高清矢量设备外壳，秒变产品级展示图</h2>
+            <p class="section-desc" data-i18n="beautify.desc">
+              无论是写更新日志、技术博客还是社交媒体分享，截图或剪贴板图片均可一键套入 MacBook、iMac、Studio Display、iPhone 16 Pro 或 iPad Pro 矢量机身，搭配精选渐变或透明 PNG 导出。
+            </p>
+
+            <div class="frame-selector" role="tablist" aria-label="Device Frame Presets">
+              <button type="button" class="frame-chip active" role="tab" aria-selected="true" data-frame="macbook">MacBook Pro 16"</button>
+              <button type="button" class="frame-chip" role="tab" aria-selected="false" data-frame="studio">Studio Display</button>
+              <button type="button" class="frame-chip" role="tab" aria-selected="false" data-frame="iphone">iPhone 16 Pro</button>
+              <button type="button" class="frame-chip" role="tab" aria-selected="false" data-frame="window" data-i18n="beautify.macosWindow">macOS 窗口</button>
+              <button type="button" class="frame-chip" role="tab" aria-selected="false" data-frame="gradient" data-i18n="beautify.gradientOnly">纯渐变卡片</button>
+            </div>
+
+            <div class="gradient-picker" aria-label="Backdrop Gradient Presets">
+              <span class="picker-label" data-i18n="beautify.backdrop">背景风格：</span>
+              <button type="button" class="grad-dot active" data-grad="aurora" style="--g: linear-gradient(135deg, #38bdf8, #6366f1, #a855f7)" aria-label="Aurora"></button>
+              <button type="button" class="grad-dot" data-grad="sunset" style="--g: linear-gradient(135deg, #fb7185, #f59e0b, #ec4899)" aria-label="Sunset"></button>
+              <button type="button" class="grad-dot" data-grad="emerald" style="--g: linear-gradient(135deg, #10b981, #06b6d4, #3b82f6)" aria-label="Emerald"></button>
+              <button type="button" class="grad-dot" data-grad="obsidian" style="--g: linear-gradient(135deg, #334155, #0f172a, #1e1b4b)" aria-label="Obsidian"></button>
+            </div>
+          </div>
+
+          <div class="beautify-preview-wrap" data-parallax-wrapper>
+            <div class="beautify-canvas grad-aurora parallax-layer" id="beautify-canvas" data-parallax-depth="0.14">
+              <div class="device-frame frame-macbook" id="device-frame">
+                <div class="device-bezel">
+                  <div class="device-notch" aria-hidden="true"></div>
+                  <div class="device-screen">
+                    <div class="screen-header">
+                      <span class="s-dot"></span><span class="s-dot"></span><span class="s-dot"></span>
+                      <span class="s-title">myShot Beautify Engine</span>
+                    </div>
+                    <div class="screen-body">
+                      <div class="screen-stat">
+                        <span class="stat-k">CoreImage</span>
+                        <span class="stat-v">Vector 4K</span>
+                      </div>
+                      <div class="screen-bars">
+                        <span style="width: 82%"></span>
+                        <span style="width: 64%"></span>
+                        <span style="width: 91%"></span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="device-chin" aria-hidden="true"></div>
+                <div class="device-stand" aria-hidden="true"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Keyboard-Driven Workflow -->
+    <section class="section" id="shortcuts">
+      <div class="container">
+        <div class="section-header reveal-item">
+          <span class="eyebrow" data-i18n="shortcuts.eyebrow">纯键盘高效流</span>
+          <h2 class="section-title" data-i18n="shortcuts.title">手不离键盘，毫秒级完成截图标注</h2>
+          <p class="section-desc" data-i18n="shortcuts.desc">
+            从全局唤起、像素取色、矢量标注到贴图与录屏，每个动作都有清晰直觉的快捷键，并支持在偏好设置中自由定制。
+          </p>
+        </div>
+
+        <div class="shortcut-tabs reveal-item" role="tablist" aria-label="Shortcut Categories">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="global" data-i18n="shortcuts.tabGlobal">全局快捷键</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="overlay" data-i18n="shortcuts.tabOverlay">截图浮层内</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="pin" data-i18n="shortcuts.tabPin">悬浮贴图交互</button>
+        </div>
+
+        <div class="shortcut-panels reveal-item">
+          <!-- Global -->
+          <div class="shortcut-grid active" data-panel="global">
+            <div class="shortcut-row"><span data-i18n="sc.area">区域 / 窗口截图</span><div class="keys"><kbd>⌥</kbd><kbd>A</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.last">截取上次区域</span><div class="keys"><kbd>⌥</kbd><kbd>L</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.cursor">截取光标下窗口</span><div class="keys"><kbd>⌥</kbd><kbd>Z</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.pin">从剪贴板贴图</span><div class="keys"><kbd>⌥</kbd><kbd>S</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.delay">延时倒计时截图</span><div class="keys"><kbd>⌥</kbd><kbd>D</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.ocr">离线 OCR 文字识别</span><div class="keys"><kbd>⌥</kbd><kbd>O</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.record">屏幕录制 / GIF（开始 / 停止）</span><div class="keys"><kbd>⌥</kbd><kbd>W</kbd></div></div>
+          </div>
+
+          <!-- Overlay -->
+          <div class="shortcut-grid" data-panel="overlay">
+            <div class="shortcut-row"><span data-i18n="sc.hex">复制 #HEX / 纯 HEX / rgb(...)</span><div class="keys"><kbd>H</kbd><kbd>⇧ H</kbd><kbd>R</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.multi">多窗口组合选区</span><div class="keys"><kbd>⇧</kbd><kbd>Click</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.shapes">矩形 / 椭圆 / 箭头 / 画笔</span><div class="keys"><kbd>R</kbd><kbd>E</kbd><kbd>A</kbd><kbd>P</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.tools">马赛克 / 高亮 / 文字 / 序号</span><div class="keys"><kbd>M</kbd><kbd>H</kbd><kbd>X</kbd><kbd>N</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.undo">撤销 / 重做</span><div class="keys"><kbd>⌘ Z</kbd><kbd>⌘ ⇧ Z</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.export">复制 / 保存 / 贴图 / 取消</span><div class="keys"><kbd>Enter</kbd><kbd>Space</kbd><kbd>T</kbd><kbd>Esc</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.modes">滚动长截图 / 录屏 / OCR</span><div class="keys"><kbd>S</kbd><kbd>W</kbd><kbd>O</kbd></div></div>
+          </div>
+
+          <!-- Pin -->
+          <div class="shortcut-grid" data-panel="pin">
+            <div class="shortcut-row"><span data-i18n="sc.zoom">缩放尺寸（25%–400%）</span><div class="keys"><kbd data-i18n="sc.scrollKey">滚轮 / 双指</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.opacity">调节窗口透明度</span><div class="keys"><kbd>⌘</kbd><kbd data-i18n="sc.scrollShort">滚轮</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.reset">重置 1:1 / 复制图片</span><div class="keys"><kbd data-i18n="sc.rightClick">右键菜单</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.close">关闭悬浮贴图</span><div class="keys"><kbd data-i18n="sc.dblClick">双击</kbd><kbd>Esc</kbd></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Open Source & Privacy Section -->
+    <section class="section" id="opensource">
+      <div class="container">
+        <div class="oss-banner reveal-item">
+          <div class="oss-left">
+            <span class="eyebrow" data-i18n="oss.eyebrow">开源与隐私承诺</span>
+            <h2 class="section-title" data-i18n="oss.title">代码完全透明，数据绝不离开你的 Mac</h2>
+            <p class="section-desc" data-i18n="oss.desc">
+              myShot 采用 MIT 与 Apache-2.0 双协议开源，无账号、无订阅、无广告、无后台网络请求。你可以直接审阅全部 Swift 源码，或自行编译签名。
+            </p>
+            <div class="oss-badges">
+              <span class="oss-pill">MIT License</span>
+              <span class="oss-pill">Apache-2.0</span>
+              <span class="oss-pill">100% Swift 5.10+</span>
+              <span class="oss-pill" data-i18n="oss.localPill">零网络请求</span>
+            </div>
+          </div>
+
+          <div class="oss-cards">
+            <div class="oss-mini-card">
+              <h3 data-i18n="oss.c1.title">零遥测与本地优先</h3>
+              <p data-i18n="oss.c1.desc">截图、录屏、Apple Vision OCR 文本识别与配置文件（config.json）全部保存在本地，不向任何服务器发送数据。</p>
+            </div>
+            <div class="oss-mini-card">
+              <h3 data-i18n="oss.c2.title">纯原生 Apple 技术栈</h3>
+              <p data-i18n="oss.c2.desc">无第三方重型运行时依赖，仅链接系统内置 SwiftUI、AppKit、ScreenCaptureKit、CoreImage、Vision 与 AVFoundation。</p>
+            </div>
+            <div class="oss-mini-card">
+              <h3 data-i18n="oss.c3.title">欢迎社区共建</h3>
+              <p data-i18n="oss.c3.desc">欢迎提交 Issue、Feature Request 与 Pull Request。双协议授权允许个人与商业项目自由使用与二次开发。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Build from Source Section -->
+    <section class="section" id="download">
+      <div class="container">
+        <div class="download-card reveal-item">
+          <div class="download-main">
+            <span class="eyebrow" data-i18n="dl.eyebrow">立即体验</span>
+            <h2 class="section-title" data-i18n="dl.title">获取 myShot for macOS</h2>
+            <p class="section-desc" data-i18n="dl.desc">
+              需要 macOS 13.0+（推荐 macOS 14.0+ 以启用 SCScreenshotManager）。提供 Apple Silicon（M 系列芯片）专用轻量包与 Universal 通用安装包。
+            </p>
+
+            <div class="release-status" id="release-status">
+              <span class="status-tag" id="release-tag">Latest</span>
+              <span class="status-meta" id="release-meta" data-i18n="dl.metaDefault">GitHub Releases 自动发布 Apple Silicon / Universal 安装包</span>
+            </div>
+
+            <div class="download-actions">
+              <a href="https://github.com/xmllein/myShot/releases/latest" class="btn btn-lg btn-primary js-latest-download" id="primary-download-btn">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span id="primary-download-label" data-i18n="dl.downloadArm64">下载 Apple Silicon 专用版</span>
+              </a>
+              <a href="https://github.com/xmllein/myShot/releases/latest" class="btn btn-lg btn-glass js-universal-download" id="universal-download-btn" data-i18n="dl.downloadUniversal">
+                Universal 通用版 (Intel + M)
+              </a>
+              <a href="https://github.com/xmllein/myShot/releases" class="btn btn-lg btn-ghost js-github-releases" target="_blank" rel="noopener noreferrer" data-i18n="dl.allReleases">
+                全部版本
+              </a>
+            </div>
+          </div>
+
+          <div class="download-code">
+            <div class="code-box-head">
+              <span data-i18n="dl.buildTitle">或从源码一键编译（Swift 5.10+）</span>
+              <button type="button" class="copy-btn" id="copy-build-cmd" data-i18n="dl.copy">复制命令</button>
+            </div>
+            <pre><code id="build-cmd-code">git clone https://github.com/xmllein/myShot.git
+cd myShot
+MYSHOT_BUILD_CONFIG=release ./scripts/dev-app.sh</code></pre>
+            <p class="code-box-note" data-i18n="dl.permNote">
+              首次运行请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中授权 myShot。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./favicon.svg" alt="" width="22" height="22" />
+        <span>myShot</span>
+        <span class="footer-sep">·</span>
+        <span data-i18n="footer.license">MIT / Apache-2.0 开源项目</span>
+      </div>
+      <div class="footer-links">
+        <a href="#" class="js-github-repo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="#" class="js-github-releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="#" class="js-github-issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        <a href="#top" data-i18n="footer.backTop">返回顶部 ↑</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

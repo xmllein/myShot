@@ -1,0 +1,1144 @@
+import AppKit
+import CoreGraphics
+import CoreImage
+import Foundation
+
+// MARK: - Native Swift Annotation Models
+
+struct FfiPoint: Codable {
+    let x: Float
+    let y: Float
+}
+
+struct FfiRect: Codable {
+    let min: FfiPoint
+    let max: FfiPoint
+}
+
+struct FfiRgbaColor: Codable, Equatable {
+    let r: UInt8
+    let g: UInt8
+    let b: UInt8
+    let a: UInt8
+
+    static let red = FfiRgbaColor(r: 244, g: 63, b: 68, a: 255)
+    static let orange = FfiRgbaColor(r: 249, g: 115, b: 22, a: 255)
+    static let yellow = FfiRgbaColor(r: 250, g: 204, b: 21, a: 255)
+    static let green = FfiRgbaColor(r: 34, g: 197, b: 94, a: 255)
+    static let cyan = FfiRgbaColor(r: 6, g: 182, b: 212, a: 255)
+    static let blue = FfiRgbaColor(r: 59, g: 130, b: 246, a: 255)
+    static let purple = FfiRgbaColor(r: 168, g: 85, b: 247, a: 255)
+    static let white = FfiRgbaColor(r: 255, g: 255, b: 255, a: 255)
+
+    var nsColor: NSColor {
+        NSColor(
+            srgbRed: CGFloat(r) / 255.0,
+            green: CGFloat(g) / 255.0,
+            blue: CGFloat(b) / 255.0,
+            alpha: CGFloat(a) / 255.0
+        )
+    }
+
+    func nsColor(opacity: Float) -> NSColor {
+        let clamped = CGFloat(max(0.05, min(1.0, opacity)))
+        return NSColor(
+            srgbRed: CGFloat(r) / 255.0,
+            green: CGFloat(g) / 255.0,
+            blue: CGFloat(b) / 255.0,
+            alpha: (CGFloat(a) / 255.0) * clamped
+        )
+    }
+}
+
+struct FfiAnnotationStyle: Codable {
+    var color: FfiRgbaColor
+    var stroke_width: Float
+    var font_size: Float
+    var opacity: Float = 1.0
+    var curved_arrow: Bool = false
+    var text_bold: Bool = false
+    var text_background: Bool = false
+}
+
+enum AnnotationToolKind: String, CaseIterable, Identifiable {
+    case select
+    case rect
+    case ellipse
+    case arrow
+    case freehand
+    case mosaic
+    case highlight
+    case text
+    case counter
+
+    var id: String { rawValue }
+}
+
+enum MosaicMode: String, Codable, Equatable {
+    case pixelate
+    case frostedGlass
+}
+
+enum AnnotationItem: Codable {
+    case rect(rect: FfiRect, style: FfiAnnotationStyle, corner_radius: Float)
+    case ellipse(rect: FfiRect, style: FfiAnnotationStyle)
+    case arrow(start: FfiPoint, end: FfiPoint, style: FfiAnnotationStyle)
+    case freehand(points: [FfiPoint], style: FfiAnnotationStyle)
+    case mosaic(rect: FfiRect, block_size: UInt32, mode: MosaicMode = .pixelate, opacity: Float = 1.0)
+    case highlight(rect: FfiRect, color: FfiRgbaColor)
+    case text(position: FfiPoint, content: String, style: FfiAnnotationStyle)
+    case counter(position: FfiPoint, number: UInt32, style: FfiAnnotationStyle)
+}
+
+// MARK: - Pure Swift Native Image Export Engine (CoreGraphics + CoreImage)
+
+enum ImageExportEngine {
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    /// Crop `source`, composite all vector annotations (including GPU CoreImage mosaic and crisp
+    /// native CoreText), and optionally apply anti-aliased rounded corners and macOS drop shadow.
+    static func renderExport(
+        source: CGImage,
+        cropPx: CGRect,
+        annotations: [AnnotationItem],
+        scale: Float,
+        config: AppConfigModel,
+        beautifyOverride: Bool? = nil
+    ) -> CGImage? {
+        let srcW = CGFloat(source.width)
+        let srcH = CGFloat(source.height)
+        let clampedCrop = CGRect(
+            x: max(0, min(cropPx.origin.x.rounded(), srcW - 1)),
+            y: max(0, min(cropPx.origin.y.rounded(), srcH - 1)),
+            width: max(1, min(cropPx.width.rounded(), srcW - max(0, cropPx.origin.x.rounded()))),
+            height: max(1, min(cropPx.height.rounded(), srcH - max(0, cropPx.origin.y.rounded())))
+        )
+
+        guard let cropped = source.cropping(to: clampedCrop) else { return nil }
+        let w = cropped.width
+        let h = cropped.height
+        let s = CGFloat(max(1.0, scale))
+
+        // 1. Render base cropped image + annotations into an RGBA bitmap context (top-left flipped)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return cropped
+        }
+
+        // Draw cropped image right-side up in standard CG coordinates
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        // Flip to top-left origin so annotation logical coordinates map 1:1
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+
+        let ox = clampedCrop.minX
+        let oy = clampedCrop.minY
+        let toLocal: (FfiPoint) -> CGPoint = { pt in
+            CGPoint(x: CGFloat(pt.x) * s - ox, y: CGFloat(pt.y) * s - oy)
+        }
+        let toLocalRect: (FfiRect) -> CGRect = { r in
+            let p0 = toLocal(r.min)
+            let p1 = toLocal(r.max)
+            return CGRect(x: min(p0.x, p1.x), y: min(p0.y, p1.y), width: abs(p1.x - p0.x), height: abs(p1.y - p0.y))
+        }
+
+        let nsCtx = NSGraphicsContext(cgContext: ctx, flipped: true)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = nsCtx
+
+        for item in annotations {
+            switch item {
+            case let .rect(r, style, cornerRadius):
+                let rect = toLocalRect(r)
+                ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
+                ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * s))
+                if cornerRadius > 0.5 {
+                    let cr = CGFloat(cornerRadius) * s
+                    let path = CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+                    ctx.addPath(path)
+                    ctx.strokePath()
+                } else {
+                    ctx.stroke(rect)
+                }
+
+            case let .ellipse(r, style):
+                let rect = toLocalRect(r)
+                ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
+                ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * s))
+                ctx.strokeEllipse(in: rect)
+
+            case let .arrow(start, end, style):
+                let p0 = toLocal(start)
+                let p1 = toLocal(end)
+                drawTaperedArrow(
+                    ctx: ctx,
+                    start: p0,
+                    end: p1,
+                    strokeWidth: max(1.0, CGFloat(style.stroke_width) * s),
+                    color: style.color.nsColor(opacity: style.opacity),
+                    curved: style.curved_arrow
+                )
+
+            case let .freehand(points, style):
+                guard points.count >= 2 else { continue }
+                ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
+                ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * s))
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
+                ctx.move(to: toLocal(points[0]))
+                for pt in points.dropFirst() {
+                    ctx.addLine(to: toLocal(pt))
+                }
+                ctx.strokePath()
+
+            case let .mosaic(r, blockSize, mode, opacity):
+                let rect = toLocalRect(r).intersection(CGRect(x: 0, y: 0, width: w, height: h))
+                guard !rect.isNull, rect.width >= 2, rect.height >= 2 else { continue }
+                if let patch = renderMosaicPatch(
+                    source: cropped,
+                    cropRectPx: rect,
+                    blockSize: blockSize,
+                    mode: mode,
+                    scale: s
+                ) {
+                    ctx.saveGState()
+                    ctx.setAlpha(CGFloat(max(0.05, min(1.0, opacity))))
+                    ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
+                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.draw(patch, in: rect)
+                    ctx.restoreGState()
+                }
+
+            case let .highlight(r, color):
+                let rect = toLocalRect(r)
+                ctx.setFillColor(color.nsColor.withAlphaComponent(0.37).cgColor)
+                ctx.fill(rect)
+
+            case let .text(pos, content, style):
+                guard !content.isEmpty else { continue }
+                let p = toLocal(pos)
+                drawStyledText(ctx: ctx, at: p, content: content, style: style, scale: s)
+
+            case let .counter(pos, number, style):
+                let c = toLocal(pos)
+                let radius = 12.0 * s
+                let circleRect = CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2)
+                ctx.setFillColor(style.color.nsColor.cgColor)
+                ctx.fillEllipse(in: circleRect)
+                let numStr = "\(number)"
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 13.0 * s, weight: .bold),
+                    .foregroundColor: NSColor.white
+                ]
+                let sz = (numStr as NSString).size(withAttributes: attrs)
+                (numStr as NSString).draw(
+                    at: CGPoint(x: c.x - sz.width * 0.5, y: c.y - sz.height * 0.5),
+                    withAttributes: attrs
+                )
+            }
+        }
+
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.restoreGState()
+
+        guard var result = ctx.makeImage() else { return cropped }
+
+        // 2. Beautify / Device Frame mode OR standard rounded-corners + drop-shadow
+        let useBeautify = beautifyOverride ?? config.beautify_enabled
+        if useBeautify {
+            if let beautified = applyBeautifyFrame(
+                image: result,
+                scale: s,
+                preset: config.beautify_preset,
+                paddingLogical: CGFloat(config.beautify_padding_px),
+                frameStyle: config.beautify_frame_style,
+                cornerRadiusLogical: CGFloat(max(12, config.corner_radius_px))
+            ) {
+                return beautified
+            }
+        }
+
+        let roundEnabled = config.auto_round_corners && config.corner_radius_px > 0
+        let shadowEnabled = config.add_shadow && config.shadow_size_px > 0
+
+        if roundEnabled || shadowEnabled {
+            let radius = roundEnabled
+                ? min(CGFloat(config.corner_radius_px) * s, min(CGFloat(w), CGFloat(h)) * 0.5)
+                : 0.0
+            let blur = shadowEnabled ? max(4.0, min(80.0, CGFloat(config.shadow_size_px) * s * 1.15)) : 0.0
+            let yOffset = shadowEnabled ? (blur * 0.25).rounded() : 0.0
+            let padX = shadowEnabled ? Int((blur * 1.6).ceilToInt()) : 0
+            let padTop = shadowEnabled ? Int((blur * 1.3).ceilToInt()) : 0
+            let padBottom = shadowEnabled ? Int((blur * 1.6 + yOffset).ceilToInt()) : 0
+
+            let outW = w + padX * 2
+            let outH = h + padTop + padBottom
+
+            if let postCtx = CGContext(
+                data: nil,
+                width: outW,
+                height: outH,
+                bitsPerComponent: 8,
+                bytesPerRow: outW * 4,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) {
+                let targetRect = CGRect(x: padX, y: padBottom, width: w, height: h)
+                let clipPath = radius > 0.5
+                    ? CGPath(roundedRect: targetRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                    : CGPath(rect: targetRect, transform: nil)
+
+                if shadowEnabled {
+                    postCtx.saveGState()
+                    postCtx.setShadow(
+                        offset: CGSize(width: 0, height: -yOffset),
+                        blur: blur,
+                        color: NSColor(white: 0, alpha: 0.42).cgColor
+                    )
+                    postCtx.setFillColor(NSColor.black.cgColor)
+                    postCtx.addPath(clipPath)
+                    postCtx.fillPath()
+                    postCtx.restoreGState()
+                }
+
+                postCtx.saveGState()
+                postCtx.addPath(clipPath)
+                postCtx.clip()
+                postCtx.draw(result, in: targetRect)
+                postCtx.restoreGState()
+
+                if let finalCG = postCtx.makeImage() {
+                    result = finalCG
+                }
+            }
+        }
+
+        return result
+    }
+
+    /// Composite multiple selected windows from `source` onto a transparent canvas preserving relative positions.
+    static func renderMultiWindowExport(
+        source: CGImage,
+        rectsPx: [CGRect],
+        scale: Float,
+        config: AppConfigModel
+    ) -> CGImage? {
+        guard !rectsPx.isEmpty else { return nil }
+        let srcBounds = CGRect(x: 0, y: 0, width: source.width, height: source.height)
+        let validRects = rectsPx.map { $0.intersection(srcBounds) }.filter { !$0.isNull && $0.width >= 2 && $0.height >= 2 }
+        guard let first = validRects.first else { return nil }
+
+        var unionRect = first
+        for r in validRects.dropFirst() {
+            unionRect = unionRect.union(r)
+        }
+
+        let s = CGFloat(max(1.0, scale))
+        let shadowPad = config.add_shadow ? Int((CGFloat(config.shadow_size_px) * s * 1.5).ceilToInt()) : 0
+        let outW = Int(unionRect.width.rounded()) + shadowPad * 2
+        let outH = Int(unionRect.height.rounded()) + shadowPad * 2
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+        guard let ctx = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: outW * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+
+        let radius = config.auto_round_corners ? CGFloat(config.corner_radius_px) * s : 10.0 * s
+        let blur = config.add_shadow ? max(6.0, CGFloat(config.shadow_size_px) * s) : 0.0
+
+        for r in validRects {
+            guard let sub = source.cropping(to: r) else { continue }
+            let localX = (r.minX - unionRect.minX) + CGFloat(shadowPad)
+            // Convert top-left Y to bottom-left CGContext Y
+            let localY = CGFloat(outH) - ((r.maxY - unionRect.minY) + CGFloat(shadowPad))
+            let dst = CGRect(x: localX, y: localY, width: r.width, height: r.height)
+            let cr = min(radius, min(dst.width, dst.height) * 0.5)
+            let path = CGPath(roundedRect: dst, cornerWidth: cr, cornerHeight: cr, transform: nil)
+
+            if config.add_shadow {
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: -blur * 0.2), blur: blur, color: NSColor(white: 0, alpha: 0.38).cgColor)
+                ctx.setFillColor(NSColor.black.cgColor)
+                ctx.addPath(path)
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
+
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            ctx.draw(sub, in: dst)
+            ctx.restoreGState()
+        }
+
+        return ctx.makeImage()
+    }
+
+    /// Wrap an exported screenshot with a gradient/transparent backdrop and realistic Apple hardware mockup.
+    static func applyBeautifyFrame(
+        image: CGImage,
+        scale: CGFloat,
+        preset: BeautifyPreset,
+        paddingLogical: CGFloat,
+        frameStyle: DeviceFrameStyle,
+        cornerRadiusLogical: CGFloat
+    ) -> CGImage? {
+        let imgW = CGFloat(image.width)
+        let imgH = CGFloat(image.height)
+        let pad = max(16.0, paddingLogical) * scale
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+
+        // Compute hardware geometry dimensions relative to the screenshot size
+        let unit = max(scale, min(imgW, imgH) / 420.0)
+
+        let screenBezelSide: CGFloat
+        let screenBezelTop: CGFloat
+        let screenBezelBottom: CGFloat
+        let extraBottomH: CGFloat
+        let extraSideW: CGFloat
+
+        switch frameStyle {
+        case .none:
+            screenBezelSide = 0; screenBezelTop = 0; screenBezelBottom = 0
+            extraBottomH = 0; extraSideW = 0
+        case .macWindow:
+            screenBezelSide = 0; screenBezelTop = 32.0 * unit; screenBezelBottom = 0
+            extraBottomH = 0; extraSideW = 0
+        case .macBookAir13:
+            screenBezelSide = 14.0 * unit; screenBezelTop = 20.0 * unit; screenBezelBottom = 18.0 * unit
+            extraBottomH = 18.0 * unit; extraSideW = max(24.0 * unit, imgW * 0.085)
+        case .macBookAirM2:
+            screenBezelSide = 11.0 * unit; screenBezelTop = 14.0 * unit; screenBezelBottom = 14.0 * unit
+            extraBottomH = 16.0 * unit; extraSideW = max(22.0 * unit, imgW * 0.08)
+        case .macBookPro14:
+            screenBezelSide = 12.0 * unit; screenBezelTop = 14.0 * unit; screenBezelBottom = 16.0 * unit
+            extraBottomH = 21.0 * unit; extraSideW = max(26.0 * unit, imgW * 0.09)
+        case .macBookPro16:
+            screenBezelSide = 11.0 * unit; screenBezelTop = 13.0 * unit; screenBezelBottom = 15.0 * unit
+            extraBottomH = 22.0 * unit; extraSideW = max(28.0 * unit, imgW * 0.095)
+        case .iMac24:
+            screenBezelSide = 15.0 * unit; screenBezelTop = 15.0 * unit; screenBezelBottom = max(42.0 * unit, imgH * 0.12)
+            extraBottomH = max(56.0 * unit, imgH * 0.16); extraSideW = 0
+        case .studioDisplay:
+            screenBezelSide = 14.0 * unit; screenBezelTop = 14.0 * unit; screenBezelBottom = 14.0 * unit
+            extraBottomH = max(64.0 * unit, imgH * 0.18); extraSideW = 0
+        case .iPhonePro:
+            let b = max(14.0 * unit, min(imgW, imgH) * 0.042)
+            screenBezelSide = b; screenBezelTop = b; screenBezelBottom = b
+            extraBottomH = 0; extraSideW = 4.0 * unit
+        case .iPadPro:
+            let b = max(18.0 * unit, min(imgW, imgH) * 0.045)
+            screenBezelSide = b; screenBezelTop = b; screenBezelBottom = b
+            extraBottomH = 0; extraSideW = 0
+        }
+
+        let lidW = imgW + screenBezelSide * 2
+        let lidH = imgH + screenBezelTop + screenBezelBottom
+        let totalDeviceW = lidW + extraSideW * 2
+        let totalDeviceH = lidH + extraBottomH
+
+        let outW = Int((totalDeviceW + pad * 2).rounded())
+        let outH = Int((totalDeviceH + pad * 2).rounded())
+
+        guard let ctx = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: outW * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+
+        // 1. Optional diagonal gradient backdrop (skipped for .transparent)
+        if !preset.isTransparent,
+           let gradient = CGGradient(colorsSpace: colorSpace, colors: preset.cgColors as CFArray, locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: 0, y: CGFloat(outH)),
+                end: CGPoint(x: CGFloat(outW), y: 0),
+                options: []
+            )
+        }
+
+        // Device bounding origins (bottom-left CG coordinate space)
+        let lidRect = CGRect(
+            x: pad + extraSideW,
+            y: pad + extraBottomH,
+            width: lidW,
+            height: lidH
+        )
+        let screenRect = CGRect(
+            x: lidRect.minX + screenBezelSide,
+            y: lidRect.minY + screenBezelBottom,
+            width: imgW,
+            height: imgH
+        )
+        let outerRadius = min(cornerRadiusLogical * unit, min(lidW, lidH) * 0.25)
+
+        switch frameStyle {
+        case .none:
+            let cardPath = CGPath(roundedRect: lidRect, cornerWidth: outerRadius, cornerHeight: outerRadius, transform: nil)
+            drawAmbientShadow(ctx: ctx, path: cardPath, scale: unit, alpha: 0.44)
+            ctx.saveGState()
+            ctx.addPath(cardPath)
+            ctx.clip()
+            ctx.draw(image, in: lidRect)
+            ctx.restoreGState()
+            ctx.setStrokeColor(NSColor(white: 1.0, alpha: 0.22).cgColor)
+            ctx.setLineWidth(max(1.0, unit))
+            ctx.addPath(cardPath)
+            ctx.strokePath()
+
+        case .macWindow:
+            let cardPath = CGPath(roundedRect: lidRect, cornerWidth: outerRadius, cornerHeight: outerRadius, transform: nil)
+            drawAmbientShadow(ctx: ctx, path: cardPath, scale: unit, alpha: 0.45)
+            ctx.saveGState()
+            ctx.addPath(cardPath)
+            ctx.clip()
+
+            let barRect = CGRect(x: lidRect.minX, y: lidRect.maxY - screenBezelTop, width: lidW, height: screenBezelTop)
+            ctx.setFillColor(NSColor(srgbRed: 0.16, green: 0.17, blue: 0.20, alpha: 1.0).cgColor)
+            ctx.fill(barRect)
+            ctx.setFillColor(NSColor(white: 1.0, alpha: 0.09).cgColor)
+            ctx.fill(CGRect(x: lidRect.minX, y: barRect.minY, width: lidW, height: max(1, unit * 0.6)))
+
+            let dotColors: [NSColor] = [
+                NSColor(srgbRed: 1.0, green: 0.37, blue: 0.34, alpha: 1),
+                NSColor(srgbRed: 1.0, green: 0.74, blue: 0.18, alpha: 1),
+                NSColor(srgbRed: 0.15, green: 0.79, blue: 0.25, alpha: 1)
+            ]
+            let dotSize = 11.5 * unit
+            let dotY = barRect.midY - dotSize * 0.5
+            for (idx, col) in dotColors.enumerated() {
+                let dotX = lidRect.minX + 14.0 * unit + CGFloat(idx) * (dotSize + 8.0 * unit)
+                ctx.setFillColor(col.cgColor)
+                ctx.fillEllipse(in: CGRect(x: dotX, y: dotY, width: dotSize, height: dotSize))
+            }
+
+            ctx.draw(image, in: screenRect)
+            ctx.restoreGState()
+
+            ctx.setStrokeColor(NSColor(white: 1.0, alpha: 0.22).cgColor)
+            ctx.setLineWidth(max(1.0, unit))
+            ctx.addPath(cardPath)
+            ctx.strokePath()
+
+        case .macBookAir13, .macBookAirM2, .macBookPro14, .macBookPro16:
+            let hasNotch = (frameStyle != .macBookAir13)
+            let isMidnight = (frameStyle == .macBookAirM2)
+            let isSpaceGray = (frameStyle == .macBookAir13)
+            let lidRadius = (frameStyle == .macBookAir13 ? 16.0 : 18.0) * unit
+            let lidPath = topRoundedRectPath(rect: lidRect, topRadius: lidRadius, bottomRadius: 3.0 * unit)
+
+            // Base aluminum chassis below lid
+            let baseH = extraBottomH * 0.74
+            let footH = extraBottomH * 0.26
+            let baseRect = CGRect(x: pad, y: pad + footH, width: totalDeviceW, height: baseH)
+            let basePath = topRoundedRectPath(rect: baseRect, topRadius: 2.0 * unit, bottomRadius: baseH * 0.55)
+
+            // Ground shadow under base + lid
+            drawAmbientShadow(ctx: ctx, path: lidPath, scale: unit, alpha: 0.36)
+            drawAmbientShadow(ctx: ctx, path: basePath, scale: unit, alpha: 0.46)
+
+            // Rubber feet
+            let footW = totalDeviceW * 0.065
+            let footInset = totalDeviceW * 0.09
+            ctx.setFillColor(NSColor(white: 0.14, alpha: 1.0).cgColor)
+            for fx in [baseRect.minX + footInset, baseRect.maxX - footInset - footW] {
+                let footRect = CGRect(x: fx, y: pad, width: footW, height: footH + 2 * unit)
+                let fp = CGPath(roundedRect: footRect, cornerWidth: footH * 0.45, cornerHeight: footH * 0.45, transform: nil)
+                ctx.addPath(fp)
+                ctx.fillPath()
+            }
+
+            // Lid metallic shell & black glass bezel
+            ctx.saveGState()
+            ctx.addPath(lidPath)
+            ctx.clip()
+            ctx.setFillColor(NSColor(srgbRed: 0.055, green: 0.058, blue: 0.068, alpha: 1.0).cgColor)
+            ctx.fill(lidRect)
+
+            // Draw screenshot inside inner screen rect
+            let innerR = max(3.0 * unit, (hasNotch ? 6.0 : 3.0) * unit)
+            let innerPath = CGPath(roundedRect: screenRect, cornerWidth: innerR, cornerHeight: innerR, transform: nil)
+            ctx.saveGState()
+            ctx.addPath(innerPath)
+            ctx.clip()
+            ctx.draw(image, in: screenRect)
+            ctx.restoreGState()
+
+            if hasNotch {
+                // Signature Apple camera notch at top center of screen
+                let notchW = max(56.0 * unit, imgW * 0.135)
+                let notchH = max(12.0 * unit, screenBezelTop * 0.95)
+                let notchRect = CGRect(
+                    x: screenRect.midX - notchW * 0.5,
+                    y: screenRect.maxY - notchH,
+                    width: notchW,
+                    height: notchH + 4 * unit
+                )
+                let notchPath = topRoundedRectPath(rect: notchRect, topRadius: 0, bottomRadius: 5.5 * unit)
+                ctx.setFillColor(NSColor(srgbRed: 0.055, green: 0.058, blue: 0.068, alpha: 1.0).cgColor)
+                ctx.addPath(notchPath)
+                ctx.fillPath()
+
+                let camR = 2.4 * unit
+                ctx.setFillColor(NSColor(srgbRed: 0.16, green: 0.22, blue: 0.34, alpha: 1.0).cgColor)
+                ctx.fillEllipse(in: CGRect(x: notchRect.midX - camR, y: notchRect.minY + notchH * 0.36 - camR, width: camR * 2, height: camR * 2))
+            } else {
+                // Classic webcam dot in top bezel
+                let camR = 2.6 * unit
+                ctx.setFillColor(NSColor(white: 0.25, alpha: 1.0).cgColor)
+                ctx.fillEllipse(in: CGRect(x: lidRect.midX - camR, y: screenRect.maxY + screenBezelTop * 0.5 - camR, width: camR * 2, height: camR * 2))
+            }
+            ctx.restoreGState()
+
+            // Outer metallic lid rim
+            let rimColor: NSColor = isMidnight
+                ? NSColor(srgbRed: 0.28, green: 0.32, blue: 0.40, alpha: 0.95)
+                : (isSpaceGray ? NSColor(white: 0.56, alpha: 0.9) : NSColor(white: 0.78, alpha: 0.95))
+            ctx.setStrokeColor(rimColor.cgColor)
+            ctx.setLineWidth(max(1.5, 2.2 * unit))
+            ctx.addPath(lidPath)
+            ctx.strokePath()
+
+            // Aluminum base body with horizontal metallic gradient
+            ctx.saveGState()
+            ctx.addPath(basePath)
+            ctx.clip()
+            let baseColors: [CGColor] = isMidnight
+                ? [
+                    NSColor(srgbRed: 0.18, green: 0.21, blue: 0.27, alpha: 1).cgColor,
+                    NSColor(srgbRed: 0.27, green: 0.31, blue: 0.39, alpha: 1).cgColor,
+                    NSColor(srgbRed: 0.16, green: 0.19, blue: 0.25, alpha: 1).cgColor
+                ]
+                : (isSpaceGray
+                    ? [
+                        NSColor(white: 0.46, alpha: 1).cgColor,
+                        NSColor(white: 0.66, alpha: 1).cgColor,
+                        NSColor(white: 0.44, alpha: 1).cgColor
+                    ]
+                    : [
+                        NSColor(white: 0.74, alpha: 1).cgColor,
+                        NSColor(white: 0.90, alpha: 1).cgColor,
+                        NSColor(white: 0.72, alpha: 1).cgColor
+                    ])
+            if let g = CGGradient(colorsSpace: colorSpace, colors: baseColors as CFArray, locations: [0.0, 0.5, 1.0]) {
+                ctx.drawLinearGradient(
+                    g,
+                    start: CGPoint(x: baseRect.minX, y: baseRect.midY),
+                    end: CGPoint(x: baseRect.maxX, y: baseRect.midY),
+                    options: []
+                )
+            }
+            // Top highlight bevel on base
+            ctx.setFillColor(NSColor(white: 1.0, alpha: 0.35).cgColor)
+            ctx.fill(CGRect(x: baseRect.minX, y: baseRect.maxY - max(1, 1.4 * unit), width: baseRect.width, height: max(1, 1.4 * unit)))
+
+            // Center thumb-indent notch
+            let thumbW = totalDeviceW * 0.14
+            let thumbH = baseH * 0.44
+            let thumbRect = CGRect(x: baseRect.midX - thumbW * 0.5, y: baseRect.maxY - thumbH, width: thumbW, height: thumbH + 2 * unit)
+            let thumbPath = topRoundedRectPath(rect: thumbRect, topRadius: 0, bottomRadius: thumbH * 0.6)
+            ctx.setFillColor(NSColor(white: 0.0, alpha: 0.24).cgColor)
+            ctx.addPath(thumbPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+        case .iMac24:
+            // Stand neck & flat foot
+            let neckW = lidW * 0.21
+            let neckH = extraBottomH * 0.88
+            let footW = lidW * 0.29
+            let footH = max(5.0 * unit, extraBottomH * 0.14)
+            let neckRect = CGRect(x: lidRect.midX - neckW * 0.5, y: pad + footH * 0.5, width: neckW, height: neckH)
+            let footRect = CGRect(x: lidRect.midX - footW * 0.5, y: pad, width: footW, height: footH)
+
+            let standPath = CGMutablePath()
+            standPath.addRect(neckRect)
+            standPath.addRoundedRect(in: footRect, cornerWidth: footH * 0.45, cornerHeight: footH * 0.45)
+            drawAmbientShadow(ctx: ctx, path: standPath, scale: unit, alpha: 0.30)
+
+            // Pastel blue iMac aluminum stand
+            let standColors = [
+                NSColor(srgbRed: 0.65, green: 0.78, blue: 0.88, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.79, green: 0.88, blue: 0.95, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.60, green: 0.74, blue: 0.85, alpha: 1).cgColor
+            ]
+            ctx.saveGState()
+            ctx.addRect(neckRect)
+            ctx.clip()
+            if let g = CGGradient(colorsSpace: colorSpace, colors: standColors as CFArray, locations: [0, 0.5, 1]) {
+                ctx.drawLinearGradient(g, start: CGPoint(x: neckRect.minX, y: neckRect.maxY), end: CGPoint(x: neckRect.minX, y: neckRect.minY), options: [])
+            }
+            ctx.restoreGState()
+            let footPath = CGPath(roundedRect: footRect, cornerWidth: footH * 0.45, cornerHeight: footH * 0.45, transform: nil)
+            ctx.setFillColor(NSColor(srgbRed: 0.72, green: 0.83, blue: 0.91, alpha: 1).cgColor)
+            ctx.addPath(footPath)
+            ctx.fillPath()
+
+            // iMac display chassis (white bezel + pastel blue chin)
+            let displayR = 16.0 * unit
+            let displayPath = CGPath(roundedRect: lidRect, cornerWidth: displayR, cornerHeight: displayR, transform: nil)
+            drawAmbientShadow(ctx: ctx, path: displayPath, scale: unit, alpha: 0.36)
+
+            ctx.saveGState()
+            ctx.addPath(displayPath)
+            ctx.clip()
+            // White bezel upper area
+            ctx.setFillColor(NSColor(srgbRed: 0.96, green: 0.965, blue: 0.975, alpha: 1).cgColor)
+            ctx.fill(lidRect)
+            // Signature pastel blue chin
+            let chinRect = CGRect(x: lidRect.minX, y: lidRect.minY, width: lidW, height: screenBezelBottom)
+            ctx.setFillColor(NSColor(srgbRed: 0.74, green: 0.85, blue: 0.93, alpha: 1).cgColor)
+            ctx.fill(chinRect)
+            // Webcam dot
+            let camR = 2.4 * unit
+            ctx.setFillColor(NSColor(white: 0.55, alpha: 1).cgColor)
+            ctx.fillEllipse(in: CGRect(x: lidRect.midX - camR, y: screenRect.maxY + screenBezelTop * 0.5 - camR, width: camR * 2, height: camR * 2))
+            // Screen content
+            ctx.draw(image, in: screenRect)
+            ctx.restoreGState()
+
+            ctx.setStrokeColor(NSColor(white: 0.0, alpha: 0.12).cgColor)
+            ctx.setLineWidth(max(1.0, 1.2 * unit))
+            ctx.addPath(displayPath)
+            ctx.strokePath()
+
+        case .studioDisplay:
+            // Brushed silver stand
+            let neckW = lidW * 0.19
+            let neckH = extraBottomH * 0.90
+            let footW = lidW * 0.28
+            let footH = max(5.5 * unit, extraBottomH * 0.14)
+            let neckRect = CGRect(x: lidRect.midX - neckW * 0.5, y: pad + footH * 0.5, width: neckW, height: neckH)
+            let footRect = CGRect(x: lidRect.midX - footW * 0.5, y: pad, width: footW, height: footH)
+
+            let silverStand = [
+                NSColor(white: 0.68, alpha: 1).cgColor,
+                NSColor(white: 0.88, alpha: 1).cgColor,
+                NSColor(white: 0.72, alpha: 1).cgColor
+            ]
+            ctx.saveGState()
+            ctx.addRect(neckRect)
+            ctx.clip()
+            if let g = CGGradient(colorsSpace: colorSpace, colors: silverStand as CFArray, locations: [0, 0.45, 1]) {
+                ctx.drawLinearGradient(g, start: CGPoint(x: neckRect.minX, y: neckRect.maxY), end: CGPoint(x: neckRect.minX, y: neckRect.minY), options: [])
+            }
+            ctx.restoreGState()
+            let footPath = CGPath(roundedRect: footRect, cornerWidth: footH * 0.45, cornerHeight: footH * 0.45, transform: nil)
+            drawAmbientShadow(ctx: ctx, path: footPath, scale: unit, alpha: 0.30)
+            ctx.setFillColor(NSColor(white: 0.80, alpha: 1).cgColor)
+            ctx.addPath(footPath)
+            ctx.fillPath()
+
+            // Edge-to-edge black glass display
+            let displayR = 12.0 * unit
+            let displayPath = CGPath(roundedRect: lidRect, cornerWidth: displayR, cornerHeight: displayR, transform: nil)
+            drawAmbientShadow(ctx: ctx, path: displayPath, scale: unit, alpha: 0.42)
+
+            ctx.saveGState()
+            ctx.addPath(displayPath)
+            ctx.clip()
+            ctx.setFillColor(NSColor(srgbRed: 0.05, green: 0.055, blue: 0.065, alpha: 1).cgColor)
+            ctx.fill(lidRect)
+            ctx.draw(image, in: screenRect)
+            ctx.restoreGState()
+
+            ctx.setStrokeColor(NSColor(white: 0.78, alpha: 0.92).cgColor)
+            ctx.setLineWidth(max(1.5, 2.2 * unit))
+            ctx.addPath(displayPath)
+            ctx.strokePath()
+
+        case .iPhonePro:
+            let phoneR = min(44.0 * unit, min(lidW, lidH) * 0.14)
+            let phonePath = CGPath(roundedRect: lidRect, cornerWidth: phoneR, cornerHeight: phoneR, transform: nil)
+            drawAmbientShadow(ctx: ctx, path: phonePath, scale: unit, alpha: 0.46)
+
+            // Side hardware buttons (subtle titanium accents)
+            ctx.setFillColor(NSColor(white: 0.46, alpha: 0.9).cgColor)
+            let btnW = 2.6 * unit
+            ctx.fill(CGRect(x: lidRect.maxX, y: lidRect.minY + lidH * 0.56, width: btnW, height: lidH * 0.13))
+            ctx.fill(CGRect(x: lidRect.minX - btnW, y: lidRect.minY + lidH * 0.64, width: btnW, height: lidH * 0.08))
+            ctx.fill(CGRect(x: lidRect.minX - btnW, y: lidRect.minY + lidH * 0.53, width: btnW, height: lidH * 0.08))
+
+            // Outer black body
+            ctx.saveGState()
+            ctx.addPath(phonePath)
+            ctx.clip()
+            ctx.setFillColor(NSColor(srgbRed: 0.06, green: 0.065, blue: 0.075, alpha: 1).cgColor)
+            ctx.fill(lidRect)
+
+            // Inner rounded screen
+            let innerR = max(6.0 * unit, phoneR - screenBezelSide * 0.65)
+            let innerPath = CGPath(roundedRect: screenRect, cornerWidth: innerR, cornerHeight: innerR, transform: nil)
+            ctx.saveGState()
+            ctx.addPath(innerPath)
+            ctx.clip()
+            ctx.draw(image, in: screenRect)
+
+            // Dynamic Island pill
+            let islandW = min(screenRect.width * 0.30, max(54.0 * unit, screenRect.width * 0.26))
+            let islandH = max(12.0 * unit, islandW * 0.27)
+            let islandRect = CGRect(
+                x: screenRect.midX - islandW * 0.5,
+                y: screenRect.maxY - islandH - 8.0 * unit,
+                width: islandW,
+                height: islandH
+            )
+            let islandPath = CGPath(roundedRect: islandRect, cornerWidth: islandH * 0.5, cornerHeight: islandH * 0.5, transform: nil)
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.addPath(islandPath)
+            ctx.fillPath()
+
+            // Subtle home indicator bar
+            let homeW = screenRect.width * 0.34
+            let homeH = max(3.0 * unit, 4.0 * unit)
+            let homeRect = CGRect(x: screenRect.midX - homeW * 0.5, y: screenRect.minY + 6.0 * unit, width: homeW, height: homeH)
+            ctx.setFillColor(NSColor(white: 1.0, alpha: 0.72).cgColor)
+            ctx.addPath(CGPath(roundedRect: homeRect, cornerWidth: homeH * 0.5, cornerHeight: homeH * 0.5, transform: nil))
+            ctx.fillPath()
+            ctx.restoreGState()
+            ctx.restoreGState()
+
+            // Brushed titanium outer rim
+            ctx.setStrokeColor(NSColor(srgbRed: 0.58, green: 0.57, blue: 0.54, alpha: 0.95).cgColor)
+            ctx.setLineWidth(max(2.0, 3.2 * unit))
+            ctx.addPath(phonePath)
+            ctx.strokePath()
+
+        case .iPadPro:
+            let padR = min(28.0 * unit, min(lidW, lidH) * 0.08)
+            let padPath = CGPath(roundedRect: lidRect, cornerWidth: padR, cornerHeight: padR, transform: nil)
+            drawAmbientShadow(ctx: ctx, path: padPath, scale: unit, alpha: 0.44)
+
+            ctx.saveGState()
+            ctx.addPath(padPath)
+            ctx.clip()
+            ctx.setFillColor(NSColor(srgbRed: 0.055, green: 0.06, blue: 0.07, alpha: 1).cgColor)
+            ctx.fill(lidRect)
+
+            let innerR = max(5.0 * unit, padR * 0.52)
+            let innerPath = CGPath(roundedRect: screenRect, cornerWidth: innerR, cornerHeight: innerR, transform: nil)
+            ctx.saveGState()
+            ctx.addPath(innerPath)
+            ctx.clip()
+            ctx.draw(image, in: screenRect)
+            ctx.restoreGState()
+
+            // Front camera dot
+            let camR = 2.6 * unit
+            ctx.setFillColor(NSColor(white: 0.24, alpha: 1).cgColor)
+            ctx.fillEllipse(in: CGRect(x: lidRect.midX - camR, y: screenRect.maxY + screenBezelTop * 0.5 - camR, width: camR * 2, height: camR * 2))
+            ctx.restoreGState()
+
+            ctx.setStrokeColor(NSColor(white: 0.65, alpha: 0.9).cgColor)
+            ctx.setLineWidth(max(1.8, 2.6 * unit))
+            ctx.addPath(padPath)
+            ctx.strokePath()
+        }
+
+        return ctx.makeImage()
+    }
+
+    private static func drawAmbientShadow(ctx: CGContext, path: CGPath, scale: CGFloat, alpha: CGFloat) {
+        ctx.saveGState()
+        ctx.setShadow(
+            offset: CGSize(width: 0, height: -12.0 * scale),
+            blur: 32.0 * scale,
+            color: NSColor(white: 0, alpha: alpha).cgColor
+        )
+        ctx.setFillColor(NSColor(white: 0.08, alpha: 1.0).cgColor)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
+    private static func topRoundedRectPath(rect: CGRect, topRadius: CGFloat, bottomRadius: CGFloat) -> CGPath {
+        let tr = min(topRadius, min(rect.width, rect.height) * 0.5)
+        let br = min(bottomRadius, min(rect.width, rect.height) * 0.5)
+        let path = CGMutablePath()
+        // CGContext bottom-left origin: maxY is visual TOP, minY is visual BOTTOM
+        path.move(to: CGPoint(x: rect.minX + br, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - br, y: rect.minY))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY + br), radius: br)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - tr))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX - tr, y: rect.maxY), radius: tr)
+        path.addLine(to: CGPoint(x: rect.minX + tr, y: rect.maxY))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - tr), radius: tr)
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + br))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + br, y: rect.minY), radius: br)
+        path.closeSubpath()
+        return path
+    }
+
+    // MARK: - Shared Mosaic / Frosted Glass & Arrow Hit-Test Helpers
+
+    /// Render a GPU-accelerated mosaic (CIPixellate) or frosted glass (CIGaussianBlur) patch
+    /// for `cropRectPx` in `source` pixel coordinates.
+    static func renderMosaicPatch(
+        source: CGImage,
+        cropRectPx: CGRect,
+        blockSize: UInt32,
+        mode: MosaicMode,
+        scale: CGFloat
+    ) -> CGImage? {
+        let srcBounds = CGRect(x: 0, y: 0, width: source.width, height: source.height)
+        let rect = cropRectPx.integral.intersection(srcBounds)
+        guard !rect.isNull, rect.width >= 2, rect.height >= 2 else { return nil }
+
+        switch mode {
+        case .pixelate:
+            guard let sub = source.cropping(to: rect) else { return nil }
+            let ciImg = CIImage(cgImage: sub)
+            guard let filter = CIFilter(name: "CIPixellate") else { return nil }
+            filter.setValue(ciImg, forKey: kCIInputImageKey)
+            filter.setValue(max(4.0, CGFloat(blockSize) * scale), forKey: kCIInputScaleKey)
+            guard let output = filter.outputImage?.cropped(to: ciImg.extent) else { return nil }
+            return ciContext.createCGImage(output, from: ciImg.extent)
+
+        case .frostedGlass:
+            let blurRadius = max(2.0, CGFloat(blockSize) * 1.15 * scale)
+            let pad = ceil(blurRadius * 2.0)
+            let paddedRect = rect.insetBy(dx: -pad, dy: -pad).integral.intersection(srcBounds)
+            guard !paddedRect.isNull, paddedRect.width >= 2, paddedRect.height >= 2,
+                  let sub = source.cropping(to: paddedRect) else { return nil }
+            let ciImg = CIImage(cgImage: sub)
+            let clamped = ciImg.clampedToExtent()
+            guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
+            filter.setValue(clamped, forKey: kCIInputImageKey)
+            filter.setValue(blurRadius, forKey: kCIInputRadiusKey)
+            // CIImage origin is bottom-left while CGImage cropping is top-left
+            let offsetX = rect.minX - paddedRect.minX
+            let offsetYTop = rect.minY - paddedRect.minY
+            let offsetYBottom = paddedRect.height - offsetYTop - rect.height
+            let targetExtent = CGRect(x: offsetX, y: offsetYBottom, width: rect.width, height: rect.height)
+            guard let output = filter.outputImage?.cropped(to: targetExtent) else { return nil }
+            return ciContext.createCGImage(output, from: targetExtent)
+        }
+    }
+
+    /// Hit-test whether `point` lies on an arrow's shaft or arrowhead (supports both straight and curved arrows).
+    static func hitTestArrow(
+        point: CGPoint,
+        start p0: CGPoint,
+        end p1: CGPoint,
+        strokeWidth: CGFloat,
+        curved: Bool
+    ) -> Bool {
+        let dx = p1.x - p0.x
+        let dy = p1.y - p0.y
+        let len = hypot(dx, dy)
+        guard len >= 3 else { return false }
+        let threshold = max(11.0, strokeWidth * 2.0)
+
+        if !curved {
+            return distanceFromPointToSegment(point, p0, p1) <= threshold
+        }
+
+        let mid = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
+        let nx = -dy / len
+        let ny = dx / len
+        let arcOffset = min(90.0, len * 0.22)
+        let ctrl = CGPoint(x: mid.x + nx * arcOffset, y: mid.y + ny * arcOffset)
+
+        let steps = 16
+        var prev = p0
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let inv = 1.0 - t
+            let curr = CGPoint(
+                x: inv * inv * p0.x + 2 * inv * t * ctrl.x + t * t * p1.x,
+                y: inv * inv * p0.y + 2 * inv * t * ctrl.y + t * t * p1.y
+            )
+            if distanceFromPointToSegment(point, prev, curr) <= threshold {
+                return true
+            }
+            prev = curr
+        }
+        return false
+    }
+
+    private static func distanceFromPointToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let lenSq = dx * dx + dy * dy
+        if lenSq < 0.0001 {
+            return hypot(p.x - a.x, p.y - a.y)
+        }
+        let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq))
+        let projX = a.x + t * dx
+        let projY = a.y + t * dy
+        return hypot(p.x - projX, p.y - projY)
+    }
+
+    // MARK: - Shared Tapered / Curved Arrow & Styled Text Drawing
+
+    /// Draw a sleek tapered solid-filled arrow (straight or smooth quadratic Bézier curve).
+    static func drawTaperedArrow(
+        ctx: CGContext,
+        start p0: CGPoint,
+        end p1: CGPoint,
+        strokeWidth: CGFloat,
+        color: NSColor,
+        curved: Bool
+    ) {
+        let dx = p1.x - p0.x
+        let dy = p1.y - p0.y
+        let len = hypot(dx, dy)
+        guard len >= 3 else { return }
+
+        let lw = max(1.5, strokeWidth)
+        let headLen = min(len * 0.62, max(13.0, lw * 3.8))
+        let headHalfW = max(6.0, lw * 1.95)
+        let neckHalfW = max(1.6, lw * 0.62)
+        let tailHalfW = max(0.8, lw * 0.22)
+
+        ctx.saveGState()
+        ctx.setFillColor(color.cgColor)
+
+        if !curved {
+            let ux = dx / len
+            let uy = dy / len
+            let nx = -uy
+            let ny = ux
+
+            let neckDist = max(0, len - headLen * 0.78)
+            let wingDist = max(0, len - headLen)
+            let neckCenter = CGPoint(x: p0.x + ux * neckDist, y: p0.y + uy * neckDist)
+            let wingCenter = CGPoint(x: p0.x + ux * wingDist, y: p0.y + uy * wingDist)
+
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: p0.x + nx * tailHalfW, y: p0.y + ny * tailHalfW))
+            path.addLine(to: CGPoint(x: neckCenter.x + nx * neckHalfW, y: neckCenter.y + ny * neckHalfW))
+            path.addLine(to: CGPoint(x: wingCenter.x + nx * headHalfW, y: wingCenter.y + ny * headHalfW))
+            path.addLine(to: p1)
+            path.addLine(to: CGPoint(x: wingCenter.x - nx * headHalfW, y: wingCenter.y - ny * headHalfW))
+            path.addLine(to: CGPoint(x: neckCenter.x - nx * neckHalfW, y: neckCenter.y - ny * neckHalfW))
+            path.addLine(to: CGPoint(x: p0.x - nx * tailHalfW, y: p0.y - ny * tailHalfW))
+            path.closeSubpath()
+
+            ctx.addPath(path)
+            ctx.fillPath()
+        } else {
+            // Smooth quadratic Bézier curve with gentle perpendicular arc
+            let mid = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
+            let ux = dx / len
+            let uy = dy / len
+            let nx = -uy
+            let ny = ux
+            let arcOffset = min(90.0, len * 0.22)
+            let ctrl = CGPoint(x: mid.x + nx * arcOffset, y: mid.y + ny * arcOffset)
+
+            // Tangent at tip (p1) is along (p1 - ctrl)
+            let tdx = p1.x - ctrl.x
+            let tdy = p1.y - ctrl.y
+            let tLen = max(1.0, hypot(tdx, tdy))
+            let tux = tdx / tLen
+            let tuy = tdy / tLen
+            let tnx = -tuy
+            let tny = tux
+
+            // Sample tapered ribbon along curve up to tEnd
+            let tEnd = max(0.35, 1.0 - (headLen * 0.72) / max(len, 1.0))
+            let steps = 16
+            var leftPts: [CGPoint] = []
+            var rightPts: [CGPoint] = []
+            for i in 0...steps {
+                let t = CGFloat(i) / CGFloat(steps) * tEnd
+                let inv = 1.0 - t
+                let pt = CGPoint(
+                    x: inv * inv * p0.x + 2 * inv * t * ctrl.x + t * t * p1.x,
+                    y: inv * inv * p0.y + 2 * inv * t * ctrl.y + t * t * p1.y
+                )
+                let dtx = 2 * inv * (ctrl.x - p0.x) + 2 * t * (p1.x - ctrl.x)
+                let dty = 2 * inv * (ctrl.y - p0.y) + 2 * t * (p1.y - ctrl.y)
+                let dtl = max(0.001, hypot(dtx, dty))
+                let lnx = -dty / dtl
+                let lny = dtx / dtl
+                let halfW = tailHalfW + (neckHalfW - tailHalfW) * (CGFloat(i) / CGFloat(steps))
+                leftPts.append(CGPoint(x: pt.x + lnx * halfW, y: pt.y + lny * halfW))
+                rightPts.append(CGPoint(x: pt.x - lnx * halfW, y: pt.y - lny * halfW))
+            }
+
+            let wingBase = CGPoint(x: p1.x - tux * headLen, y: p1.y - tuy * headLen)
+            let path = CGMutablePath()
+            if let first = leftPts.first {
+                path.move(to: first)
+                for pt in leftPts.dropFirst() { path.addLine(to: pt) }
+                path.addLine(to: CGPoint(x: wingBase.x + tnx * headHalfW, y: wingBase.y + tny * headHalfW))
+                path.addLine(to: p1)
+                path.addLine(to: CGPoint(x: wingBase.x - tnx * headHalfW, y: wingBase.y - tny * headHalfW))
+                for pt in rightPts.reversed() { path.addLine(to: pt) }
+                path.closeSubpath()
+                ctx.addPath(path)
+                ctx.fillPath()
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    /// Draw styled text annotation (supports bold weight, opacity, and optional contrast pill background).
+    static func drawStyledText(
+        ctx: CGContext,
+        at origin: CGPoint,
+        content: String,
+        style: FfiAnnotationStyle,
+        scale: CGFloat
+    ) {
+        let fontSize = max(12.0, CGFloat(style.font_size) * scale)
+        let weight: NSFont.Weight = style.text_bold ? .bold : .medium
+        let textColor = style.color.nsColor(opacity: style.opacity)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: fontSize, weight: weight),
+            .foregroundColor: textColor
+        ]
+        let sz = (content as NSString).size(withAttributes: attrs)
+
+        if style.text_background {
+            let padX = 8.0 * scale
+            let padY = 4.0 * scale
+            let bgRect = CGRect(x: origin.x - padX, y: origin.y - padY, width: sz.width + padX * 2, height: sz.height + padY * 2)
+            let cr = 6.0 * scale
+            let bgPath = CGPath(roundedRect: bgRect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+            // Contrast-adaptive pill backdrop
+            let luminance = 0.299 * Double(style.color.r) + 0.587 * Double(style.color.g) + 0.114 * Double(style.color.b)
+            let bgColor = luminance > 160
+                ? NSColor(white: 0.08, alpha: CGFloat(0.78 * style.opacity))
+                : NSColor(white: 1.0, alpha: CGFloat(0.86 * style.opacity))
+            ctx.saveGState()
+            ctx.setFillColor(bgColor.cgColor)
+            ctx.addPath(bgPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
+
+        (content as NSString).draw(at: origin, withAttributes: attrs)
+    }
+}
+
+private extension CGFloat {
+    func ceilToInt() -> Int {
+        Int(Foundation.ceil(self))
+    }
+}

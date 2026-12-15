@@ -1,0 +1,27 @@
+name: Feature Request
+description: Propose a new feature or workflow improvement for myShot
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: Describe the workflow gap or problem you want to solve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this feature working in myShot.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Alignment Check
+      options:
+        - label: This feature can work 100% locally without cloud dependencies

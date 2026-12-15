@@ -1,0 +1,187 @@
+import AppKit
+import SwiftUI
+
+final class OCRResultState: ObservableObject {
+    @Published var text: String
+    @Published var isLoading: Bool
+    @Published var mergeLines: Bool = false
+    @Published var copiedToast: Bool = false
+
+    private var rawText: String
+
+    init(initialText: String = "", isLoading: Bool = true) {
+        self.rawText = initialText
+        self.text = initialText
+        self.isLoading = isLoading
+    }
+
+    func finish(with recognized: String) {
+        self.rawText = recognized
+        self.text = recognized
+        self.isLoading = false
+    }
+
+    func toggleMergeLines() {
+        mergeLines.toggle()
+        if mergeLines {
+            text = rawText
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        } else {
+            text = rawText
+        }
+    }
+}
+
+struct OCRResultView: View {
+    @ObservedObject var state: OCRResultState
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header
+            HStack(spacing: 10) {
+                Image(systemName: "text.viewfinder")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.t("离线 OCR 文字识别", "Offline OCR Text Recognition"))
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(state.isLoading
+                         ? L10n.t("正在调用 Apple Vision 本地识别…", "Running on-device Apple Vision OCR…")
+                         : L10n.t("共 \(state.text.count) 个字符 • 支持直接编辑校对", "\(state.text.count) characters • Editable before copying"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if state.copiedToast {
+                    Label(L10n.t("已复制", "Copied"), systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.green)
+                        .transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(.bar)
+
+            Divider()
+
+            if state.isLoading {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text(L10n.t("正在离线提取文字…", "Extracting text locally…"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 36))
+                        .foregroundStyle(.tertiary)
+                    Text(L10n.t("未识别到文字", "No Text Detected"))
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                    Text(L10n.t("请尝试框选对比度更高、字体更清晰的文字区域", "Try selecting a sharper, higher-contrast region of text"))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                TextEditor(text: $state.text)
+                    .font(.system(size: 13.5))
+                    .scrollContentBackground(.hidden)
+                    .padding(14)
+                    .background(Color(nsColor: .textBackgroundColor))
+            }
+
+            Divider()
+
+            // Footer actions
+            HStack(spacing: 10) {
+                Button {
+                    state.toggleMergeLines()
+                } label: {
+                    Label(
+                        state.mergeLines ? L10n.t("恢复原换行", "Restore Lines") : L10n.t("合并换行", "Merge Lines"),
+                        systemImage: "text.alignleft"
+                    )
+                }
+                .disabled(state.isLoading || state.text.isEmpty)
+
+                Spacer()
+
+                Button(L10n.t("关闭", "Close"), action: onClose)
+                    .keyboardShortcut(.cancelAction)
+
+                Button {
+                    ClipboardService.copyText(state.text)
+                    withAnimation { state.copiedToast = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        withAnimation { state.copiedToast = false }
+                    }
+                } label: {
+                    Label(L10n.t("复制全部", "Copy All"), systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(state.isLoading || state.text.isEmpty)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.bar)
+        }
+        .frame(minWidth: 460, minHeight: 340)
+    }
+}
+
+final class OCRResultWindowController {
+    private let window: NSWindow
+    private let state: OCRResultState
+
+    init(cgImage: CGImage, onClose: @escaping () -> Void) {
+        let state = OCRResultState(isLoading: true)
+        self.state = state
+
+        let screen = ScreenCaptureService.screenUnderCursor()
+        let sf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let size = NSSize(width: 500, height: 380)
+        let rect = NSRect(x: sf.midX - size.width * 0.5, y: sf.midY - size.height * 0.5, width: size.width, height: size.height)
+
+        let win = NSWindow(
+            contentRect: rect,
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "myShot OCR"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.level = .floating
+        win.isReleasedWhenClosed = false
+        self.window = win
+
+        let view = OCRResultView(state: state) { [weak win] in
+            win?.orderOut(nil)
+            onClose()
+        }
+        win.contentView = NSHostingView(rootView: view)
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        Task { @MainActor in
+            let text = await OCRService.recognizeText(in: cgImage)
+            state.finish(with: text)
+        }
+    }
+
+    func close() {
+        window.orderOut(nil)
+    }
+}

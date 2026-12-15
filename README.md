@@ -1,0 +1,213 @@
+<div align="center">
+
+# myShot
+
+**Fast, lightweight, local-first macOS screenshot, annotation, pin, scrolling capture, OCR, and screen recording tool — built in 100% native Swift.**
+
+[![CI](https://github.com/xmllein/myShot/actions/workflows/ci.yml/badge.svg)](https://github.com/xmllein/myShot/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/xmllein/myShot)](https://github.com/xmllein/myShot/releases)
+[![macOS 13+](https://img.shields.io/badge/macOS-13.0%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
+[![Swift 5.10](https://img.shields.io/badge/Swift-5.10%2B-F05138?logo=swift&logoColor=white)](https://swift.org)
+[![License: MIT / Apache-2.0](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue.svg)](#license)
+[![Local-First](https://img.shields.io/badge/Privacy-100%25%20Local--First-2EA44F)](#privacy--local-first)
+
+**English** | [简体中文](./README.zh-CN.md)
+
+</div>
+
+---
+
+## Why myShot?
+
+- **100% Native Apple Stack**: Built purely with `SwiftUI`, `AppKit`, `ScreenCaptureKit`, `CoreImage`, `Vision`, and `AVFoundation` — zero Electron overhead, tiny binary (~1–3 MB release build), instant startup.
+- **Local-First & Private**: Zero telemetry, zero accounts, zero cloud uploads. Screenshots, recordings, and Chinese/English OCR run completely on-device.
+- **Keyboard-Driven Workflow**: Every capture mode, annotation tool, color format, and export action is reachable via clean single-key or global shortcuts.
+- **Bilingual Native UI**: Built-in English and Simplified Chinese interface switching (`Follow System` / `English` / `简体中文`) with a guided Quick Start dashboard.
+
+---
+
+## Features
+
+| Category | Capabilities |
+| :--- | :--- |
+| **Multi-Monitor Retina Capture** | Concurrent `ScreenCaptureKit` display capture with per-screen DPI preservation, automatic window snapping, multi-window `⇧+Click` composition, last-area replay, cursor-window capture, and delayed countdown HUD. |
+| **Vector Annotations & GPU Mosaic** | Rectangle, Ellipse, Arrow, Freehand, GPU `CoreImage` Mosaic, Highlight, native CJK IME Text, and auto-incrementing Step Counters, with Undo/Redo and live scroll-wheel sizing. |
+| **Beautify & Device Frames** | 10 high-DPI vector hardware mockups (`MacBook Air 13"`, `MacBook Air M2`, `MacBook Pro 14"/16"`, `iMac 24"`, `Studio Display`, `iPhone 16 Pro`, `iPad Pro`, `macOS Window`, `Gradient Only`), transparent PNG or curated gradient backdrops, 1-click clipboard framing, and dedicated "Try Now" flow. |
+| **Floating Pin Windows** | Borderless `NSPanel` pins floating above all macOS Spaces and full-screen apps, with scroll-wheel zoom (25%–400%), `⌘+Scroll` or hover opacity slider, right-click copy/reset, and double-click/`Esc` dismiss. |
+| **Scrolling Long Capture** | Live vertical stitching engine with real-time preview strip, manual trackpad/wheel scrolling, and optional Auto-Scroll (via Accessibility). |
+| **Screen Recording & GIF** | Pre-recording floating setup bar (`MP4` / `MOV` / `GIF`, 15/30/60 fps, system audio, cursor toggle) with a 3-second countdown HUD and compact pause/stop pill. |
+| **Offline OCR (Apple Vision)** | On-device Chinese & English text extraction with an editable result window, reversible line-merging, and one-click copy. |
+| **Pixel Color Picker** | Crosshair + zoomed pixel loupe with single-key `#HEX`, raw `HEX`, and CSS `rgb(...)` copy before dragging a selection. |
+
+---
+
+## Keyboard Shortcuts
+
+### Global Hotkeys
+
+| Action | Shortcut |
+| :--- | :--- |
+| Area / Window Capture | `⌥ A` |
+| Capture Last Area | `⌥ L` |
+| Capture Window Under Cursor | `⌥ Z` |
+| Pin Image from Clipboard | `⌥ S` |
+| Delayed Countdown Capture | `⌥ D` |
+| Offline OCR Text Recognition | `⌥ O` |
+| Screen Recording / GIF (Start / Stop) | `⌥ W` |
+
+### Inside Capture Overlay
+
+| Context | Action | Key |
+| :--- | :--- | :--- |
+| **Pre-Selection** | Copy `#HEX` / raw `HEX` / `rgb(...)` | `H` (or `C`) / `⇧ H` / `R` |
+| **Pre-Selection** | Multi-window selection | `⇧ + Click` |
+| **Annotations** | Rect / Ellipse / Arrow / Freehand | `R` / `E` / `A` / `P` |
+| **Annotations** | Mosaic / Highlight / Text / Counter | `M` / `H` / `X` / `N` |
+| **Annotations** | Adjust stroke / font / mosaic size | Scroll Wheel / Two-Finger Scroll |
+| **Annotations** | Undo / Redo | `⌘ Z` / `⌘ ⇧ Z` |
+| **Actions** | Copy / Save / Pin / Cancel | `Enter` / `Space` (or `⌘ S`) / `T` / `Esc` |
+| **Actions** | Scrolling Capture / Record / OCR | `S` / `W` / `O` |
+
+### Floating Pin Windows
+
+| Action | Control |
+| :--- | :--- |
+| Zoom (25%–400%) | Scroll Wheel / Trackpad |
+| Adjust Opacity | `⌘ + Scroll` or hover top bar |
+| Reset 1:1 / Copy Image | Right-Click menu |
+| Close Pin | Double-Click or `Esc` |
+
+---
+
+## Quick Start
+
+### Requirements
+
+- **macOS 13.0+** (macOS 14.0+ recommended for `SCScreenshotManager`)
+- **Swift 5.10+** / Xcode Command Line Tools
+
+### Download Prebuilt Release
+
+Download the latest **Apple Silicon (`arm64`)** or **Universal** `.dmg` / `.zip` package from [GitHub Releases](https://github.com/xmllein/myShot/releases).
+
+### Build, Test & Run from Source
+
+```bash
+# Run unit tests
+swift test
+
+# Build, bundle, sign & launch
+./scripts/dev-app.sh
+```
+
+For an optimized compact release build (~1–3 MB):
+
+```bash
+MYSHOT_BUILD_CONFIG=release ./scripts/dev-app.sh
+```
+
+The script compiles `myshot`, bundles `myShot.app` under `.build/<config>/myShot.app`, signs it (automatically using a local `"myShot Dev"` certificate if present, or ad-hoc `-` otherwise), and launches the app into your menu bar.
+
+### macOS Permissions
+
+1. **Screen & System Audio Recording** *(Required)*:
+   Open **System Settings → Privacy & Security → Screen & System Audio Recording**, enable **myShot**, and relaunch the app. You can check and trigger this directly from **Preferences → Quick Start**.
+2. **Accessibility** *(Optional)*:
+   Only required if you use **Auto-Scroll** during Scrolling Capture. Manual scrolling works without Accessibility permission.
+
+---
+
+## Project Structure
+
+```text
+myShot/
+├── Package.swift                        # SwiftPM manifest (macOS 13+, native frameworks)
+├── assets/macos/Info.plist              # App bundle metadata & usage descriptions
+├── scripts/dev-app.sh                   # Build, bundle, codesign & launch script
+├── scripts/release.sh                   # Release packaging (DMG, ZIP & SHA256SUMS)
+├── Tests/MyShotAppTests/                # XCTest unit test suite
+└── Sources/MyShotApp/
+    ├── MyShotApp.swift                  # App entry point, menu bar & session orchestration
+    ├── Models/
+    │   ├── AppConfigStore.swift         # Persistent JSON config store & presets
+    │   ├── ImageExportEngine.swift      # CoreImage/CoreGraphics export, beautify & mosaic
+    │   └── L10n.swift                   # Zero-dependency English / Simplified Chinese helper
+    ├── Overlay/
+    │   ├── CaptureOverlayWindow.swift   # Full-screen capture canvas, loupe & annotations
+    │   ├── OverlayToolbarView.swift     # Floating frosted annotation & action toolbar
+    │   ├── ScrollCaptureController.swift# Scrolling capture overlay & live preview strip
+    │   ├── RecordSessionController.swift# Pre-record setup bar & active recording pill
+    │   └── OCRResultWindow.swift        # Editable Apple Vision OCR result window
+    ├── Pin/
+    │   ├── PinWindowController.swift    # Floating borderless pin window & opacity bar
+    │   └── CountdownHUDWindow.swift     # Translucent countdown HUD
+    ├── Services/
+    │   ├── ScreenCaptureService.swift   # ScreenCaptureKit display & window enumeration
+    │   ├── ScreenRecorderService.swift  # Hardware-accelerated MP4/MOV/GIF recorder
+    │   ├── ScrollStitchEngine.swift     # Vertical image overlap & stitching engine
+    │   ├── OCRService.swift             # On-device Apple Vision text recognition
+    │   ├── HotkeyManager.swift          # Carbon global hotkey registration
+    │   └── ClipboardService.swift       # Retina-aware clipboard & file export
+    └── Settings/
+        └── PreferencesView.swift        # Native SwiftUI NavigationSplitView preferences
+```
+
+Configuration is stored locally at:
+```text
+~/Library/Application Support/io.myshot.myShot/config.json
+```
+
+---
+
+## Roadmap
+
+### v0.1.0 *(Current Release)*
+- [x] Multi-monitor Retina capture (`ScreenCaptureKit`), auto window snapping & `⇧+Click` multi-window composition
+- [x] Vector annotations, GPU `CoreImage` mosaic, 10 vector device frames & gradient/transparent beautify export
+- [x] Floating pin windows, scrolling long capture, MP4/MOV/GIF screen recording, offline Apple Vision OCR & pixel color picker
+- [x] Automated GitHub Releases with dedicated **Apple Silicon (`arm64`)** and **Universal** macOS packages
+
+### v0.2.0 — Productivity & Editing
+- [ ] Local screenshot history gallery (instant search, re-edit, re-pin, quick cleanup)
+- [ ] Selectable & editable vector annotations (move, resize, and restyle placed shapes/text)
+- [ ] Custom filename templates & optional local watermark presets
+- [ ] Homebrew Cask distribution (`brew install --cask myshot`)
+
+### v0.3.0 — Pro Recording & Smart Local Tools
+- [ ] Microphone + system audio mixing, webcam overlay, and keystroke/click visualizer for recordings
+- [ ] On-device QR code / barcode scanning in capture overlay
+- [ ] Local smart redaction (one-click auto-blur for emails, phone numbers, and tokens)
+- [ ] Direct annotation & pixel-diff overlay mode on floating Pin windows
+
+### v1.0.0 — Ecosystem & Automation
+- [ ] Apple Developer ID code signing & notarization (zero Gatekeeper warnings)
+- [ ] Opt-in in-app update notifications via GitHub Releases
+- [ ] URL Scheme, macOS Shortcuts, and Raycast workflow integration
+
+> Have a feature idea? Open a [GitHub Issue](https://github.com/xmllein/myShot/issues) to help shape the roadmap.
+
+---
+
+## Privacy & Local-First
+
+myShot makes **no network requests**. All screenshots, recordings, OCR text recognition, and configuration files remain strictly on your Mac.
+
+---
+
+## Contributing & Security
+
+- Read [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup and PR guidelines.
+- See [CHANGELOG.md](./CHANGELOG.md) for release history.
+- Please follow our [Code of Conduct](./CODE_OF_CONDUCT.md).
+- To report a security vulnerability privately, see [SECURITY.md](./SECURITY.md).
+
+---
+
+## License
+
+Dual-licensed under either:
+
+- **MIT License** ([LICENSE-MIT](./LICENSE-MIT))
+- **Apache License, Version 2.0** ([LICENSE-APACHE](./LICENSE-APACHE))
+
+at your option.

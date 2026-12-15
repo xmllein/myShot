@@ -1,0 +1,353 @@
+import CoreGraphics
+import Foundation
+import SwiftUI
+
+enum ImageFormatModel: String, Codable, CaseIterable, Identifiable {
+    case Png
+    case Jpeg
+    case Webp
+
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .Png: return "PNG"
+        case .Jpeg: return "JPEG"
+        case .Webp: return "WebP"
+        }
+    }
+    var fileExtension: String {
+        switch self {
+        case .Png: return "png"
+        case .Jpeg: return "jpg"
+        case .Webp: return "webp"
+        }
+    }
+}
+
+struct HotkeyConfigModel: Codable, Equatable {
+    var capture_area: String = "Opt + A"
+    var capture_last_area: String = "Opt + L"
+    var capture_window_under_cursor: String = "Opt + Z"
+    var pin_from_clipboard: String = "Opt + S"
+    var capture_delayed: String = "Opt + D"
+    var capture_ocr: String = "Opt + O"
+    var capture_record: String = "Opt + W"
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        capture_area = (try? c.decode(String.self, forKey: .capture_area)) ?? "Opt + A"
+        capture_last_area = (try? c.decode(String.self, forKey: .capture_last_area)) ?? "Opt + L"
+        capture_window_under_cursor = (try? c.decode(String.self, forKey: .capture_window_under_cursor)) ?? "Opt + Z"
+        pin_from_clipboard = (try? c.decode(String.self, forKey: .pin_from_clipboard)) ?? "Opt + S"
+        capture_delayed = (try? c.decode(String.self, forKey: .capture_delayed)) ?? "Opt + D"
+        capture_ocr = (try? c.decode(String.self, forKey: .capture_ocr)) ?? "Opt + O"
+        capture_record = (try? c.decode(String.self, forKey: .capture_record)) ?? "Opt + W"
+    }
+}
+
+enum RecordFormat: String, Codable, CaseIterable, Identifiable {
+    case mp4
+    case mov
+    case gif
+
+    var id: String { rawValue }
+    var displayName: String { rawValue.uppercased() }
+    var fileExtension: String { rawValue }
+}
+
+enum BeautifyPreset: String, Codable, CaseIterable, Identifiable {
+    case transparent
+    case cleanWhite
+    case ocean
+    case sunset
+    case aurora
+    case lavender
+    case midnight
+    case candy
+
+    var id: String { rawValue }
+    var displayName: String {
+        displayName(isEnglish: L10n.isEnglish)
+    }
+
+    func displayName(isEnglish: Bool) -> String {
+        switch self {
+        case .transparent: return L10n.t("透明背景", "Transparent", isEnglish: isEnglish)
+        case .cleanWhite: return L10n.t("纯净白", "Clean White", isEnglish: isEnglish)
+        case .ocean: return L10n.t("深海蓝", "Ocean", isEnglish: isEnglish)
+        case .sunset: return L10n.t("落日橘", "Sunset", isEnglish: isEnglish)
+        case .aurora: return L10n.t("极光青", "Aurora", isEnglish: isEnglish)
+        case .lavender: return L10n.t("薰衣草", "Lavender", isEnglish: isEnglish)
+        case .midnight: return L10n.t("午夜灰", "Midnight", isEnglish: isEnglish)
+        case .candy: return L10n.t("樱花粉", "Candy", isEnglish: isEnglish)
+        }
+    }
+
+    var isTransparent: Bool {
+        self == .transparent
+    }
+
+    var cgColors: [CGColor] {
+        switch self {
+        case .transparent:
+            return [NSColor.clear.cgColor, NSColor.clear.cgColor]
+        case .cleanWhite:
+            return [
+                NSColor(srgbRed: 0.98, green: 0.985, blue: 0.995, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.93, green: 0.945, blue: 0.97, alpha: 1).cgColor
+            ]
+        case .ocean:
+            return [
+                NSColor(srgbRed: 0.08, green: 0.56, blue: 0.96, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.25, green: 0.22, blue: 0.85, alpha: 1).cgColor
+            ]
+        case .sunset:
+            return [
+                NSColor(srgbRed: 0.99, green: 0.45, blue: 0.32, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.65, green: 0.18, blue: 0.72, alpha: 1).cgColor
+            ]
+        case .aurora:
+            return [
+                NSColor(srgbRed: 0.06, green: 0.74, blue: 0.62, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.14, green: 0.34, blue: 0.78, alpha: 1).cgColor
+            ]
+        case .lavender:
+            return [
+                NSColor(srgbRed: 0.48, green: 0.42, blue: 0.96, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.88, green: 0.45, blue: 0.78, alpha: 1).cgColor
+            ]
+        case .midnight:
+            return [
+                NSColor(srgbRed: 0.16, green: 0.19, blue: 0.26, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.08, green: 0.09, blue: 0.13, alpha: 1).cgColor
+            ]
+        case .candy:
+            return [
+                NSColor(srgbRed: 0.98, green: 0.55, blue: 0.68, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.99, green: 0.78, blue: 0.52, alpha: 1).cgColor
+            ]
+        }
+    }
+
+    var swiftUIColors: [Color] {
+        cgColors.map { Color(cgColor: $0) }
+    }
+}
+
+enum BeautifyOutputMode: String, Codable, CaseIterable, Identifiable {
+    case clipboard
+    case localFile
+    case both
+
+    var id: String { rawValue }
+
+    func displayName(isEnglish: Bool) -> String {
+        switch self {
+        case .clipboard: return L10n.t("剪贴板", "Clipboard", isEnglish: isEnglish)
+        case .localFile: return L10n.t("本地文件", "Local Folder", isEnglish: isEnglish)
+        case .both: return L10n.t("本地 + 剪贴板", "Local + Clipboard", isEnglish: isEnglish)
+        }
+    }
+}
+
+enum DeviceFrameStyle: String, Codable, CaseIterable, Identifiable {
+    case macBookAir13
+    case macBookAirM2
+    case macBookPro14
+    case macBookPro16
+    case iMac24
+    case studioDisplay
+    case iPhonePro
+    case iPadPro
+    case macWindow
+    case none
+
+    var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? "macBookPro14"
+        if raw == "macBookBezel" {
+            self = .macBookPro14
+        } else {
+            self = DeviceFrameStyle(rawValue: raw) ?? .macBookPro14
+        }
+    }
+
+    var displayName: String {
+        displayName(isEnglish: L10n.isEnglish)
+    }
+
+    func displayName(isEnglish: Bool) -> String {
+        switch self {
+        case .macBookAir13: return "MacBook Air 13\""
+        case .macBookAirM2: return "MacBook Air 13\" M2"
+        case .macBookPro14: return "MacBook Pro 14\""
+        case .macBookPro16: return "MacBook Pro 16\""
+        case .iMac24: return "iMac 24\""
+        case .studioDisplay: return "Studio Display"
+        case .iPhonePro: return "iPhone 16 Pro"
+        case .iPadPro: return "iPad Pro"
+        case .macWindow: return L10n.t("macOS 窗口", "macOS Window", isEnglish: isEnglish)
+        case .none: return L10n.t("纯渐变卡片", "Gradient Only", isEnglish: isEnglish)
+        }
+    }
+
+    var wallpaperColors: [Color] {
+        switch self {
+        case .macBookAir13: return [Color(red: 0.44, green: 0.16, blue: 0.92), Color(red: 0.95, green: 0.25, blue: 0.62)]
+        case .macBookAirM2: return [Color(red: 1.0, green: 0.78, blue: 0.20), Color(red: 0.98, green: 0.42, blue: 0.12)]
+        case .macBookPro14: return [Color(red: 0.10, green: 0.56, blue: 0.98), Color(red: 0.98, green: 0.52, blue: 0.22)]
+        case .macBookPro16: return [Color(red: 0.08, green: 0.50, blue: 0.94), Color(red: 0.36, green: 0.80, blue: 0.98)]
+        case .iMac24: return [Color(red: 0.16, green: 0.54, blue: 0.96), Color(red: 0.96, green: 0.45, blue: 0.26)]
+        case .studioDisplay: return [Color(red: 0.52, green: 0.18, blue: 0.88), Color(red: 0.96, green: 0.32, blue: 0.64)]
+        case .iPhonePro: return [Color(red: 0.06, green: 0.42, blue: 0.84), Color(red: 0.48, green: 0.86, blue: 0.88)]
+        case .iPadPro: return [Color(red: 0.18, green: 0.24, blue: 0.86), Color(red: 0.72, green: 0.32, blue: 0.94)]
+        case .macWindow: return [Color(red: 0.14, green: 0.20, blue: 0.34), Color(red: 0.24, green: 0.34, blue: 0.54)]
+        case .none: return [Color(red: 0.08, green: 0.56, blue: 0.96), Color(red: 0.25, green: 0.22, blue: 0.85)]
+        }
+    }
+}
+
+struct AppConfigModel: Codable, Equatable {
+    var save_dir: String
+    var default_format: ImageFormatModel = .Png
+    var copy_to_clipboard_after_save: Bool = true
+    var capture_cursor: Bool = false
+    var show_crosshair: Bool = true
+    var show_magnifier: Bool = true
+    var add_shadow: Bool = true
+    var shadow_size_px: UInt32 = 18
+    var auto_round_corners: Bool = false
+    var corner_radius_px: UInt32 = 18
+    var beautify_enabled: Bool = false
+    var beautify_preset: BeautifyPreset = .ocean
+    var beautify_padding_px: UInt32 = 48
+    var beautify_frame_style: DeviceFrameStyle = .macBookPro14
+    var beautify_output_mode: BeautifyOutputMode = .both
+    var record_format: RecordFormat = .mp4
+    var record_fps: Int = 30
+    var record_system_audio: Bool = true
+    var delay_seconds: UInt32 = 3
+    var preset_width: UInt32 = 400
+    var preset_height: UInt32 = 300
+    var default_stroke_width: Float = 3.0
+    var pin_default_opacity: Float = 1.0
+    var language: AppLanguage = .system
+    var hotkeys: HotkeyConfigModel = HotkeyConfigModel()
+
+    init(save_dir: String) {
+        self.save_dir = save_dir
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let def = AppConfigModel.defaultConfig()
+        save_dir = (try? c.decode(String.self, forKey: .save_dir)) ?? def.save_dir
+        default_format = (try? c.decode(ImageFormatModel.self, forKey: .default_format)) ?? def.default_format
+        copy_to_clipboard_after_save = (try? c.decode(Bool.self, forKey: .copy_to_clipboard_after_save)) ?? def.copy_to_clipboard_after_save
+        capture_cursor = (try? c.decode(Bool.self, forKey: .capture_cursor)) ?? def.capture_cursor
+        show_crosshair = (try? c.decode(Bool.self, forKey: .show_crosshair)) ?? def.show_crosshair
+        show_magnifier = (try? c.decode(Bool.self, forKey: .show_magnifier)) ?? def.show_magnifier
+        add_shadow = (try? c.decode(Bool.self, forKey: .add_shadow)) ?? def.add_shadow
+        shadow_size_px = (try? c.decode(UInt32.self, forKey: .shadow_size_px)) ?? def.shadow_size_px
+        auto_round_corners = (try? c.decode(Bool.self, forKey: .auto_round_corners)) ?? def.auto_round_corners
+        corner_radius_px = (try? c.decode(UInt32.self, forKey: .corner_radius_px)) ?? def.corner_radius_px
+        beautify_enabled = (try? c.decode(Bool.self, forKey: .beautify_enabled)) ?? def.beautify_enabled
+        beautify_preset = (try? c.decode(BeautifyPreset.self, forKey: .beautify_preset)) ?? def.beautify_preset
+        beautify_padding_px = (try? c.decode(UInt32.self, forKey: .beautify_padding_px)) ?? def.beautify_padding_px
+        beautify_frame_style = (try? c.decode(DeviceFrameStyle.self, forKey: .beautify_frame_style)) ?? def.beautify_frame_style
+        beautify_output_mode = (try? c.decode(BeautifyOutputMode.self, forKey: .beautify_output_mode)) ?? def.beautify_output_mode
+        record_format = (try? c.decode(RecordFormat.self, forKey: .record_format)) ?? def.record_format
+        record_fps = (try? c.decode(Int.self, forKey: .record_fps)) ?? def.record_fps
+        record_system_audio = (try? c.decode(Bool.self, forKey: .record_system_audio)) ?? def.record_system_audio
+        delay_seconds = (try? c.decode(UInt32.self, forKey: .delay_seconds)) ?? def.delay_seconds
+        preset_width = (try? c.decode(UInt32.self, forKey: .preset_width)) ?? def.preset_width
+        preset_height = (try? c.decode(UInt32.self, forKey: .preset_height)) ?? def.preset_height
+        default_stroke_width = (try? c.decode(Float.self, forKey: .default_stroke_width)) ?? def.default_stroke_width
+        pin_default_opacity = (try? c.decode(Float.self, forKey: .pin_default_opacity)) ?? def.pin_default_opacity
+        language = (try? c.decode(AppLanguage.self, forKey: .language)) ?? def.language
+        hotkeys = (try? c.decode(HotkeyConfigModel.self, forKey: .hotkeys)) ?? def.hotkeys
+    }
+
+    static func defaultConfig() -> AppConfigModel {
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first?.path
+            ?? NSHomeDirectory()
+        return AppConfigModel(save_dir: desktop)
+    }
+}
+
+final class AppConfigStore: ObservableObject {
+    @Published var config: AppConfigModel {
+        didSet {
+            L10n.sync(language: config.language)
+            guard !isLoading else { return }
+            saveToDisk()
+            if oldValue.language != config.language {
+                statusMessage = L10n.t("界面语言已更新", "Interface language updated")
+                onLanguageChanged?()
+            }
+        }
+    }
+    @Published var statusMessage: String = ""
+    @Published var hasScreenPermission: Bool = false
+
+    var onLanguageChanged: (() -> Void)?
+
+    var isEnglish: Bool {
+        config.language.resolvedIsEnglish
+    }
+
+    private var isLoading = false
+
+    init() {
+        let loaded = AppConfigStore.loadFromDisk()
+        L10n.sync(language: loaded.language)
+        self.config = loaded
+        self.hasScreenPermission = CGPreflightScreenCaptureAccess()
+        self.statusMessage = L10n.t("就绪 • 按 ⌥A 开始截图", "Ready • Press ⌥A to capture")
+    }
+
+    private static var configURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+        return base
+            .appendingPathComponent("io.myshot.myShot", isDirectory: true)
+            .appendingPathComponent("config.json")
+    }
+
+    static func loadFromDisk() -> AppConfigModel {
+        guard let data = try? Data(contentsOf: configURL),
+              let decoded = try? JSONDecoder().decode(AppConfigModel.self, from: data) else {
+            return AppConfigModel.defaultConfig()
+        }
+        return decoded
+    }
+
+    func saveToDisk() {
+        let url = AppConfigStore.configURL
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(config) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    func resetDefaults() {
+        isLoading = true
+        config = AppConfigModel.defaultConfig()
+        L10n.sync(language: config.language)
+        isLoading = false
+        saveToDisk()
+        statusMessage = L10n.t("已恢复默认配置", "Defaults restored")
+        onLanguageChanged?()
+    }
+
+    func refreshPermission() {
+        hasScreenPermission = CGPreflightScreenCaptureAccess()
+    }
+}

@@ -1,0 +1,597 @@
+import SwiftUI
+
+final class OverlayToolbarState: ObservableObject {
+    var isSyncingSelection: Bool = false
+
+    @Published var activeTool: AnnotationToolKind = .select {
+        didSet {
+            if oldValue != activeTool {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
+    @Published var selectedColor: FfiRgbaColor = .red {
+        didSet {
+            onTextStyleChange?()
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var strokeWidth: Float = 4.0 {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var fontSize: Float = 20.0 {
+        didSet { onTextStyleChange?() }
+    }
+    @Published var mosaicBlockSize: UInt32 = 10 {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var mosaicMode: MosaicMode = .pixelate {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var mosaicOpacity: Float = 1.0 {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var opacity: Float = 1.0 {
+        didSet {
+            onTextStyleChange?()
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var curvedArrow: Bool = false {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var textBold: Bool = false {
+        didSet { onTextStyleChange?() }
+    }
+    @Published var textBackground: Bool = false {
+        didSet { onTextStyleChange?() }
+    }
+    @Published var canUndo: Bool = false
+    @Published var canRedo: Bool = false
+    @Published var beautifyEnabled: Bool = false
+
+    var onLayoutChange: (() -> Void)?
+    var onTextStyleChange: (() -> Void)?
+    var onStyleChange: (() -> Void)?
+
+    var showsSubPanel: Bool {
+        activeTool != .select
+    }
+}
+
+struct OverlayToolbarView: View {
+    @ObservedObject var state: OverlayToolbarState
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+    let onStartScrollCapture: () -> Void
+    let onStartRecord: () -> Void
+    let onOCR: () -> Void
+    let onPin: () -> Void
+    let onSave: () -> Void
+    let onCancel: () -> Void
+    let onCopy: () -> Void
+
+    @State private var isCopyHovered = false
+
+    private var tools: [(AnnotationToolKind, String, String)] {
+        [
+            (.rect, "square", L10n.t("矩形 (R)", "Rectangle (R)")),
+            (.ellipse, "circle", L10n.t("椭圆 (E)", "Ellipse (E)")),
+            (.arrow, "arrow.up.right", L10n.t("箭头 / 曲线箭头 (A)", "Arrow / Curved Arrow (A)")),
+            (.freehand, "pencil.tip", L10n.t("画笔 (P)", "Freehand (P)")),
+            (.mosaic, "checkerboard.rectangle", L10n.t("马赛克 / 毛玻璃 (M)", "Mosaic / Frosted Glass (M)")),
+            (.highlight, "highlighter", L10n.t("高亮 (H)", "Highlight (H)")),
+            (.text, "textformat", L10n.t("文本工具 (X)", "Text Tool (X)")),
+            (.counter, "1.circle", L10n.t("序号标注 (N)", "Step Counter (N)"))
+        ]
+    }
+
+    private let paletteRow1: [FfiRgbaColor] = [.red, .orange, .yellow, .green]
+    private let paletteRow2: [FfiRgbaColor] = [.cyan, .blue, .purple, .white]
+    private let textSizePresets: [Float] = [14, 20, 28, 40]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            primaryBar
+
+            if state.showsSubPanel {
+                contextualSubPanel
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(.easeOut(duration: 0.14), value: state.showsSubPanel)
+    }
+
+    // MARK: - Primary Top Toolbar
+
+    private var primaryBar: some View {
+        HStack(spacing: 6) {
+            // Annotation tools
+            HStack(spacing: 2) {
+                ForEach(tools, id: \.0) { kind, symbol, tooltip in
+                    let isSelected = state.activeTool == kind
+                    ToolbarIconButton(
+                        symbol: symbol,
+                        isSelected: isSelected,
+                        activeColor: Color.accentColor,
+                        disabled: false,
+                        help: tooltip
+                    ) {
+                        state.activeTool = isSelected ? .select : kind
+                    }
+                }
+            }
+
+            barDivider
+
+            // History & Beautify
+            HStack(spacing: 2) {
+                ToolbarIconButton(
+                    symbol: "arrow.uturn.backward",
+                    isSelected: false,
+                    activeColor: Color.accentColor,
+                    disabled: !state.canUndo,
+                    help: L10n.t("撤销 (⌘Z)", "Undo (⌘Z)"),
+                    action: onUndo
+                )
+                ToolbarIconButton(
+                    symbol: "arrow.uturn.forward",
+                    isSelected: false,
+                    activeColor: Color.accentColor,
+                    disabled: !state.canRedo,
+                    help: L10n.t("重做 (⌘⇧Z)", "Redo (⌘⇧Z)"),
+                    action: onRedo
+                )
+                ToolbarIconButton(
+                    symbol: "sparkles",
+                    isSelected: state.beautifyEnabled,
+                    activeColor: Color.indigo,
+                    disabled: false,
+                    help: L10n.t("带壳 / 渐变美化开关", "Toggle Device Frame / Beautify")
+                ) {
+                    state.beautifyEnabled.toggle()
+                }
+            }
+
+            barDivider
+
+            // Capture modes & Output actions
+            HStack(spacing: 2) {
+                ToolbarIconButton(
+                    symbol: "arrow.up.and.down.square",
+                    isSelected: false,
+                    activeColor: Color.accentColor,
+                    disabled: false,
+                    help: L10n.t("滚动长截图 (S)", "Scrolling Capture (S)"),
+                    action: onStartScrollCapture
+                )
+                ToolbarIconButton(
+                    symbol: "video.fill",
+                    isSelected: false,
+                    activeColor: Color.accentColor,
+                    disabled: false,
+                    help: L10n.t("区域录屏 / GIF (W)", "Screen Record / GIF (W)"),
+                    action: onStartRecord
+                )
+                ToolbarIconButton(
+                    symbol: "text.viewfinder",
+                    isSelected: false,
+                    activeColor: Color.accentColor,
+                    disabled: false,
+                    help: L10n.t("离线 OCR 识别文字 (O)", "Offline OCR (O)"),
+                    action: onOCR
+                )
+                ToolbarIconButton(
+                    symbol: "pin",
+                    isSelected: false,
+                    activeColor: Color.accentColor,
+                    disabled: false,
+                    help: L10n.t("置顶贴图 (T)", "Pin Floating Window (T)"),
+                    action: onPin
+                )
+                ToolbarIconButton(
+                    symbol: "square.and.arrow.down",
+                    isSelected: false,
+                    activeColor: Color.accentColor,
+                    disabled: false,
+                    help: L10n.t("保存文件 (Space / ⌘S)", "Save Image (Space / ⌘S)"),
+                    action: onSave
+                )
+                ToolbarIconButton(
+                    symbol: "xmark",
+                    isSelected: false,
+                    activeColor: Color.accentColor,
+                    disabled: false,
+                    help: L10n.t("取消 (Esc)", "Cancel (Esc)"),
+                    action: onCancel
+                )
+
+                Button(action: onCopy) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 12, weight: .bold))
+                        Text(L10n.t("复制", "Copy"))
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Color.accentColor.opacity(isCopyHovered ? 1.0 : 0.90))
+                    .foregroundStyle(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .onHover { isCopyHovered = $0 }
+                .padding(.leading, 3)
+                .help(L10n.t("复制到剪贴板 (Enter)", "Copy to Clipboard (Enter)"))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color(nsColor: NSColor(white: 0.12, alpha: 0.92)), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.38), radius: 14, y: 6)
+    }
+
+    // MARK: - Secondary Contextual Sub-Panel (Size, Opacity, 2x4 Colors, Tool Options)
+
+    private var contextualSubPanel: some View {
+        HStack(spacing: 12) {
+            // 1. Sliders (Size / Font Size + Opacity)
+            VStack(alignment: .leading, spacing: 6) {
+                if state.activeTool == .text {
+                    // Font size slider (12 - 72pt)
+                    HStack(spacing: 6) {
+                        Text(L10n.t("字号", "Size"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 44, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(state.fontSize) },
+                                set: { state.fontSize = Float($0.rounded()) }
+                            ),
+                            in: 12...72
+                        )
+                        .controlSize(.mini)
+                        .frame(width: 96)
+                        Text("\(Int(state.fontSize.rounded()))")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, alignment: .trailing)
+                    }
+
+                    // Quick font size presets
+                    HStack(spacing: 4) {
+                        Text(L10n.t("预设", "Quick"))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .frame(width: 44, alignment: .leading)
+                        ForEach(textSizePresets, id: \.self) { preset in
+                            let isCurrent = Int(state.fontSize.rounded()) == Int(preset)
+                            Button {
+                                state.fontSize = preset
+                            } label: {
+                                Text("\(Int(preset))")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(isCurrent ? Color.accentColor : Color.white.opacity(0.12))
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                } else if state.activeTool == .mosaic {
+                    // Mosaic / Frosted Glass strength slider
+                    HStack(spacing: 6) {
+                        Text(L10n.t("大小", "Size"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 46, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(state.mosaicBlockSize) },
+                                set: { state.mosaicBlockSize = UInt32($0.rounded()) }
+                            ),
+                            in: 4...30
+                        )
+                        .controlSize(.mini)
+                        .frame(width: 96)
+                        Text("\(state.mosaicBlockSize)")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, alignment: .trailing)
+                    }
+
+                    // Mosaic / Frosted Glass opacity slider
+                    HStack(spacing: 6) {
+                        Text(L10n.t("不透明度", "Opacity"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 46, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(state.mosaicOpacity) },
+                                set: { state.mosaicOpacity = Float($0) }
+                            ),
+                            in: 0.2...1.0
+                        )
+                        .controlSize(.mini)
+                        .frame(width: 96)
+                        Text("\(Int((state.mosaicOpacity * 100).rounded()))")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, alignment: .trailing)
+                    }
+                } else {
+                    // Stroke / arrow size slider
+                    HStack(spacing: 6) {
+                        Text(L10n.t("大小", "Size"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 46, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(state.strokeWidth) },
+                                set: { state.strokeWidth = Float($0.rounded()) }
+                            ),
+                            in: 1...16
+                        )
+                        .controlSize(.mini)
+                        .frame(width: 96)
+                        Text("\(Int(state.strokeWidth.rounded()))")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, alignment: .trailing)
+                    }
+
+                    // Opacity slider
+                    HStack(spacing: 6) {
+                        Text(L10n.t("不透明度", "Opacity"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .frame(width: 46, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(state.opacity) },
+                                set: { state.opacity = Float($0) }
+                            ),
+                            in: 0.2...1.0
+                        )
+                        .controlSize(.mini)
+                        .frame(width: 96)
+                        Text("\(Int((state.opacity * 100).rounded()))")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, alignment: .trailing)
+                    }
+                }
+            }
+
+            // 2. Compact 2x4 Color Palette (hidden for Mosaic)
+            if state.activeTool != .mosaic {
+                barDivider
+
+                VStack(spacing: 2) {
+                    colorRow(paletteRow1)
+                    colorRow(paletteRow2)
+                }
+            }
+
+            // 3. Tool-specific controls
+            if state.activeTool == .mosaic {
+                barDivider
+
+                VStack(alignment: .leading, spacing: 4) {
+                    SubPanelOptionButton(
+                        title: L10n.t("马赛克", "Mosaic"),
+                        isSelected: state.mosaicMode == .pixelate,
+                        isRadio: true
+                    ) {
+                        state.mosaicMode = .pixelate
+                    }
+
+                    SubPanelOptionButton(
+                        title: L10n.t("毛玻璃", "Frosted"),
+                        isSelected: state.mosaicMode == .frostedGlass,
+                        isRadio: true
+                    ) {
+                        state.mosaicMode = .frostedGlass
+                    }
+                }
+            } else if state.activeTool == .arrow {
+                barDivider
+
+                SubPanelOptionButton(
+                    title: L10n.t("曲线箭头", "Curved Arrow"),
+                    isSelected: state.curvedArrow,
+                    isRadio: false
+                ) {
+                    state.curvedArrow.toggle()
+                }
+            } else if state.activeTool == .text {
+                barDivider
+
+                VStack(alignment: .leading, spacing: 4) {
+                    SubPanelOptionButton(
+                        title: L10n.t("粗体", "Bold"),
+                        isSelected: state.textBold,
+                        isRadio: false
+                    ) {
+                        state.textBold.toggle()
+                    }
+
+                    SubPanelOptionButton(
+                        title: L10n.t("文本底色", "Pill BG"),
+                        isSelected: state.textBackground,
+                        isRadio: false
+                    ) {
+                        state.textBackground.toggle()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.34), radius: 12, y: 5)
+    }
+
+    private func colorRow(_ colors: [FfiRgbaColor]) -> some View {
+        HStack(spacing: 2) {
+            ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
+                ColorSwatchButton(
+                    color: color,
+                    isSelected: state.selectedColor == color
+                ) {
+                    state.selectedColor = color
+                }
+            }
+        }
+    }
+
+    private var barDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.16))
+            .frame(width: 1, height: 20)
+    }
+}
+
+// MARK: - High-Responsiveness Toolbar Controls (Large Hit Targets + Hover Feedback)
+
+private struct ToolbarIconButton: View {
+    let symbol: String
+    let isSelected: Bool
+    let activeColor: Color
+    let disabled: Bool
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
+                .frame(width: 34, height: 32)
+                .background(backgroundColor)
+                .foregroundStyle(foregroundColor)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(isSelected ? Color.white.opacity(0.24) : Color.clear, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .animation(.easeOut(duration: 0.10), value: isHovered)
+        .help(help)
+    }
+
+    private var backgroundColor: Color {
+        if disabled { return Color.clear }
+        if isSelected { return activeColor }
+        if isHovered { return Color.white.opacity(0.15) }
+        return Color.clear
+    }
+
+    private var foregroundColor: Color {
+        if disabled { return Color.white.opacity(0.28) }
+        if isSelected { return Color.white }
+        return Color.white.opacity(isHovered ? 1.0 : 0.90)
+    }
+}
+
+private struct ColorSwatchButton: View {
+    let color: FfiRgbaColor
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(isHovered && !isSelected ? Color.white.opacity(0.14) : Color.clear)
+                    .frame(width: 22, height: 22)
+                Circle()
+                    .fill(Color(nsColor: color.nsColor))
+                    .frame(width: 14.5, height: 14.5)
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white, lineWidth: isSelected ? 2 : 0.7)
+                            .padding(isSelected ? -2.2 : 0)
+                    )
+            }
+            .frame(width: 22, height: 22)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct SubPanelOptionButton: View {
+    let title: String
+    let isSelected: Bool
+    let isRadio: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: iconName)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.white.opacity(0.65))
+                Text(title)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.88))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isHovered ? Color.white.opacity(0.12) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+
+    private var iconName: String {
+        if isRadio {
+            return isSelected ? "largecircle.fill.circle" : "circle"
+        }
+        return isSelected ? "checkmark.square.fill" : "square"
+    }
+}

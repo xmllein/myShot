@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a crash, visual glitch, or unexpected behavior in myShot
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reliably reproduce this issue?
+      placeholder: |
+        1. Press Opt + A to start area capture
+        2. Select a region and click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: myShot Version
+      placeholder: "e.g., v0.1.0 or commit SHA"
+    validations:
+      required: true
+
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS Version & Chip
+      placeholder: "e.g., macOS 15.2 (Apple M3 Pro)"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: permissions
+    attributes:
+      label: macOS Permissions
+      options:
+        - label: Screen & System Audio Recording permission is granted
+        - label: Accessibility permission is granted (if related to Auto-Scroll)

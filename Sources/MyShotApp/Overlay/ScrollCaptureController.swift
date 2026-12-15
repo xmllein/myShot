@@ -1,0 +1,457 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import SwiftUI
+
+enum ScrollCaptureResult {
+    case cancel
+    case copy(CGImage, CGFloat)
+    case save(CGImage, CGFloat)
+    case pin(CGImage, CGFloat)
+    case ocr(CGImage)
+}
+
+final class ScrollCaptureState: ObservableObject {
+    @Published var widthPx: Int = 0
+    @Published var heightPx: Int = 0
+    @Published var frameCount: Int = 0
+    @Published var isAutoScrolling: Bool = false
+    @Published var needsAccessibilityHint: Bool = false
+    @Published var previewImage: NSImage?
+}
+
+struct ScrollControlBarView: View {
+    @ObservedObject var state: ScrollCaptureState
+    let onToggleAutoScroll: () -> Void
+    let onOpenAccessibility: () -> Void
+    let onOCR: () -> Void
+    let onPin: () -> Void
+    let onSave: () -> Void
+    let onCancel: () -> Void
+    let onCopy: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if state.needsAccessibilityHint {
+                HStack(spacing: 8) {
+                    Image(systemName: "hand.raised.fill")
+                        .foregroundStyle(.orange)
+                    Text(L10n.t("自动滚轮需要「辅助功能」权限（手动双指/滚轮滚动无需此权限）", "Auto-Scroll requires Accessibility permission (manual scrolling works without it)"))
+                        .font(.system(size: 11))
+                    Button(L10n.t("前往授权", "Grant Access"), action: onOpenAccessibility)
+                        .controlSize(.mini)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 7, height: 7)
+                    Text(L10n.t("长截图", "Scroll"))
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(state.frameCount <= 1
+                         ? L10n.t("请向下滚动页面或点自动滚轮", "Scroll down or click Auto-Scroll")
+                         : L10n.t("\(state.widthPx)×\(state.heightPx) • \(state.frameCount)帧", "\(state.widthPx)×\(state.heightPx) • \(state.frameCount) frames"))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+
+                Divider().frame(height: 16)
+
+                Button(action: onToggleAutoScroll) {
+                    Label(
+                        state.isAutoScrolling ? L10n.t("停止滚轮", "Stop Scroll") : L10n.t("自动滚轮", "Auto-Scroll"),
+                        systemImage: state.isAutoScrolling ? "pause.fill" : "play.fill"
+                    )
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .controlSize(.small)
+                .help(L10n.t("自动向下滚动当前选区（也可直接手动滑动触控板/滚轮）", "Auto-scroll the selected region (or scroll manually)"))
+
+                Divider().frame(height: 16)
+
+                Button(action: onOCR) {
+                    Image(systemName: "text.viewfinder")
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("文字识别 OCR (O)", "Offline OCR (O)"))
+
+                Button(action: onPin) {
+                    Image(systemName: "pin")
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("贴图 (T)", "Pin (T)"))
+
+                Button(action: onSave) {
+                    Image(systemName: "square.and.arrow.down")
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("保存长图 (Space)", "Save Image (Space)"))
+
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("取消 (Esc)", "Cancel (Esc)"))
+
+                Button(action: onCopy) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                        Text(L10n.t("完成复制", "Done & Copy")).font(.system(size: 12, weight: .semibold))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.accentColor)
+                    .foregroundStyle(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help(L10n.t("复制长截图到剪贴板 (Enter)", "Copy Stitched Image (Enter)"))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.white.opacity(0.2), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+        }
+    }
+}
+
+struct ScrollPreviewStripView: View {
+    @ObservedObject var state: ScrollCaptureState
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(L10n.t("实时拼接预览", "Live Stitch Preview"))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: true) {
+                    if let img = state.previewImage {
+                        Image(nsImage: img)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 120)
+                            .id("bottom_anchor")
+                    }
+                }
+                .onChange(of: state.frameCount) { _ in
+                    proxy.scrollTo("bottom_anchor", anchor: .bottom)
+                }
+            }
+        }
+        .padding(8)
+        .frame(width: 138)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+    }
+}
+
+private final class ScrollBorderView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.clear.setFill()
+        dirtyRect.fill()
+        // Drawn at outer edge (1.5pt inset inside a -5pt expanded frame => 3.5pt strictly outside capture rect)
+        let inset = bounds.insetBy(dx: 1.5, dy: 1.5)
+        let path = NSBezierPath(rect: inset)
+        NSColor.controlAccentColor.setStroke()
+        path.lineWidth = 2.0
+        path.setLineDash([7, 4], count: 2, phase: 0)
+        path.stroke()
+    }
+}
+
+final class ScrollCaptureController {
+    private let screen: NSScreen
+    private let displayID: CGDirectDisplayID
+    private let cgBounds: CGRect
+    private let selectionTopLeft: CGRect
+    private let scaleFactor: CGFloat
+    private let config: AppConfigModel
+    private let onFinish: (ScrollCaptureResult) -> Void
+
+    private let engine = ScrollStitchEngine()
+    private let state = ScrollCaptureState()
+
+    private let borderPanel: NSPanel
+    private let controlPanel: NSPanel
+    private let previewPanel: NSPanel
+
+    private var captureTask: Task<Void, Never>?
+    private var autoScrollTimer: Timer?
+    private var unchangedTicks: Int = 0
+    private var keyMonitor: Any?
+
+    init(
+        screen: NSScreen,
+        displayID: CGDirectDisplayID,
+        cgBounds: CGRect,
+        selectionTopLeft: CGRect,
+        scaleFactor: CGFloat,
+        config: AppConfigModel,
+        onFinish: @escaping (ScrollCaptureResult) -> Void
+    ) {
+        self.screen = screen
+        self.displayID = displayID
+        self.cgBounds = cgBounds
+        self.selectionTopLeft = selectionTopLeft
+        self.scaleFactor = scaleFactor
+        self.config = config
+        self.onFinish = onFinish
+
+        // Convert top-left display-local rect to AppKit global coordinates (bottom-left origin)
+        let sf = screen.frame
+        let appKitSel = NSRect(
+            x: sf.minX + selectionTopLeft.minX,
+            y: sf.maxY - selectionTopLeft.maxY,
+            width: selectionTopLeft.width,
+            height: selectionTopLeft.height
+        )
+
+        // 1. Click-through border indicator strictly OUTSIDE the capture region & invisible to ScreenCaptureKit
+        let borderRect = appKitSel.insetBy(dx: -5, dy: -5)
+        let bPanel = NSPanel(
+            contentRect: borderRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        bPanel.level = .screenSaver
+        bPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        bPanel.isOpaque = false
+        bPanel.backgroundColor = .clear
+        bPanel.hasShadow = false
+        bPanel.ignoresMouseEvents = true
+        bPanel.sharingType = .none
+        bPanel.contentView = ScrollBorderView(frame: NSRect(origin: .zero, size: borderRect.size))
+        self.borderPanel = bPanel
+
+        // 2. Right-side live preview strip (always kept inside screen; excluded from ScreenCaptureKit!)
+        let prevH = min(max(240, appKitSel.height * 0.7), sf.height - 110)
+        let prevW: CGFloat = 144
+        let prevX: CGFloat
+        if appKitSel.maxX + 12 + prevW <= sf.maxX - 8 {
+            prevX = appKitSel.maxX + 12
+        } else if appKitSel.minX - 12 - prevW >= sf.minX + 8 {
+            prevX = appKitSel.minX - 12 - prevW
+        } else {
+            prevX = sf.maxX - prevW - 16
+        }
+        let prevY = max(sf.minY + 72, min(appKitSel.maxY - prevH, sf.maxY - prevH - 24))
+        let pPanel = NSPanel(
+            contentRect: NSRect(x: prevX, y: prevY, width: prevW, height: prevH),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        pPanel.level = .screenSaver
+        pPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        pPanel.isOpaque = false
+        pPanel.backgroundColor = .clear
+        pPanel.hasShadow = false
+        pPanel.sharingType = .none
+        pPanel.contentView = NSHostingView(rootView: ScrollPreviewStripView(state: state))
+        self.previewPanel = pPanel
+
+        // 3. Bottom frosted control bar (always visible on screen; excluded from ScreenCaptureKit!)
+        let cPanel = NSPanel(
+            contentRect: NSRect(x: appKitSel.minX, y: max(sf.minY + 16, appKitSel.minY - 56), width: 540, height: 48),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        cPanel.level = .screenSaver
+        cPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        cPanel.isOpaque = false
+        cPanel.backgroundColor = .clear
+        cPanel.hasShadow = false
+        cPanel.sharingType = .none
+        self.controlPanel = cPanel
+
+        let barView = ScrollControlBarView(
+            state: state,
+            onToggleAutoScroll: { [weak self] in self?.toggleAutoScroll() },
+            onOpenAccessibility: {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                }
+            },
+            onOCR: { [weak self] in self?.finish(.ocr) },
+            onPin: { [weak self] in self?.finish(.pin) },
+            onSave: { [weak self] in self?.finish(.save) },
+            onCancel: { [weak self] in self?.cancel() },
+            onCopy: { [weak self] in self?.finish(.copy) }
+        )
+        let host = NSHostingView(rootView: barView)
+        let fit = host.fittingSize
+        let cx = max(sf.minX + 12, min(appKitSel.midX - fit.width * 0.5, sf.maxX - fit.width - 12))
+        let cy: CGFloat
+        if appKitSel.minY - fit.height - 10 >= sf.minY + 12 {
+            cy = appKitSel.minY - fit.height - 10
+        } else {
+            cy = sf.minY + 20
+        }
+        cPanel.setFrame(NSRect(x: cx, y: cy, width: fit.width, height: fit.height), display: true)
+        cPanel.contentView = host
+
+        borderPanel.orderFrontRegardless()
+        previewPanel.orderFrontRegardless()
+        controlPanel.orderFrontRegardless()
+
+        installKeyMonitor()
+        startCaptureLoop()
+    }
+
+    private func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            switch event.keyCode {
+            case 53: self.cancel(); return nil
+            case 36, 76: self.finish(.copy); return nil
+            case 49: self.finish(.save); return nil
+            default:
+                if chars == "o" { self.finish(.ocr); return nil }
+                if chars == "t" { self.finish(.pin); return nil }
+                return event
+            }
+        }
+    }
+
+    private func startCaptureLoop() {
+        captureTask = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                await self.captureSingleFrame()
+                try? await Task.sleep(nanoseconds: 140_000_000) // ~7 fps sampling
+            }
+        }
+    }
+
+    @MainActor
+    private func captureSingleFrame() async {
+        guard let cap = await ScreenCaptureService.captureDisplay(
+            screen: screen,
+            showCursor: false,
+            excludingOwnApp: true
+        ) else { return }
+        let sx = CGFloat(cap.image.width) / max(1.0, cap.logicalWidth)
+        let sy = CGFloat(cap.image.height) / max(1.0, cap.logicalHeight)
+        let cropRect = CGRect(
+            x: selectionTopLeft.minX * sx,
+            y: selectionTopLeft.minY * sy,
+            width: selectionTopLeft.width * sx,
+            height: selectionTopLeft.height * sy
+        ).intersection(CGRect(x: 0, y: 0, width: cap.image.width, height: cap.image.height))
+
+        guard !cropRect.isNull, let cropped = cap.image.cropping(to: cropRect) else { return }
+
+        if engine.appendFrame(cropped) {
+            unchangedTicks = 0
+            state.widthPx = engine.widthPx
+            state.heightPx = engine.totalHeightPx
+            state.frameCount = engine.frameCount
+            if let comp = engine.compositeImage() {
+                state.previewImage = NSImage(
+                    cgImage: comp,
+                    size: NSSize(width: CGFloat(comp.width) / scaleFactor, height: CGFloat(comp.height) / scaleFactor)
+                )
+            }
+        } else if state.isAutoScrolling {
+            unchangedTicks += 1
+            if unchangedTicks >= 8 {
+                stopAutoScroll()
+            }
+        }
+    }
+
+    private func toggleAutoScroll() {
+        if state.isAutoScrolling {
+            stopAutoScroll()
+            return
+        }
+        if !AXIsProcessTrusted() {
+            state.needsAccessibilityHint = true
+            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            AXIsProcessTrustedWithOptions(opts)
+            return
+        }
+        state.needsAccessibilityHint = false
+        state.isAutoScrolling = true
+        unchangedTicks = 0
+
+        // Move cursor to center of capture region so scroll wheel events hit the scrollable view
+        let targetGlobalCG = CGPoint(
+            x: cgBounds.minX + selectionTopLeft.midX,
+            y: cgBounds.minY + selectionTopLeft.midY
+        )
+        CGWarpMouseCursorPosition(targetGlobalCG)
+
+        autoScrollTimer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { _ in
+            if let ev = CGEvent(
+                scrollWheelEvent2Source: nil,
+                units: .pixel,
+                wheelCount: 1,
+                wheel1: -36,
+                wheel2: 0,
+                wheel3: 0
+            ) {
+                ev.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
+    private func stopAutoScroll() {
+        autoScrollTimer?.invalidate()
+        autoScrollTimer = nil
+        state.isAutoScrolling = false
+    }
+
+    private enum FinishKind { case copy, save, pin, ocr }
+
+    private func finish(_ kind: FinishKind) {
+        teardown()
+        guard let stitched = engine.compositeImage() else {
+            onFinish(.cancel)
+            return
+        }
+        switch kind {
+        case .copy: onFinish(.copy(stitched, scaleFactor))
+        case .save: onFinish(.save(stitched, scaleFactor))
+        case .pin: onFinish(.pin(stitched, scaleFactor))
+        case .ocr: onFinish(.ocr(stitched))
+        }
+    }
+
+    func cancel() {
+        teardown()
+        onFinish(.cancel)
+    }
+
+    private func teardown() {
+        stopAutoScroll()
+        captureTask?.cancel()
+        captureTask = nil
+        if let mon = keyMonitor {
+            NSEvent.removeMonitor(mon)
+            keyMonitor = nil
+        }
+        borderPanel.orderOut(nil)
+        previewPanel.orderOut(nil)
+        controlPanel.orderOut(nil)
+    }
+}
