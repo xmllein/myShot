@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-16
+
+### Added
+- **Apple Developer ID Code Signing & Notarization**:
+  - Added Hardened Runtime entitlements (`assets/macos/myShot.entitlements`) for microphone and camera access.
+  - Upgraded `scripts/release.sh` and `.github/workflows/release.yml` with full `codesign --options runtime --timestamp`, `xcrun notarytool submit --wait`, `xcrun stapler staple`, and `spctl --assess` Gatekeeper verification for both `.app` ZIP and `.dmg` installers (zero Gatekeeper warnings on first launch).
+- **Opt-In In-App Update Checker**:
+  - Added `UpdateCheckerService` backed by GitHub Releases API (`xmllein/myShot/releases/latest`) with semantic version comparison, automatic `arm64` / `universal` DMG asset matching, and "Skip This Version" support.
+  - Strictly opt-in (`check_updates_automatically` defaults to `false` — zero background network requests unless explicitly enabled or manually triggered from Menu Bar / Preferences).
+- **Automation & Ecosystem Integration**:
+  - **URL Scheme (`myshot://`)**: registered `CFBundleURLTypes` and added `AutomationRouter` supporting `capture`, `capture-last`, `capture-window`, `ocr`, `record`, `pin`, `delayed?seconds=N`, `beautify`, `history`, `preferences`, `open-save-dir`, and `check-updates`.
+  - **macOS Shortcuts (`AppIntents`)**: added native `AppIntent` actions and `AppShortcutsProvider` (`MyShotAppShortcuts`) for macOS Shortcuts and Spotlight.
+  - **Raycast Script Commands**: added ready-to-use scripts under `integrations/raycast/` plus one-click copyable `myshot://` endpoints in Preferences → General.
+
 ## [0.3.1] - 2026-12-15
 
 ### Fixed

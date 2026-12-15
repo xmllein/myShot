@@ -43,6 +43,14 @@
 
 ---
 
+## 截图工具栏功能说明
+
+<p align="center">
+  <img src="./assets/toolbar-guide-zh.png" alt="myShot 截图工具栏功能说明" width="100%" />
+</p>
+
+---
+
 ## 快捷键速查
 
 ### 全局快捷键
@@ -103,7 +111,13 @@ brew install --cask myshot
 
 ### 下载预编译安装包
 
-前往 [GitHub Releases](https://github.com/xmllein/myShot/releases) 下载最新 **Apple Silicon（`arm64`）** 或 **Universal** `.dmg` / `.zip` 安装包。
+前往 [GitHub Releases](https://github.com/xmllein/myShot/releases) 下载最新 **Apple Silicon（`arm64`）** 或 **Universal** `.dmg` / `.zip` 安装包。自 `v1.0.0` 起，官方安装包均已通过 **Apple Developer ID 正式签名与公证**，首次打开免除 Gatekeeper 拦截提示。
+
+### 自动化联动（URL Scheme / 快捷指令 / Raycast）
+
+- **URL Scheme**：支持 `myshot://capture`、`myshot://capture-last`、`myshot://capture-window`、`myshot://ocr`、`myshot://record`、`myshot://pin`、`myshot://delayed?seconds=3`、`myshot://beautify`、`myshot://history`。
+- **macOS 快捷指令（Shortcuts）**：内置原生 `AppIntents`，在「快捷指令」App 中搜索 `myShot` 即可编排自动化工作流。
+- **Raycast Script Commands**：将仓库内 [integrations/raycast](./integrations/raycast/README.md) 目录添加到 `Raycast → Extensions → Script Commands` 即可一键调用。
 
 ### 从源码构建、测试与运行
 
@@ -199,13 +213,13 @@ myShot/
 - [x] 本地智能打码（一键自动识别并模糊邮箱、手机号、Token 等敏感信息）
 - [x] 悬浮贴图直接标注与半透明对比模式（便于 UI 像素走查）
 
-### v0.3.1 — 截图与标注交互打磨 *（当前版本）*
+### v0.3.1 — 截图与标注交互打磨
 - [x] 修复切换至任意标注工具后，选区内双击复制 / 贴图 / 保存不生效的问题
 
-### v1.0.0 — 正式版与自动化生态
-- [ ] Apple Developer ID 正式签名与公证（免除 Gatekeeper 首次拦截提示）
-- [ ] 可选的应用内新版本检测（基于 GitHub Releases，默认不主动联网）
-- [ ] URL Scheme、macOS 快捷指令（Shortcuts）与 Raycast 联动支持
+### v1.0.0 — 正式版与自动化生态 *（当前版本）*
+- [x] Apple Developer ID 正式签名与公证（Hardened Runtime + `notarytool` + `stapler`，免除 Gatekeeper 首次拦截提示）
+- [x] 可选的应用内新版本检测（基于 GitHub Releases，默认关闭、不主动联网）
+- [x] URL Scheme（`myshot://`）、macOS 快捷指令（`AppIntents` Shortcuts）与 Raycast Script Commands（`integrations/raycast/`）联动支持
 
 > 如果你有想要的功能或改进建议，欢迎提交 [GitHub Issue](https://github.com/xmllein/myShot/issues) 一起参与规划。
 
@@ -213,7 +227,7 @@ myShot/
 
 ## 隐私与本地优先
 
-myShot **不会发起任何网络请求**。所有截图、录屏、OCR 文本识别结果与个人配置均完全保存在您的 Mac 本地。
+myShot **默认不会发起任何网络请求**（可选的 GitHub Releases 新版本检测默认关闭，仅在您手动点击或主动开启时才访问 GitHub API）。所有截图、录屏、OCR 文本识别结果与个人配置均完全保存在您的 Mac 本地。
 
 ---
 

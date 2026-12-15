@@ -1,0 +1,157 @@
+import AppIntents
+import Foundation
+
+@available(macOS 13.0, *)
+struct CaptureAreaAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Capture Area or Window"
+    static var description = IntentDescription("Start myShot interactive area and window capture.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.captureArea(delaySeconds: nil, beautify: false, ocr: false))
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct CaptureLastAreaAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Capture Last Area"
+    static var description = IntentDescription("Re-open myShot capture with the previous selection region.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.captureLastArea)
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct CaptureWindowUnderCursorAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Capture Window Under Cursor"
+    static var description = IntentDescription("Instantly capture the window beneath the mouse cursor.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.captureWindowUnderCursor)
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct DelayedCaptureAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Delayed Screenshot"
+    static var description = IntentDescription("Start a countdown before capturing the screen with myShot.")
+    static var openAppWhenRun: Bool = true
+
+    @Parameter(title: "Delay (Seconds)")
+    var seconds: Int?
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.delayedCapture(seconds: seconds))
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct CaptureOCRAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Offline OCR Capture"
+    static var description = IntentDescription("Select a screen region and extract text offline with Apple Vision.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.captureOCR)
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct ToggleRecordingAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Toggle Screen Recording"
+    static var description = IntentDescription("Start or stop myShot screen recording (MP4 / MOV / GIF).")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.toggleRecording)
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct PinFromClipboardAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Pin Image from Clipboard"
+    static var description = IntentDescription("Float the current clipboard image above all windows.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.pinFromClipboard)
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct OpenHistoryGalleryAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Open Screenshot History"
+    static var description = IntentDescription("Open the myShot local screenshot history gallery.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.openHistory)
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct MyShotAppShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: CaptureAreaAppIntent(),
+            phrases: [
+                "Capture area with \(.applicationName)",
+                "Take a screenshot with \(.applicationName)"
+            ],
+            shortTitle: "Capture Area",
+            systemImageName: "viewfinder"
+        )
+        AppShortcut(
+            intent: CaptureOCRAppIntent(),
+            phrases: [
+                "Extract text with \(.applicationName)",
+                "OCR screen with \(.applicationName)"
+            ],
+            shortTitle: "Offline OCR",
+            systemImageName: "text.viewfinder"
+        )
+        AppShortcut(
+            intent: ToggleRecordingAppIntent(),
+            phrases: [
+                "Record screen with \(.applicationName)"
+            ],
+            shortTitle: "Record Screen",
+            systemImageName: "record.circle"
+        )
+        AppShortcut(
+            intent: PinFromClipboardAppIntent(),
+            phrases: [
+                "Pin clipboard with \(.applicationName)"
+            ],
+            shortTitle: "Pin Clipboard",
+            systemImageName: "pin.fill"
+        )
+        AppShortcut(
+            intent: OpenHistoryGalleryAppIntent(),
+            phrases: [
+                "Open history in \(.applicationName)"
+            ],
+            shortTitle: "Screenshot History",
+            systemImageName: "photo.on.rectangle.angled"
+        )
+    }
+}

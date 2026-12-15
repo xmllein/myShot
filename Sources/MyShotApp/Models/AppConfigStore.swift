@@ -343,6 +343,8 @@ struct AppConfigModel: Codable, Equatable {
     var preset_height: UInt32 = 300
     var default_stroke_width: Float = 3.0
     var pin_default_opacity: Float = 1.0
+    var check_updates_automatically: Bool = false
+    var skipped_update_version: String? = nil
     var language: AppLanguage = .system
     var hotkeys: HotkeyConfigModel = HotkeyConfigModel()
 
@@ -392,6 +394,8 @@ struct AppConfigModel: Codable, Equatable {
         preset_height = (try? c.decode(UInt32.self, forKey: .preset_height)) ?? def.preset_height
         default_stroke_width = (try? c.decode(Float.self, forKey: .default_stroke_width)) ?? def.default_stroke_width
         pin_default_opacity = (try? c.decode(Float.self, forKey: .pin_default_opacity)) ?? def.pin_default_opacity
+        check_updates_automatically = (try? c.decode(Bool.self, forKey: .check_updates_automatically)) ?? def.check_updates_automatically
+        skipped_update_version = (try? c.decodeIfPresent(String.self, forKey: .skipped_update_version)) ?? def.skipped_update_version
         language = (try? c.decode(AppLanguage.self, forKey: .language)) ?? def.language
         hotkeys = (try? c.decode(HotkeyConfigModel.self, forKey: .hotkeys)) ?? def.hotkeys
     }

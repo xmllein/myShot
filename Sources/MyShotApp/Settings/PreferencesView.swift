@@ -83,8 +83,10 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 struct PreferencesView: View {
     @ObservedObject var store: AppConfigStore
     @ObservedObject var historyStore: ScreenshotHistoryStore
+    @ObservedObject var updateChecker: UpdateCheckerService
     let onOpenScreenPermission: () -> Void
     let onRelaunch: () -> Void
+    let onCheckForUpdates: () -> Void
     let onTriggerCapture: () -> Void
     let onTriggerBeautifyCapture: () -> Void
     let onBeautifyClipboard: () -> Void
@@ -1235,6 +1237,68 @@ struct PreferencesView: View {
             }
 
             Section {
+                Toggle(isOn: $store.config.check_updates_automatically) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("启动时自动检查新版本（可选）", "Check for Updates on Launch (Optional)", isEnglish: en))
+                        Text(L10n.t("基于 GitHub Releases，默认关闭；开启前不会发起任何网络请求", "Powered by GitHub Releases. Disabled by default — zero network requests unless opted in.", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    updateStatusView
+                    Spacer()
+                    if case .updateAvailable(let release) = updateChecker.status {
+                        Button(L10n.t("下载 \(release.tagName)", "Download \(release.tagName)", isEnglish: en)) {
+                            updateChecker.openDownloadPage(for: release)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    Button(L10n.t("立即检查更新", "Check Now", isEnglish: en), action: onCheckForUpdates)
+                        .controlSize(.small)
+                        .disabled(updateChecker.status == .checking)
+                }
+            } header: {
+                Text(L10n.t("软件更新", "Software Updates", isEnglish: en))
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.t("支持通过 URL Scheme、macOS 快捷指令（Shortcuts）与 Raycast 快速调用 myShot 功能：", "Trigger myShot actions from URL Schemes, macOS Shortcuts (AppIntents), or Raycast Script Commands:", isEnglish: en))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(AutomationRouter.documentedEndpoints) { endpoint in
+                        HStack(spacing: 8) {
+                            Text(en ? endpoint.enTitle : endpoint.zhTitle)
+                                .font(.system(size: 12))
+                            Spacer()
+                            Text(endpoint.url)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(endpoint.url, forType: .string)
+                                store.statusMessage = L10n.t("已复制 \(endpoint.url)", "Copied \(endpoint.url)")
+                            } label: {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.borderless)
+                            .help(L10n.t("复制 URL", "Copy URL", isEnglish: en))
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            } header: {
+                Text(L10n.t("自动化与生态联动", "Automation & Ecosystem", isEnglish: en))
+            } footer: {
+                Text(L10n.t("Raycast 用户可将仓库内的 integrations/raycast 目录添加到 Raycast → Extensions → Script Commands；macOS 快捷指令中可直接搜索 myShot。", "For Raycast, add integrations/raycast in Raycast → Extensions → Script Commands. In macOS Shortcuts, search for myShot.", isEnglish: en))
+            }
+
+            Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("恢复默认配置", "Reset Preferences", isEnglish: en))
@@ -1283,7 +1347,7 @@ struct PreferencesView: View {
                     .multilineTextAlignment(.center)
 
                     HStack(spacing: 8) {
-                        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.1"
+                        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
                         statusPill(text: "v\(appVersion)", color: .blue)
                         statusPill(text: "MIT / Apache-2.0", color: .teal)
                         statusPill(text: "100% Native Swift", color: .indigo)
@@ -1333,6 +1397,11 @@ struct PreferencesView: View {
                     } label: {
                         Label(L10n.t("打开保存目录", "Open Save Folder", isEnglish: en), systemImage: "folder")
                     }
+                    Button {
+                        onCheckForUpdates()
+                    } label: {
+                        Label(L10n.t("检查更新", "Check for Updates", isEnglish: en), systemImage: "arrow.triangle.2.circlepath")
+                    }
                 }
             }
             .padding(24)
@@ -1343,6 +1412,33 @@ struct PreferencesView: View {
     }
 
     // MARK: - Reusable UI Helpers
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch updateChecker.status {
+        case .idle:
+            Text(L10n.t("当前版本：v\(updateChecker.currentVersionString)", "Current version: v\(updateChecker.currentVersionString)", isEnglish: en))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(L10n.t("正在检查 GitHub Releases…", "Checking GitHub Releases…", isEnglish: en))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .upToDate(let current):
+            statusPill(text: L10n.t("已是最新（v\(current)）", "Up to date (v\(current))", isEnglish: en), color: .green)
+        case .updateAvailable(let release):
+            statusPill(text: L10n.t("发现新版本 \(release.tagName)", "Update available: \(release.tagName)", isEnglish: en), color: .blue)
+        case .failed(let message):
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .lineLimit(1)
+        }
+    }
 
     private func sectionTitle(_ title: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
