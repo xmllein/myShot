@@ -5,6 +5,31 @@ All notable changes to **myShot** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- *Capture Full Screen* as a Shortcuts action and a Raycast script command (`capture-fullscreen.sh`).
+
+### Fixed
+- **Several displays**: with a selection on one display, moving the pointer to another no longer takes its keys (a tool key such as R was read there as a color pick and ended the capture), and a click on the other display no longer throws away the annotations.
+- Text being typed in the capture overlay or the re-edit window keeps the keyboard when the pointer leaves and comes back.
+- The toolbar's Delete, Undo, and Redo while editing a text annotation no longer write the text over another annotation.
+- After an undo, the next color change or arrow-key nudge gets its own undo step instead of merging with an older one.
+- Auto-Redact works again after Save As is cancelled.
+- In the capture overlay, ⌘ combinations other than ⌘C, ⌘S, ⌘⇧S, and ⌘Z no longer switch tools or copy a color; Space saves a ⇧-click multi-window selection.
+- **Recording a hotkey in Settings** reads only the Settings window and stops when Settings hides or another app comes forward. Before, *Try* could leave keys pressed in the capture overlay recorded as the hotkey (⌘C, for example).
+- Device frames no longer crash on very small images (a 16 px icon) or very tall ones (a long scrolling capture).
+- Auto-Redact leaves words such as “risk-assessment” alone, and finds passwords with symbols (`password: P@ssw0rd!`) and after Chinese labels (`密码：`).
+- Saved captures record their resolution (144 dpi on Retina, as macOS screenshots do), so Preview, Keynote, Pages, and Word open them at their on-screen size.
+- **Recordings that end on a still screen** keep their full length. Before, a video without audio ended at the last change on screen, and a GIF showed its last frame only briefly.
+- A second Enter while recording starts after the countdown no longer starts the recorder twice; turning the camera off and on while it starts no longer leaves a camera running.
+- A recording whose file can no longer be written (a full disk, say) stops at once with the reason, instead of counting on.
+- A Retina capture pinned again from history on a 1× display opens at the size it was taken.
+- Undoing a history delete puts the entries back in date order, even after new captures.
+- The *Frame Clipboard Image* Shortcuts action shows its Chinese description again.
+- Traditional Chinese uses Taiwan terms in more places (縮圖, 浮水印, 登入項目, 輔助使用, 捷徑, 解析度, and others).
+- Pin and thumbnail file names use ASCII digits in every region.
+
 ## [1.0.4] - 2026-12-17
 
 ### Added
