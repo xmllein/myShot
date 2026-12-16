@@ -264,7 +264,7 @@ final class RecordSessionController {
             seconds: countdown,
             centerIn: appKitSel,
             accentColor: .red,
-            subtitle: L10n.t("即将开始录屏", "Recording")
+            subtitle: L10n.t("即将开始录屏", "About to record")
         ) { [weak self] in
             self?.countdownHUD = nil
             self?.beginActualRecording()

@@ -192,7 +192,7 @@ enum OverlayShortcutSheet {
             ("Space", L10n.t("保存", "Save")),
             ("⌘⇧S", L10n.t("另存为", "Save As")),
             ("T", L10n.t("贴图", "Pin")),
-            ("S  W", L10n.t("长截图、录屏", "Scroll capture, record")),
+            ("S  W", L10n.t("长截图、录屏", "Scrolling capture, record")),
             ("O  I", L10n.t("识别文字、自动打码", "Recognize text, redact")),
             ("Esc", L10n.t("退一步，最后退出", "Step back, then quit"))
         ])
@@ -499,7 +499,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onCopyBarcode: { [weak self] barcode in
                 guard let self else { return }
                 ClipboardService.copyText(barcode.payload)
-                self.showOverlayToast(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode payload"), kind: .success)
+                self.showOverlayToast(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode content"), kind: .success)
             },
             onOpenBarcodeURL: { [weak self] url in
                 self?.onFinish(.openBarcodeURL(url))
@@ -794,7 +794,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         guard let finalImg = exported else {
             // Keep the overlay and its annotations so the user can try again or pick another action.
-            showOverlayToast(L10n.t("无法生成图片，请重试或调整选区", "Couldn't create the image. Try again or change the selection"), kind: .warning)
+            showOverlayToast(L10n.t("无法生成图片，请重试或调整选区", "Couldn’t create the image. Try again or change the selection"), kind: .warning)
             return
         }
 
@@ -2020,7 +2020,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 if newMosaics.isEmpty {
                     let msg = matches.isEmpty
                         ? L10n.t("未检测到邮箱、手机号或 Token 等敏感信息", "No emails, phone numbers, or tokens detected")
-                        : L10n.t("检测到的敏感区域已全部打码", "All detected sensitive regions are already blurred")
+                        : L10n.t("检测到的敏感区域已全部打码", "All detected sensitive regions are already redacted")
                     self.showOverlayToast(msg)
                 } else {
                     self.pushUndoSnapshot()

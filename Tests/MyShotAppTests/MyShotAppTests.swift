@@ -222,7 +222,7 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(L10n.t("缩略图位置", "Thumbnail Position"), "縮圖位置")
         XCTAssertEqual(L10n.t("隐藏菜单栏图标", "Hide Menu Bar Icon"), "隱藏選單列圖示")
         XCTAssertEqual(L10n.t("打开登录项", "Open Login Items"), "打開登入項目")
-        XCTAssertEqual(L10n.t("按键与鼠标点击高亮提示", "Keystroke and Click Highlights"), "按鍵與滑鼠按一下醒目提示")
+        XCTAssertEqual(L10n.t("按键与鼠标点击高亮提示", "Keystroke and Click Highlights"), "按鍵與滑鼠點按醒目提示")
         XCTAssertEqual(L10n.t("圆角、窗口阴影、设备外壳、背景和水印", "Corners, shadow, frame, backdrop, and watermark"), "圓角、視窗陰影、裝置外框、背景和浮水印")
         XCTAssertEqual(L10n.t("跟随系统", "Follow System", isEnglish: true), "Follow System")
         XCTAssertEqual(AppLanguage.zhHans.displayName(isEnglish: false), "简体中文")

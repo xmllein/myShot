@@ -715,7 +715,7 @@ private struct HistoryItemCard: View {
                 }
                 .controlSize(.small)
                 .iconHelp(item.savedFilePath != nil
-                      ? L10n.t("在访达中显示", "Reveal in Finder", isEnglish: isEnglish)
+                      ? L10n.t("在访达中显示", "Show in Finder", isEnglish: isEnglish)
                       : L10n.t("保存到文件", "Save to File", isEnglish: isEnglish))
 
                 Spacer(minLength: 0)
@@ -745,7 +745,7 @@ private struct HistoryItemCard: View {
             Button(L10n.t("编辑", "Edit", isEnglish: isEnglish), action: onReEdit)
             Button(L10n.t("重新贴图", "Pin Again", isEnglish: isEnglish), action: onRePin)
             Button(item.savedFilePath != nil
-                   ? L10n.t("在访达中显示", "Reveal in Finder", isEnglish: isEnglish)
+                   ? L10n.t("在访达中显示", "Show in Finder", isEnglish: isEnglish)
                    : L10n.t("保存到文件", "Save to File", isEnglish: isEnglish),
                    action: onSaveOrReveal)
             Divider()

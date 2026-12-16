@@ -631,7 +631,7 @@ enum RecordStreamInterruption: Equatable {
         case .displayUnavailable:
             return L10n.t("正在录制的显示器已断开或进入睡眠", "The recorded display was disconnected or went to sleep")
         case .stoppedBySystem:
-            return L10n.t("系统停止了屏幕录制，请检查录屏权限", "macOS stopped the recording — check Screen Recording permission")
+            return L10n.t("系统停止了屏幕录制，请检查屏幕录制权限", "macOS stopped the recording — check Screen Recording permission")
         case let .other(description):
             return description
         }
@@ -810,7 +810,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 }
             } else if status == .denied || status == .restricted {
                 throw NSError(domain: "myShot", code: 11, userInfo: [
-                    NSLocalizedDescriptionKey: L10n.t("麦克风权限被拒绝，请在系统设置 > 隐私与安全性 > 麦克风中授权", "Microphone permission denied in System Settings")
+                    NSLocalizedDescriptionKey: L10n.t("麦克风权限被拒绝，请在“系统设置 › 隐私与安全性 › 麦克风”中允许 myShot", "Microphone access is off. Allow myShot in System Settings › Privacy & Security › Microphone")
                 ])
             }
         }

@@ -367,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         menu.addItem(.separator())
 
-        add("截图 OCR", "Capture Text (OCR)", #selector(menuCaptureOCR), hotkey: hotkeys.capture_ocr)
+        add("截图识别文字", "Capture Text (OCR)", #selector(menuCaptureOCR), hotkey: hotkeys.capture_ocr)
         recordMenuItem = add("开始录屏", "Start Recording", #selector(menuRecordScreen), hotkey: hotkeys.capture_record)
         add("从剪贴板贴图", "Pin from Clipboard", #selector(menuPinFromClipboard), hotkey: hotkeys.pin_from_clipboard)
         add("给剪贴板图片加壳", "Frame Clipboard Image", #selector(menuBeautifyClipboard), hotkey: hotkeys.frame_clipboard)
@@ -381,7 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(recent)
         recentMenuItem = recent
         add("截图历史", "History", #selector(openHistoryGallery), hotkey: hotkeys.open_history)
-        add("打开保存目录", "Open Save Folder", #selector(openSaveDir))
+        add("打开保存文件夹", "Open Save Folder", #selector(openSaveDir))
 
         menu.addItem(.separator())
 
@@ -695,7 +695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if image == nil {
             showFeedback(L10n.t(
                 "找不到这张截图的图片文件，可能已被删除",
-                "This capture's image file is missing; it may have been deleted"
+                "This capture’s image file is missing; it may have been deleted"
             ), isError: true)
         }
         return image
@@ -705,7 +705,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let cg = loadHistoryImage(item) else { return }
         ClipboardService.copyImage(cg, scaleFactor: CGFloat(item.scaleFactor))
         showFeedback(L10n.t(
-            "已从历史记录复制截图 (\(item.dimensionText))",
+            "已从历史记录复制截图（\(item.dimensionText)）",
             "Copied screenshot from history (\(item.dimensionText))"
         ))
     }
@@ -714,7 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let cg = loadHistoryImage(item) else { return }
         spawnPin(cgImage: cg, targetDisplayID: nil, pixelsPerPoint: CGFloat(item.scaleFactor))
         configStore.statusMessage = L10n.t(
-            "已从历史记录重新贴图 (\(item.dimensionText))",
+            "已从历史记录重新贴图（\(item.dimensionText)）",
             "Re-pinned screenshot from history (\(item.dimensionText))"
         )
     }
@@ -732,8 +732,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 return
             }
             configStore.statusMessage = L10n.t(
-                "已导出到 \(url.lastPathComponent)",
-                "Exported to \(url.lastPathComponent)"
+                "已保存到 \(url.lastPathComponent)",
+                "Saved to \(url.lastPathComponent)"
             )
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
@@ -754,10 +754,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if copiedInstead {
             return L10n.t(
                 "无法保存到「\(folder)」，已改为复制到剪贴板",
-                "Couldn't save to “\(folder)”, so it was copied to the clipboard instead"
+                "Couldn’t save to “\(folder)”, so it was copied to the clipboard instead"
             )
         }
-        return L10n.t("无法保存到「\(folder)」", "Couldn't save to “\(folder)”")
+        return L10n.t("无法保存到「\(folder)」", "Couldn’t save to “\(folder)”")
     }
 
     /// What follows a capture being saved (to the save folder, or with Save As): copy it if asked,
@@ -1054,8 +1054,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         if !NSWorkspace.shared.open(url) {
             showFeedback(L10n.t(
-                "无法打开保存目录「\(url.lastPathComponent)」",
-                "Couldn't open the save folder “\(url.lastPathComponent)”"
+                "无法打开保存文件夹「\(url.lastPathComponent)」",
+                "Couldn’t open the save folder “\(url.lastPathComponent)”"
             ), isError: true)
         }
     }
@@ -1078,7 +1078,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return true
         }
         configStore.hasScreenPermission = false
-        configStore.statusMessage = L10n.t("需要录屏权限", "Screen Recording permission needed")
+        configStore.statusMessage = L10n.t("需要屏幕录制权限", "Screen Recording permission needed")
         // The welcome window walks through granting it and reopening myShot, which macOS requires.
         showWelcome()
         return false
@@ -1188,7 +1188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     hidesDesktopIcons: self.configStore.config.hide_desktop_icons
                 )
                 guard !captures.isEmpty else {
-                    self.showFeedback(L10n.t("截图失败，请检查录屏权限", "Capture failed — check Screen Recording permission"), isError: true)
+                    self.showFeedback(L10n.t("截图失败，请检查屏幕录制权限", "Capture failed — check Screen Recording permission"), isError: true)
                     return
                 }
 
@@ -1582,7 +1582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 // visibly that the clipboard was replaced, whatever the feedback setting.
                 self.showFeedback(L10n.t(
                     "已复制「\(name)」（\(exported.width)×\(exported.height)）",
-                    "Copied \"\(name)\" (\(exported.width)×\(exported.height))"
+                    "Copied “\(name)” (\(exported.width)×\(exported.height))"
                 ), force: confirmVisibly)
             } else {
                 self.showFeedback(L10n.t("截取窗口失败", "Failed to capture window"), isError: true)
@@ -1641,7 +1641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func beautifyClipboardImage() {
         guard let cg = ClipboardService.readImage() else {
-            showFeedback(L10n.t("剪贴板里没有图片", "No image in clipboard"), isError: true)
+            showFeedback(L10n.t("剪贴板里没有图片", "No image on the clipboard"), isError: true)
             return
         }
         let scale = ScreenCaptureService.screenUnderCursor()?.backingScaleFactor ?? 2.0
@@ -1661,7 +1661,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func pinFromClipboard() {
         guard let cg = ClipboardService.readImage() else {
-            showFeedback(L10n.t("剪贴板里没有图片", "No image in clipboard"), isError: true)
+            showFeedback(L10n.t("剪贴板里没有图片", "No image on the clipboard"), isError: true)
             return
         }
         spawnPin(cgImage: cg, targetDisplayID: nil)
@@ -1760,7 +1760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         configStore.statusMessage = L10n.t("\(secs) 秒后开始截图…", "Capturing in \(secs)s…")
         activeCountdown = CountdownHUDController(
             seconds: secs,
-            subtitle: L10n.t("即将截图", "Capturing")
+            subtitle: L10n.t("即将截图", "About to capture")
         ) { [weak self] in
             self?.activeCountdown = nil
             self?.startCapture(initialSelection: nil, delayMs: 0, ocrMode: ocrMode, beautifyMode: beautifyMode)

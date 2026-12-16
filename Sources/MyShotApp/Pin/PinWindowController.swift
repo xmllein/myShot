@@ -1039,7 +1039,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             // The pin is still open, so the user can pick another place and try again.
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = L10n.t("无法保存到「\(url.lastPathComponent)」", "Couldn't save “\(url.lastPathComponent)”")
+            alert.messageText = L10n.t("无法保存到「\(url.lastPathComponent)」", "Couldn’t save “\(url.lastPathComponent)”")
             alert.informativeText = L10n.t(
                 "请检查该位置是否可写，或换一个位置再试。",
                 "Check that the location can be written to, or choose another one."

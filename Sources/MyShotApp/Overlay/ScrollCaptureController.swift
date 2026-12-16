@@ -101,7 +101,7 @@ struct ScrollControlBarView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .iconHelp(L10n.t("保存长图 (Space)", "Save Image (Space)"))
+                .iconHelp(L10n.t("保存长截图（Space）", "Save Image (Space)"))
 
                 Button(action: onCancel) {
                     Image(systemName: "xmark")

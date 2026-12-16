@@ -164,7 +164,7 @@ struct WelcomeView: View {
 
     private var statusPill: some View {
         Label(
-            state.hasPermission ? L10n.t("已允许", "Allowed") : L10n.t("未允许", "Not allowed"),
+            state.hasPermission ? L10n.t("已允许", "Allowed") : L10n.t("未允许", "Not Allowed"),
             systemImage: state.hasPermission ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
         )
         .font(.system(size: 11.5, weight: .semibold))
