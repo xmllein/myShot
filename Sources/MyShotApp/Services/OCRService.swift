@@ -2,12 +2,52 @@ import CoreGraphics
 import Foundation
 import Vision
 
+/// Languages text is read in. Vision reads best when told what to expect, so the choice is
+/// offered in the result window and remembered.
+enum OCRLanguage: String, CaseIterable, Identifiable {
+    case chineseEnglish
+    case english
+    case japanese
+    case korean
+    case automatic
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .chineseEnglish: return L10n.t("中文 + 英文", "Chinese + English")
+        case .english: return L10n.t("英文", "English")
+        case .japanese: return L10n.t("日文", "Japanese")
+        case .korean: return L10n.t("韩文", "Korean")
+        case .automatic: return L10n.t("自动检测", "Detect Automatically")
+        }
+    }
+
+    /// Vision language codes, most likely first; empty for automatic detection.
+    var visionLanguages: [String] {
+        switch self {
+        case .chineseEnglish: return ["zh-Hans", "zh-Hant", "en-US"]
+        case .english: return ["en-US"]
+        case .japanese: return ["ja-JP", "en-US"]
+        case .korean: return ["ko-KR", "en-US"]
+        case .automatic: return []
+        }
+    }
+
+    private static let lastUsedKey = "ocrLanguage"
+
+    static var lastUsed: OCRLanguage {
+        get { UserDefaults.standard.string(forKey: lastUsedKey).flatMap(OCRLanguage.init(rawValue:)) ?? .chineseEnglish }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: lastUsedKey) }
+    }
+}
+
 enum OCRService {
-    /// Perform 100% offline Apple Vision OCR (Simplified/Traditional Chinese + English).
-    static func recognizeText(in cgImage: CGImage) async -> String {
+    /// Perform 100% offline Apple Vision OCR, in `language` (Chinese and English by default).
+    static func recognizeText(in cgImage: CGImage, language: OCRLanguage = .chineseEnglish) async -> String {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: recognizeTextSync(in: cgImage))
+                continuation.resume(returning: recognizeTextSync(in: cgImage, language: language))
             }
         }
     }
@@ -15,10 +55,14 @@ enum OCRService {
     /// Runs Vision on the calling thread. The results are read after `perform` instead of in a
     /// completion handler: when a request fails, Vision both calls the handler with the error and
     /// throws from `perform`, which would resume the caller's continuation twice and crash.
-    private static func recognizeTextSync(in cgImage: CGImage) -> String {
+    private static func recognizeTextSync(in cgImage: CGImage, language: OCRLanguage) -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+        if language == .automatic {
+            request.automaticallyDetectsLanguage = true
+        } else {
+            request.recognitionLanguages = language.visionLanguages
+        }
         request.usesLanguageCorrection = true
 
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])

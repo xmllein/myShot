@@ -11,6 +11,8 @@ enum HistoryActionKind: String, Codable, CaseIterable {
     case beautify
     case scroll
     case window
+    /// Text was recognized from it; the text is kept as the entry's note, so search finds it.
+    case ocr
 
     func displayName(isEnglish: Bool) -> String {
         switch self {
@@ -20,6 +22,7 @@ enum HistoryActionKind: String, Codable, CaseIterable {
         case .beautify: return L10n.t("带壳美化", "Beautified", isEnglish: isEnglish)
         case .scroll: return L10n.t("长截图", "Scrolling", isEnglish: isEnglish)
         case .window: return L10n.t("窗口截图", "Window", isEnglish: isEnglish)
+        case .ocr: return L10n.t("识别文字", "Text", isEnglish: isEnglish)
         }
     }
 
@@ -31,6 +34,7 @@ enum HistoryActionKind: String, Codable, CaseIterable {
         case .beautify: return "sparkles"
         case .scroll: return "arrow.up.and.down.square"
         case .window: return "macwindow"
+        case .ocr: return "text.viewfinder"
         }
     }
 }
@@ -75,6 +79,17 @@ struct ScreenshotHistoryItem: Codable, Identifiable {
         !annotations.isEmpty
     }
 
+    /// The source shown on the card. Some captures have no app behind them and were stored under
+    /// a placeholder ("ScrollCapture", "Pin", "Desktop"); those read as words in the UI language.
+    func displaySourceName(isEnglish: Bool) -> String {
+        switch sourceAppName {
+        case "ScrollCapture": return HistoryActionKind.scroll.displayName(isEnglish: isEnglish)
+        case "Pin": return L10n.t("贴图", "Pin", isEnglish: isEnglish)
+        case "Desktop": return L10n.t("桌面", "Desktop", isEnglish: isEnglish)
+        default: return sourceAppName
+        }
+    }
+
     /// Shared: search runs `matches` on every entry for each keystroke, and creating a
     /// DateFormatter per call made typing lag with a long history.
     private static let searchDateFormatter: DateFormatter = {
@@ -103,6 +118,8 @@ struct ScreenshotHistoryItem: Codable, Identifiable {
         let fileName = savedFilePath.map { URL(fileURLWithPath: $0).lastPathComponent.lowercased() } ?? ""
         let haystacks = [
             sourceAppName.lowercased(),
+            displaySourceName(isEnglish: false).lowercased(),
+            displaySourceName(isEnglish: true).lowercased(),
             note.lowercased(),
             fileName,
             "\(width)x\(height)",
@@ -187,6 +204,7 @@ final class ScreenshotHistoryStore: ObservableObject {
         actionKind: HistoryActionKind,
         sourceAppName: String? = nil,
         savedFilePath: String? = nil,
+        note: String = "",
         maxItems: Int = 200,
         completion: ((ScreenshotHistoryItem?) -> Void)? = nil
     ) {
@@ -200,7 +218,8 @@ final class ScreenshotHistoryStore: ObservableObject {
                 scaleFactor: scaleFactor,
                 actionKind: actionKind,
                 sourceAppName: sourceAppName,
-                savedFilePath: savedFilePath
+                savedFilePath: savedFilePath,
+                note: note
             )
             DispatchQueue.main.async {
                 guard let self else {
@@ -252,7 +271,8 @@ final class ScreenshotHistoryStore: ObservableObject {
         scaleFactor: CGFloat,
         actionKind: HistoryActionKind,
         sourceAppName: String?,
-        savedFilePath: String?
+        savedFilePath: String?,
+        note: String
     ) -> (item: ScreenshotHistoryItem, bytes: UInt64)? {
         let id = UUID()
         let imgFile = "\(id.uuidString).png"
@@ -284,7 +304,7 @@ final class ScreenshotHistoryStore: ObservableObject {
             imageFileName: imgFile,
             rawImageFileName: rawFile,
             annotations: storedAnnotations,
-            note: ""
+            note: note
         )
         return (item, diskSize(of: item, in: dirURL))
     }

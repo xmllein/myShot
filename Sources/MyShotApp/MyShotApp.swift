@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusItem: NSStatusItem?
     private var recordMenuItem: NSMenuItem?
     private var closePinsMenuItem: NSMenuItem?
+    private var recentMenuItem: NSMenuItem?
     private var hotkeyManager: HotkeyManager?
     private var preferencesWindow: NSWindow?
     private var historyWindow: NSWindow?
@@ -342,18 +343,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add("截取上次区域", "Capture Last Area", #selector(menuCaptureLastArea), hotkey: hotkeys.capture_last_area)
         add("截取光标下窗口", "Capture Window Under Cursor", #selector(menuCaptureWindowUnderCursor), hotkey: hotkeys.capture_window_under_cursor)
         add("延时截图", "Delayed Capture", #selector(menuDelayedCapture), hotkey: hotkeys.capture_delayed)
-        add("长截图", "Scrolling Capture", #selector(menuScrollCapture))
+        add("长截图", "Scrolling Capture", #selector(menuScrollCapture), hotkey: hotkeys.scroll_capture)
 
         menu.addItem(.separator())
 
         add("截图 OCR", "Capture Text (OCR)", #selector(menuCaptureOCR), hotkey: hotkeys.capture_ocr)
         recordMenuItem = add("开始录屏", "Start Recording", #selector(menuRecordScreen), hotkey: hotkeys.capture_record)
         add("从剪贴板贴图", "Pin from Clipboard", #selector(menuPinFromClipboard), hotkey: hotkeys.pin_from_clipboard)
-        add("给剪贴板图片加壳", "Frame Clipboard Image", #selector(menuBeautifyClipboard))
+        add("给剪贴板图片加壳", "Frame Clipboard Image", #selector(menuBeautifyClipboard), hotkey: hotkeys.frame_clipboard)
         closePinsMenuItem = add("关闭全部贴图", "Close All Pins", #selector(closeAllPins))
 
         menu.addItem(.separator())
 
+        let recent = NSMenuItem(title: L10n.t("最近截图", "Recent Captures"), action: nil, keyEquivalent: "")
+        recent.submenu = NSMenu()
+        menu.addItem(recent)
+        recentMenuItem = recent
         add("截图历史", "History", #selector(openHistoryGallery), hotkey: hotkeys.open_history)
         add("打开保存目录", "Open Save Folder", #selector(openSaveDir))
 
@@ -384,6 +389,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             : L10n.t("开始录屏", "Start Recording")
         closePinsMenuItem?.isHidden = pins.isEmpty
         closePinsMenuItem?.title = L10n.t("关闭全部贴图（\(pins.count)）", "Close All Pins (\(pins.count))")
+        refreshRecentCapturesMenu()
+    }
+
+    /// The last few history entries: click copies one, ⌥-click pins it.
+    private func refreshRecentCapturesMenu() {
+        guard let recentMenuItem, let submenu = recentMenuItem.submenu else { return }
+        let items = Array(historyStore.items.prefix(Self.recentMenuCount))
+        recentMenuItem.isHidden = items.isEmpty || !configStore.config.history_enabled
+        submenu.removeAllItems()
+        guard !recentMenuItem.isHidden else { return }
+
+        let header = NSMenuItem(title: L10n.t("点击复制，按住 ⌥ 点击贴图", "Click to copy, ⌥-click to pin"), action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        submenu.addItem(header)
+        let isEnglish = configStore.isEnglish
+        for entry in items {
+            let title = "\(entry.displaySourceName(isEnglish: isEnglish))  ·  \(HistoryDateText.string(for: entry.createdAt, isEnglish: isEnglish))"
+            let copyItem = NSMenuItem(title: title, action: #selector(menuCopyRecent(_:)), keyEquivalent: "")
+            copyItem.target = self
+            copyItem.representedObject = entry.id
+            copyItem.toolTip = entry.note.isEmpty ? entry.dimensionText : "\(entry.dimensionText) — \(entry.note)"
+            submenu.addItem(copyItem)
+            setRecentThumbnail(on: copyItem, for: entry)
+
+            let pinItem = NSMenuItem(title: L10n.t("贴图：", "Pin: ") + title, action: #selector(menuPinRecent(_:)), keyEquivalent: "")
+            pinItem.target = self
+            pinItem.representedObject = entry.id
+            pinItem.isAlternate = true
+            pinItem.keyEquivalentModifierMask = .option
+            submenu.addItem(pinItem)
+            setRecentThumbnail(on: pinItem, for: entry)
+        }
+        submenu.addItem(.separator())
+        let all = NSMenuItem(title: L10n.t("显示全部…", "Show All…"), action: #selector(openHistoryGallery), keyEquivalent: "")
+        all.target = self
+        submenu.addItem(all)
+    }
+
+    private static let recentMenuCount = 6
+
+    /// A small thumbnail beside a recent capture; loaded in the background the first time.
+    private func setRecentThumbnail(on menuItem: NSMenuItem, for entry: ScreenshotHistoryItem) {
+        func apply(_ image: NSImage?) {
+            guard let image, image.size.height > 0 else { return }
+            let height: CGFloat = 28
+            let width = min(56, max(16, height * image.size.width / image.size.height))
+            let sized = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+                image.draw(in: rect)
+                return true
+            }
+            menuItem.image = sized
+        }
+        if let cached = historyStore.cachedThumbnail(for: entry) {
+            apply(cached)
+        } else {
+            historyStore.loadThumbnail(for: entry) { image in apply(image) }
+        }
+    }
+
+    @objc private func menuCopyRecent(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let entry = historyStore.items.first(where: { $0.id == id }) else { return }
+        copyHistoryItem(entry)
+    }
+
+    @objc private func menuPinRecent(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let entry = historyStore.items.first(where: { $0.id == id }) else { return }
+        rePinHistoryItem(entry)
     }
 
     /// While recording, the menu bar shows a red dot and the elapsed time instead of the app icon,
@@ -431,6 +505,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.toggleOrStartRecording(delayMs: 0)
             case .openHistory:
                 self.openHistoryGallery()
+            case .scrollCapture:
+                self.startCapture(initialSelection: nil, delayMs: 0, scrollMode: true)
+            case .frameClipboard:
+                self.beautifyClipboardImage()
             }
         }
         self.hotkeyManager = manager
@@ -724,6 +802,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
     }
 
+    /// A finished recording, like a capture: drag the file out, play it, or show it in Finder.
+    private func showRecordingThumbnail(_ poster: CGImage, url: URL, message: String) {
+        activeToast?.close()
+        activeToast = nil
+        activeThumbnail?.close()
+        activeThumbnail = CaptureThumbnailController(
+            image: poster,
+            scaleFactor: 1,
+            message: message,
+            savedURL: url,
+            onEdit: nil,
+            onPin: nil,
+            onOpen: { _ = NSWorkspace.shared.open(url) },
+            onRevealOrSave: { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        )
+    }
+
     private func openEditor(rawImage: CGImage, annotations: [AnnotationItem], scaleFactor: CGFloat) {
         activeReEditWindow?.close()
         historyWindow?.orderOut(nil)
@@ -947,6 +1042,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         recordMode: recordMode,
                         scrollMode: scrollMode,
                         beautifyMode: beautifyMode,
+                        onBeautifyChoice: { [weak self] frame, preset in
+                            guard let self else { return }
+                            self.configStore.config.beautify_frame_style = frame
+                            self.configStore.config.beautify_preset = preset
+                        },
                         onSelectionStarted: { [weak self] activeID in
                             guard let self else { return }
                             for other in self.activeOverlays where other.displayID != activeID {
@@ -1094,12 +1194,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func presentOCR(for cgImage: CGImage) {
+    /// - Parameter recordsToHistory: false when the image is already in history (a pin's image).
+    private func presentOCR(for cgImage: CGImage, recordsToHistory: Bool = true) {
         activeOCRWindow?.close()
         configStore.statusMessage = L10n.t("正在识别文字…", "Recognizing text…")
-        activeOCRWindow = OCRResultWindowController(cgImage: cgImage) { [weak self] in
+        activeOCRWindow = OCRResultWindowController(
+            cgImage: cgImage,
+            onRecognized: recordsToHistory ? { [weak self] text in
+                self?.recordOCRToHistory(image: cgImage, text: text)
+            } : nil
+        ) { [weak self] in
             self?.activeOCRWindow = nil
         }
+    }
+
+    /// Keeps the image text was read from, with the text as its note so a search finds it.
+    private func recordOCRToHistory(image: CGImage, text: String) {
+        let oneLine = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !oneLine.isEmpty, configStore.config.history_enabled else { return }
+        historyStore.record(
+            image: image,
+            scaleFactor: NSScreen.main?.backingScaleFactor ?? 2,
+            actionKind: .ocr,
+            note: String(oneLine.prefix(500)),
+            maxItems: configStore.config.history_max_items
+        )
     }
 
     private func startRecordSession(selectionTopLeft: CGRect, displayID: CGDirectDisplayID, scaleFactor: CGFloat) {
@@ -1127,10 +1250,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             switch outcome {
             case let .saved(url):
-                self.confirmSaved(url, message: L10n.t(
+                let message = L10n.t(
                     "录屏已保存：\(url.lastPathComponent)",
                     "Recording saved: \(url.lastPathComponent)"
-                ))
+                )
+                self.configStore.statusMessage = message
+                if self.configStore.config.reveal_after_save {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+                guard self.configStore.config.show_action_feedback else { break }
+                Task { @MainActor [weak self] in
+                    let poster = await RecordingPoster.image(for: url)
+                    guard let self else { return }
+                    if let poster {
+                        self.showRecordingThumbnail(poster, url: url, message: message)
+                    } else {
+                        self.showFeedback(message)
+                    }
+                }
             case .cancelled:
                 self.configStore.statusMessage = L10n.t("已取消录屏", "Recording cancelled")
             case .failed:
@@ -1394,6 +1531,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             },
             onCopied: { [weak self] in
                 self?.showFeedback(L10n.t("已复制贴图", "Copied pin"))
+            },
+            onRecognizeText: { [weak self] image in
+                self?.presentOCR(for: image, recordsToHistory: false)
+            },
+            onEditInEditor: { [weak self] image, annotations, scaleFactor in
+                self?.openEditor(rawImage: image, annotations: annotations, scaleFactor: scaleFactor)
+            },
+            onCloseAll: { [weak self] in
+                self?.closeAllPins()
             }
         ) { [weak self] closedID in
             self?.pins.removeValue(forKey: closedID)

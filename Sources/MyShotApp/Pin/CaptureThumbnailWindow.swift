@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
 import ImageIO
 import SwiftUI
@@ -32,7 +33,9 @@ private struct CaptureThumbnailView: View {
     let message: String
     let isSaved: Bool
     let onEdit: (() -> Void)?
-    let onPin: () -> Void
+    let onPin: (() -> Void)?
+    /// Opens the saved file in its default app; set for recordings, which are played rather than edited.
+    let onOpen: (() -> Void)?
     let onRevealOrSave: () -> Void
     let onClose: () -> Void
     let dragItem: () -> NSItemProvider
@@ -50,13 +53,20 @@ private struct CaptureThumbnailView: View {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .stroke(Color.primary.opacity(0.14), lineWidth: 1)
                 )
+                .overlay {
+                    if onOpen != nil {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 30))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(Color.white, Color.black.opacity(0.45))
+                            .accessibilityHidden(true)
+                    }
+                }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
-                .onTapGesture { (onEdit ?? onPin)() }
+                .onTapGesture { (onOpen ?? onEdit ?? onPin)?() }
                 .onDrag(dragItem)
-                .help(onEdit == nil
-                      ? L10n.t("点击贴图，或拖到其他应用", "Click to pin, or drag into another app")
-                      : L10n.t("点击编辑，或拖到其他应用", "Click to edit, or drag into another app"))
+                .help(primaryHelp)
                 .overlay(alignment: .topLeading) {
                     Button(action: onClose) {
                         Image(systemName: "xmark.circle.fill")
@@ -77,10 +87,15 @@ private struct CaptureThumbnailView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 6)
+                if let onOpen {
+                    actionButton("play.fill", L10n.t("播放", "Play"), action: onOpen)
+                }
                 if let onEdit {
                     actionButton("pencil", L10n.t("编辑", "Edit"), action: onEdit)
                 }
-                actionButton("pin", L10n.t("贴图", "Pin"), action: onPin)
+                if let onPin {
+                    actionButton("pin", L10n.t("贴图", "Pin"), action: onPin)
+                }
                 actionButton(
                     isSaved ? "folder" : "square.and.arrow.down",
                     isSaved ? L10n.t("在访达中显示", "Show in Finder") : L10n.t("保存", "Save"),
@@ -95,6 +110,12 @@ private struct CaptureThumbnailView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.primary.opacity(0.12), lineWidth: 1)
         )
+    }
+
+    private var primaryHelp: String {
+        if onOpen != nil { return L10n.t("点击播放，或拖到其他应用", "Click to play, or drag into another app") }
+        if onEdit != nil { return L10n.t("点击编辑，或拖到其他应用", "Click to edit, or drag into another app") }
+        return L10n.t("点击贴图，或拖到其他应用", "Click to pin, or drag into another app")
     }
 
     private func actionButton(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
@@ -161,7 +182,8 @@ final class CaptureThumbnailController {
         message: String,
         savedURL: URL?,
         onEdit: (() -> Void)?,
-        onPin: @escaping () -> Void,
+        onPin: (() -> Void)?,
+        onOpen: (() -> Void)? = nil,
         onRevealOrSave: @escaping () -> Void
     ) {
         let sf = max(1, scaleFactor)
@@ -196,9 +218,17 @@ final class CaptureThumbnailController {
                     edit()
                 }
             },
-            onPin: { [weak self] in
-                self?.close()
-                onPin()
+            onPin: onPin.map { pin -> () -> Void in
+                { [weak self] in
+                    self?.close()
+                    pin()
+                }
+            },
+            onOpen: onOpen.map { open -> () -> Void in
+                { [weak self] in
+                    self?.close()
+                    open()
+                }
             },
             onRevealOrSave: { [weak self] in
                 self?.close()
@@ -278,5 +308,19 @@ final class CaptureThumbnailController {
         }
         CGImageDestinationAddImage(dest, image, nil)
         return CGImageDestinationFinalize(dest) ? url : nil
+    }
+}
+
+/// A still for the thumbnail of a finished recording: the first frame of a GIF, or of a video.
+enum RecordingPoster {
+    static func image(for url: URL) async -> CGImage? {
+        if url.pathExtension.lowercased() == "gif" {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 800, height: 800)
+        return try? await generator.image(at: .zero).image
     }
 }

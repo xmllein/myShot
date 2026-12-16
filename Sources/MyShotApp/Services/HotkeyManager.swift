@@ -10,6 +10,8 @@ enum HotkeyAction: UInt32, CaseIterable {
     case captureOCR = 6
     case captureRecord = 7
     case openHistory = 8
+    case scrollCapture = 9
+    case frameClipboard = 10
 }
 
 final class HotkeyManager {
@@ -42,6 +44,8 @@ final class HotkeyManager {
         var failed: Set<HotkeyAction> = []
         for action in HotkeyAction.allCases {
             let spec = config[action]
+            // No hotkey set (cleared by the user, or one of the actions that has none by default).
+            if spec.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             guard let parsed = HotkeyManager.parse(spec) ?? HotkeyManager.parse(defaults[action]) else {
                 failed.insert(action)
                 continue

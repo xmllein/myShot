@@ -13,6 +13,7 @@ struct AnnotationStyleMemory {
     var textBold: Bool
     var textBackground: Bool
     var curvedArrow: Bool
+    var roundedRect: Bool
 
     static var lastUsed: AnnotationStyleMemory?
 
@@ -20,6 +21,8 @@ struct AnnotationStyleMemory {
     static let strokeWidthRange: ClosedRange<Float> = 1...16
     static let fontSizeRange: ClosedRange<Float> = 12...72
     static let mosaicBlockSizeRange: ClosedRange<UInt32> = 4...30
+    /// Corner radius, in points, of a rectangle drawn with "Rounded" on.
+    static let roundedRectRadius: Float = 10
 }
 
 final class OverlayToolbarState: ObservableObject {
@@ -98,6 +101,18 @@ final class OverlayToolbarState: ObservableObject {
             if !isSyncingSelection { onStyleChange?() }
         }
     }
+    @Published var roundedRect: Bool = false {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    /// Device frame and backdrop used when "Beautify" is on; changed from the beautify bar.
+    @Published var frameStyle: DeviceFrameStyle = .macBookPro14 {
+        didSet { if oldValue != frameStyle { onBeautifyChange?() } }
+    }
+    @Published var beautifyPreset: BeautifyPreset = .ocean {
+        didSet { if oldValue != beautifyPreset { onBeautifyChange?() } }
+    }
     @Published var canUndo: Bool = false
     @Published var canRedo: Bool = false
     @Published var beautifyEnabled: Bool = false
@@ -138,6 +153,7 @@ final class OverlayToolbarState: ObservableObject {
     var onLayoutChange: (() -> Void)?
     var onTextStyleChange: (() -> Void)?
     var onStyleChange: (() -> Void)?
+    var onBeautifyChange: (() -> Void)?
 
     func remember(strokeWidthDefault: Float) {
         AnnotationStyleMemory.lastUsed = AnnotationStyleMemory(
@@ -149,7 +165,8 @@ final class OverlayToolbarState: ObservableObject {
             mosaicMode: mosaicMode,
             textBold: textBold,
             textBackground: textBackground,
-            curvedArrow: curvedArrow
+            curvedArrow: curvedArrow,
+            roundedRect: roundedRect
         )
     }
 
@@ -169,6 +186,12 @@ final class OverlayToolbarState: ObservableObject {
         textBold = memory.textBold
         textBackground = memory.textBackground
         curvedArrow = memory.curvedArrow
+        roundedRect = memory.roundedRect
+    }
+
+    /// The selected color is one the user mixed, not one of the palette's.
+    var isCustomColor: Bool {
+        !FfiRgbaColor.annotationPalette.contains(selectedColor)
     }
 
     var effectiveSubPanelTool: AnnotationToolKind {
@@ -189,6 +212,7 @@ struct OverlayToolbarView: View {
     let onRedo: () -> Void
     let onDeleteSelected: () -> Void
     let onSmartRedact: () -> Void
+    let onPickCustomColor: () -> Void
     let onCopyBarcode: (DetectedBarcode) -> Void
     let onOpenBarcodeURL: (URL) -> Void
     let onStartScrollCapture: () -> Void
@@ -219,6 +243,8 @@ struct OverlayToolbarView: View {
     private let paletteRow1 = Array(FfiRgbaColor.annotationPalette.prefix(5))
     private let paletteRow2 = Array(FfiRgbaColor.annotationPalette.dropFirst(5))
     private let textSizePresets: [Float] = [14, 20, 28, 40]
+    /// Width of the labels in front of the sub-panel sliders, so the sliders line up.
+    private let sliderLabelWidth: CGFloat = 50
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -248,12 +274,18 @@ struct OverlayToolbarView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
+            if state.beautifyEnabled {
+                beautifyBar
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             if state.showsSubPanel {
                 contextualSubPanel
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .animation(.easeOut(duration: 0.14), value: state.showsSubPanel)
+        .animation(.easeOut(duration: 0.14), value: state.beautifyEnabled)
         .animation(.easeOut(duration: 0.14), value: state.detectedBarcodes)
         .animation(.easeOut(duration: 0.14), value: state.statusToast)
     }
@@ -362,6 +394,19 @@ struct OverlayToolbarView: View {
 
     private var primaryBar: some View {
         HStack(spacing: 6) {
+            // Cancel sits at the far end from Copy, so a slightly missed click on Copy never
+            // throws the capture away.
+            ToolbarIconButton(
+                symbol: "xmark",
+                isSelected: false,
+                activeColor: Color.accentColor,
+                disabled: false,
+                help: L10n.t("取消 (Esc)", "Cancel (Esc)"),
+                action: onCancel
+            )
+
+            barDivider
+
             // Annotation tools
             HStack(spacing: 2) {
                 ForEach(tools, id: \.0) { kind, symbol, tooltip, key in
@@ -404,7 +449,7 @@ struct OverlayToolbarView: View {
                     isSelected: state.beautifyEnabled,
                     activeColor: Color.indigo,
                     disabled: false,
-                    help: L10n.t("带壳 / 渐变美化开关", "Toggle Device Frame / Beautify")
+                    help: L10n.t("美化：加设备外壳和背景", "Beautify: Device Frame & Background")
                 ) {
                     state.beautifyEnabled.toggle()
                 }
@@ -464,14 +509,6 @@ struct OverlayToolbarView: View {
                     help: L10n.t("保存文件 (Space / ⌘S)", "Save Image (Space / ⌘S)"),
                     action: onSave
                 )
-                ToolbarIconButton(
-                    symbol: "xmark",
-                    isSelected: false,
-                    activeColor: Color.accentColor,
-                    disabled: false,
-                    help: L10n.t("取消 (Esc)", "Cancel (Esc)"),
-                    action: onCancel
-                )
 
                 Button(action: onCopy) {
                     HStack(spacing: 4) {
@@ -516,7 +553,7 @@ struct OverlayToolbarView: View {
                         Text(L10n.t("字号", "Size"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: 44, alignment: .leading)
+                            .frame(width: sliderLabelWidth, alignment: .leading)
                         Slider(
                             value: Binding(
                                 get: { Double(state.fontSize) },
@@ -534,10 +571,10 @@ struct OverlayToolbarView: View {
 
                     // Quick font size presets
                     HStack(spacing: 4) {
-                        Text(L10n.t("预设", "Quick"))
+                        Text(L10n.t("预设", "Presets"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.white.opacity(0.6))
-                            .frame(width: 44, alignment: .leading)
+                            .frame(width: sliderLabelWidth, alignment: .leading)
                         ForEach(textSizePresets, id: \.self) { preset in
                             let isCurrent = Int(state.fontSize.rounded()) == Int(preset)
                             Button {
@@ -561,7 +598,7 @@ struct OverlayToolbarView: View {
                         Text(L10n.t("大小", "Size"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: 46, alignment: .leading)
+                            .frame(width: sliderLabelWidth, alignment: .leading)
                         Slider(
                             value: Binding(
                                 get: { Double(state.mosaicBlockSize) },
@@ -582,7 +619,7 @@ struct OverlayToolbarView: View {
                         Text(L10n.t("不透明度", "Opacity"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: 46, alignment: .leading)
+                            .frame(width: sliderLabelWidth, alignment: .leading)
                         Slider(
                             value: Binding(
                                 get: { Double(state.mosaicOpacity) },
@@ -603,7 +640,7 @@ struct OverlayToolbarView: View {
                         Text(L10n.t("大小", "Size"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: 46, alignment: .leading)
+                            .frame(width: sliderLabelWidth, alignment: .leading)
                         Slider(
                             value: Binding(
                                 get: { Double(state.strokeWidth) },
@@ -624,7 +661,7 @@ struct OverlayToolbarView: View {
                         Text(L10n.t("不透明度", "Opacity"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: 46, alignment: .leading)
+                            .frame(width: sliderLabelWidth, alignment: .leading)
                         Slider(
                             value: Binding(
                                 get: { Double(state.opacity) },
@@ -646,9 +683,15 @@ struct OverlayToolbarView: View {
             if tool != .mosaic {
                 barDivider
 
-                VStack(spacing: 2) {
-                    colorRow(paletteRow1)
-                    colorRow(paletteRow2)
+                HStack(spacing: 4) {
+                    VStack(spacing: 2) {
+                        colorRow(paletteRow1)
+                        colorRow(paletteRow2)
+                    }
+                    CustomColorButton(
+                        color: state.isCustomColor ? state.selectedColor : nil,
+                        action: onPickCustomColor
+                    )
                 }
             }
 
@@ -674,25 +717,6 @@ struct OverlayToolbarView: View {
                     }
                 }
 
-                barDivider
-
-                Button(action: onSmartRedact) {
-                    HStack(spacing: 5) {
-                        Image(systemName: state.isSmartRedacting ? "hourglass" : "wand.and.stars")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text(state.isSmartRedacting
-                             ? L10n.t("识别中…", "Scanning…")
-                             : L10n.t("一键智能打码", "Smart Redact"))
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(Color.cyan.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.cyan.opacity(0.5), lineWidth: 0.8))
-                    .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .disabled(state.isSmartRedacting)
             } else if tool == .arrow {
                 barDivider
 
@@ -702,6 +726,16 @@ struct OverlayToolbarView: View {
                     isRadio: false
                 ) {
                     state.curvedArrow.toggle()
+                }
+            } else if tool == .rect {
+                barDivider
+
+                SubPanelOptionButton(
+                    title: L10n.t("圆角", "Rounded"),
+                    isSelected: state.roundedRect,
+                    isRadio: false
+                ) {
+                    state.roundedRect.toggle()
                 }
             } else if tool == .text {
                 barDivider
@@ -716,7 +750,7 @@ struct OverlayToolbarView: View {
                     }
 
                     SubPanelOptionButton(
-                        title: L10n.t("文本底色", "Pill BG"),
+                        title: L10n.t("文字底色", "Background"),
                         isSelected: state.textBackground,
                         isRadio: false
                     ) {
@@ -746,6 +780,87 @@ struct OverlayToolbarView: View {
                 .stroke(Color.white.opacity(0.15), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.34), radius: 12, y: 5)
+    }
+
+    // MARK: - Beautify Bar (frame and backdrop, shown while Beautify is on)
+
+    private var beautifyBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.indigo.opacity(0.95))
+                .accessibilityHidden(true)
+
+            HStack(spacing: 3) {
+                ForEach(DeviceFrameStyle.allCases) { style in
+                    let selected = state.frameStyle == style
+                    Button {
+                        state.frameStyle = style
+                    } label: {
+                        DeviceMockupThumbnail(style: style)
+                            .scaleEffect(0.4)
+                            .frame(width: 42, height: 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(selected ? Color.white.opacity(0.22) : Color.white.opacity(0.06))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .iconHelp(style.displayName)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+
+            barDivider
+
+            HStack(spacing: 4) {
+                ForEach(BeautifyPreset.allCases) { preset in
+                    let selected = state.beautifyPreset == preset
+                    Button {
+                        state.beautifyPreset = preset
+                    } label: {
+                        Group {
+                            if preset.isTransparent {
+                                Circle()
+                                    .fill(Color.white.opacity(0.12))
+                                    .overlay(
+                                        Image(systemName: "circle.slash")
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(.white.opacity(0.75))
+                                    )
+                            } else {
+                                Circle()
+                                    .fill(LinearGradient(colors: preset.swiftUIColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                            }
+                        }
+                        .frame(width: 17, height: 17)
+                        .overlay(
+                            Circle()
+                                .stroke(Color.white, lineWidth: selected ? 2 : 0.6)
+                                .padding(selected ? -2.2 : 0)
+                        )
+                        .frame(width: 22, height: 22)
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .iconHelp(preset.displayName)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.indigo.opacity(0.5), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
     }
 
     private func colorRow(_ colors: [FfiRgbaColor]) -> some View {
@@ -862,6 +977,44 @@ private struct ColorSwatchButton: View {
         .help(name)
         .accessibilityLabel(name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Opens the system color panel. Shows the mixed color once one is in use, a color wheel before.
+private struct CustomColorButton: View {
+    let color: FfiRgbaColor?
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(isHovered ? Color.white.opacity(0.14) : Color.clear)
+                    .frame(width: 26, height: 26)
+                if let color {
+                    Circle()
+                        .fill(Color(nsColor: color.nsColor))
+                        .frame(width: 16, height: 16)
+                        .overlay(Circle().stroke(Color.white, lineWidth: 2).padding(-2.2))
+                } else {
+                    Circle()
+                        .fill(AngularGradient(
+                            colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
+                            center: .center
+                        ))
+                        .frame(width: 16, height: 16)
+                        .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 0.7))
+                }
+            }
+            .frame(width: 26, height: 26)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .iconHelp(L10n.t("自定义颜色…", "Custom Color…"))
+        .accessibilityAddTraits(color != nil ? .isSelected : [])
     }
 }
 

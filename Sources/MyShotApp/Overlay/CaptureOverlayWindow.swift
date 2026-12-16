@@ -70,6 +70,7 @@ final class CaptureOverlayController {
         scrollMode: Bool = false,
         beautifyMode: Bool = false,
         editOnlyMode: Bool = false,
+        onBeautifyChoice: ((DeviceFrameStyle, BeautifyPreset) -> Void)? = nil,
         onSelectionStarted: @escaping (CGDirectDisplayID) -> Void,
         onFinish: @escaping (CaptureOverlayResult) -> Void
     ) {
@@ -104,6 +105,7 @@ final class CaptureOverlayController {
             scrollMode: scrollMode,
             beautifyMode: beautifyMode,
             editOnlyMode: editOnlyMode,
+            onBeautifyChoice: onBeautifyChoice,
             onSelectionStarted: onSelectionStarted
         ) { result in
             onFinish(result)
@@ -129,7 +131,38 @@ final class CaptureOverlayController {
     var hasSelection: Bool { canvasView.hasSelection }
 
     func close() {
+        canvasView.dismissColorPanel()
         panel.orderOut(nil)
+    }
+}
+
+/// The "drag to select…" line is for learning: it shows during a user's first captures only.
+enum OverlayHint {
+    static let maxSessions = 12
+    private static let countKey = "overlaySelectionHintSessions"
+    private static var lastCountedAt: Date?
+
+    /// Counts one capture session (each display's overlay asks, so calls close together count once).
+    static func shouldShow(defaults: UserDefaults = .standard, now: Date = Date()) -> Bool {
+        let count = defaults.integer(forKey: countKey)
+        guard count < maxSessions else { return false }
+        if let last = lastCountedAt, abs(now.timeIntervalSince(last)) < 2 {
+            return true
+        }
+        lastCountedAt = now
+        defaults.set(count + 1, forKey: countKey)
+        return true
+    }
+}
+
+/// Receives the system color panel's changes for the capture overlay.
+private final class ColorPanelTarget: NSObject {
+    var onChange: ((FfiRgbaColor) -> Void)?
+
+    @objc func colorChanged(_ sender: NSColorPanel) {
+        guard let rgb = sender.color.usingColorSpace(.sRGB) else { return }
+        func byte(_ v: CGFloat) -> UInt8 { UInt8((min(1, max(0, v)) * 255).rounded()) }
+        onChange?(FfiRgbaColor(r: byte(rgb.redComponent), g: byte(rgb.greenComponent), b: byte(rgb.blueComponent), a: 255))
     }
 }
 
@@ -164,7 +197,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private let capture: DisplayCaptureResult
     private let windows: [DetectedWindow]
-    private let config: AppConfigModel
+    /// Mutable only for the beautify frame and backdrop picked in the overlay.
+    private var config: AppConfigModel
+    private let onBeautifyChoice: ((DeviceFrameStyle, BeautifyPreset) -> Void)?
+    private let colorPanelTarget = ColorPanelTarget()
+    private var ownsColorPanel = false
+    private let showsSelectionHint: Bool
     private let ocrMode: Bool
     private let recordMode: Bool
     /// Started from "Scrolling Capture" in the menu: the first selection goes straight to scroll capture.
@@ -244,10 +282,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         scrollMode: Bool = false,
         beautifyMode: Bool = false,
         editOnlyMode: Bool = false,
+        onBeautifyChoice: ((DeviceFrameStyle, BeautifyPreset) -> Void)? = nil,
         onSelectionStarted: @escaping (CGDirectDisplayID) -> Void,
         onFinish: @escaping (CaptureOverlayResult) -> Void
     ) {
         self.capture = capture
+        self.onBeautifyChoice = onBeautifyChoice
+        self.showsSelectionHint = initialSelection == nil && !editOnlyMode && OverlayHint.shouldShow()
         self.windows = windows
         self.config = config
         self.ocrMode = ocrMode
@@ -261,6 +302,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         toolbarState.restoreRemembered(strokeWidthDefault: config.default_stroke_width)
         toolbarState.beautifyEnabled = beautifyMode || config.beautify_enabled
+        toolbarState.frameStyle = config.beautify_frame_style
+        toolbarState.beautifyPreset = config.beautify_preset
         toolbarState.editOnlyMode = editOnlyMode
         if let initSel = initialSelection {
             let clipped = initSel.intersection(bounds)
@@ -355,12 +398,23 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.onStyleChange = { [weak self] in
             self?.applyToolbarStyleToSelectedAnnotation()
         }
+        toolbarState.onBeautifyChange = { [weak self] in
+            guard let self else { return }
+            self.config.beautify_frame_style = self.toolbarState.frameStyle
+            self.config.beautify_preset = self.toolbarState.beautifyPreset
+            // Remembered like a Preferences change, so the next capture starts with this choice.
+            self.onBeautifyChoice?(self.toolbarState.frameStyle, self.toolbarState.beautifyPreset)
+        }
+        colorPanelTarget.onChange = { [weak self] color in
+            self?.toolbarState.selectedColor = color
+        }
         let view = OverlayToolbarView(
             state: toolbarState,
             onUndo: { [weak self] in self?.performUndo() },
             onRedo: { [weak self] in self?.performRedo() },
             onDeleteSelected: { [weak self] in self?.deleteSelectedAnnotation() },
             onSmartRedact: { [weak self] in self?.performSmartRedact() },
+            onPickCustomColor: { [weak self] in self?.showColorPanel() },
             onCopyBarcode: { [weak self] barcode in
                 guard let self else { return }
                 ClipboardService.copyText(barcode.payload)
@@ -381,6 +435,30 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         host.isHidden = true
         addSubview(host)
         self.toolbarHost = host
+    }
+
+    /// The system color panel, raised above the overlay (which sits at screen-saver level) so it
+    /// is not hidden behind the capture. Put back at its usual level when the overlay closes.
+    private func showColorPanel() {
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.color = toolbarState.selectedColor.nsColor
+        panel.setTarget(colorPanelTarget)
+        panel.setAction(#selector(ColorPanelTarget.colorChanged(_:)))
+        panel.level = NSWindow.Level(rawValue: (window?.level ?? .screenSaver).rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.orderFrontRegardless()
+        ownsColorPanel = true
+    }
+
+    func dismissColorPanel() {
+        guard ownsColorPanel, NSColorPanel.sharedColorPanelExists else { return }
+        ownsColorPanel = false
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)
+        panel.setAction(nil)
+        panel.orderOut(nil)
+        panel.level = .floating
     }
 
     private func multiWindowUnionRect() -> CGRect? {
@@ -699,8 +777,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.isSyncingSelection = true
         defer { toolbarState.isSyncingSelection = false }
         switch annotations[idx] {
-        case let .rect(_, style, _),
-             let .ellipse(_, style),
+        case let .rect(_, style, cornerRadius):
+            toolbarState.selectedColor = style.color
+            toolbarState.strokeWidth = style.stroke_width
+            toolbarState.opacity = style.opacity
+            toolbarState.roundedRect = cornerRadius > 0.5
+        case let .ellipse(_, style),
              let .freehand(_, style):
             toolbarState.selectedColor = style.color
             toolbarState.strokeWidth = style.stroke_width
@@ -749,8 +831,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
         let style = currentStyle()
         switch annotations[idx] {
-        case let .rect(rect, _, cr):
-            annotations[idx] = .rect(rect: rect, style: style, corner_radius: cr)
+        case let .rect(rect, _, _):
+            annotations[idx] = .rect(rect: rect, style: style, corner_radius: currentRectCornerRadius)
         case let .ellipse(rect, _):
             annotations[idx] = .ellipse(rect: rect, style: style)
         case let .arrow(start, end, _):
@@ -1549,7 +1631,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             var newItem: AnnotationItem?
             switch toolbarState.activeTool {
             case .rect where r.width >= 2 && r.height >= 2:
-                newItem = .rect(rect: rectFfi, style: style, corner_radius: 0)
+                newItem = .rect(rect: rectFfi, style: style, corner_radius: currentRectCornerRadius)
             case .ellipse where r.width >= 2 && r.height >= 2:
                 newItem = .ellipse(rect: rectFfi, style: style)
             case .arrow where hypot(dragCurrent.x - dragStart.x, dragCurrent.y - dragStart.y) >= 3:
@@ -1782,6 +1864,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if !editOnlyMode {
                 drawDimensionBadge(sel: sel)
             }
+
+            // While a selection edge is being placed, the loupe stays up for pixel-exact edges.
+            if config.show_magnifier, isPlacingSelectionEdge, let pos = pointerPos {
+                drawMagnifierLoupe(ctx: ctx, pos: pos, showsColorKeys: false)
+            }
         } else if !selectedWindows.isEmpty {
             // Multi-window Shift-select mode: dim background, punch out all selected windows with numbered badges
             ctx.setFillColor(scrimColor.cgColor)
@@ -1844,10 +1931,49 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     ctx.strokePath()
                 }
                 if config.show_magnifier {
-                    drawMagnifierLoupe(ctx: ctx, pos: pos)
+                    drawMagnifierLoupe(ctx: ctx, pos: pos, showsColorKeys: true)
                 }
             }
+            if showsSelectionHint, dragMode == .none, let pos = pointerPos {
+                drawSelectionHint(near: pos)
+            }
         }
+    }
+
+    /// Creating the selection or dragging one of its edges or corners (not moving it whole).
+    private var isPlacingSelectionEdge: Bool {
+        switch dragMode {
+        case .creatingSelection, .resizeN, .resizeS, .resizeW, .resizeE, .resizeNW, .resizeNE, .resizeSW, .resizeSE:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// One line at the bottom of the screen the pointer is on, listing what can be done before a
+    /// selection exists. Shown for a user's first captures only (see `OverlayHint`).
+    private func drawSelectionHint(near pos: CGPoint) {
+        let text = L10n.t(
+            "拖拽框选 · 单击选窗口 · ⇧ 单击多选 · H 复制色值 · Esc 退出",
+            "Drag to select · Click a window · ⇧-click for several · H copies the color · Esc quits"
+        )
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
+            .foregroundColor: NSColor.white
+        ]
+        let size = (text as NSString).size(withAttributes: attrs)
+        let pill = CGRect(
+            x: (bounds.width - size.width) * 0.5 - 14,
+            y: bounds.height - size.height - 16 - 48,
+            width: size.width + 28,
+            height: size.height + 16
+        )
+        // Out of the way when the pointer is right on it.
+        guard !pill.insetBy(dx: -20, dy: -20).contains(pos) else { return }
+        let path = NSBezierPath(roundedRect: pill, xRadius: pill.height * 0.5, yRadius: pill.height * 0.5)
+        NSColor(white: 0.08, alpha: 0.82).setFill()
+        path.fill()
+        (text as NSString).draw(at: CGPoint(x: pill.minX + 14, y: pill.minY + 8), withAttributes: attrs)
     }
 
     private func drawFourQuadrantScrim(ctx: CGContext, cutout: CGRect, color: NSColor) {
@@ -1908,7 +2034,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         (text as NSString).draw(at: CGPoint(x: rect.minX + 7, y: rect.minY + 3), withAttributes: attrs)
     }
 
-    private func drawMagnifierLoupe(ctx: CGContext, pos: CGPoint) {
+    private func drawMagnifierLoupe(ctx: CGContext, pos: CGPoint, showsColorKeys: Bool) {
         let loupeW: CGFloat = 140
         let headerH: CGFloat = 20
         let previewH: CGFloat = 84
@@ -1981,7 +2107,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let rgbSz = (rgbText as NSString).size(withAttributes: fAttrs)
         (rgbText as NSString).draw(at: CGPoint(x: card.maxX - 6 - rgbSz.width, y: fTop), withAttributes: fAttrs)
 
-        let hexText = String(format: "#%02X%02X%02X [H/R]", rgb.0, rgb.1, rgb.2)
+        // H copies #HEX, ⇧H copies HEX without #, R copies rgb().
+        let hexText = String(format: "#%02X%02X%02X", rgb.0, rgb.1, rgb.2) + (showsColorKeys ? "  H ⇧H R" : "")
         let hexAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .medium),
             .foregroundColor: NSColor(red: 0.51, green: 0.76, blue: 1.0, alpha: 1.0)
@@ -2003,10 +2130,18 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func drawAnnotation(ctx: CGContext, item: AnnotationItem) {
         switch item {
-        case let .rect(r, style, _):
+        case let .rect(r, style, cornerRadius):
             ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
             ctx.setLineWidth(CGFloat(style.stroke_width))
-            ctx.stroke(CGRect(x: CGFloat(r.min.x), y: CGFloat(r.min.y), width: CGFloat(r.max.x - r.min.x), height: CGFloat(r.max.y - r.min.y)))
+            let box = CGRect(x: CGFloat(r.min.x), y: CGFloat(r.min.y), width: CGFloat(r.max.x - r.min.x), height: CGFloat(r.max.y - r.min.y)).standardized
+            if cornerRadius > 0.5 {
+                // Same rule as the export engine, so what is drawn here is what gets copied.
+                let cr = max(0, min(CGFloat(cornerRadius), min(box.width, box.height) * 0.5))
+                ctx.addPath(CGPath(roundedRect: box, cornerWidth: cr, cornerHeight: cr, transform: nil))
+                ctx.strokePath()
+            } else {
+                ctx.stroke(box)
+            }
         case let .ellipse(r, style):
             ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
             ctx.setLineWidth(CGFloat(style.stroke_width))
@@ -2072,7 +2207,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         )
         let style = currentStyle()
         switch toolbarState.activeTool {
-        case .rect: drawAnnotation(ctx: ctx, item: .rect(rect: ffiRect, style: style, corner_radius: 0))
+        case .rect: drawAnnotation(ctx: ctx, item: .rect(rect: ffiRect, style: style, corner_radius: currentRectCornerRadius))
         case .ellipse: drawAnnotation(ctx: ctx, item: .ellipse(rect: ffiRect, style: style))
         case .arrow:
             drawAnnotation(ctx: ctx, item: .arrow(
@@ -2234,6 +2369,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     // MARK: - Helpers
+
+    private var currentRectCornerRadius: Float {
+        toolbarState.roundedRect ? AnnotationStyleMemory.roundedRectRadius : 0
+    }
 
     private func currentStyle() -> FfiAnnotationStyle {
         FfiAnnotationStyle(

@@ -14,6 +14,14 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    private static let lastViewedKey = "preferencesLastCategory"
+
+    /// The Preferences page last looked at, so the window reopens where the user left it.
+    static var lastViewed: PrefCategory {
+        get { UserDefaults.standard.string(forKey: lastViewedKey).flatMap(PrefCategory.init(rawValue:)) ?? .quickStart }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: lastViewedKey) }
+    }
+
     /// The page named by `myshot://preferences?tab=…`: a case name or a common alias, any case.
     static func fromAutomationTab(_ raw: String) -> PrefCategory? {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -111,7 +119,11 @@ struct PreferencesView: View {
     /// History has one home, its own window; Preferences links to it instead of embedding a second copy.
     let onOpenHistory: () -> Void
 
-    @State private var selectedCategory: PrefCategory = .quickStart
+    /// Opens on the page last looked at; Quick Start only the first time.
+    @State private var selectedCategory: PrefCategory = PrefCategory.lastViewed
+    /// A short confirmation of something done on these pages ("Applied preset …"); clears itself.
+    @State private var notice: String?
+    @State private var noticeToken = UUID()
     @State private var showResetConfirm: Bool = false
     @State private var newWatermarkPresetName: String = ""
     @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
@@ -120,6 +132,11 @@ struct PreferencesView: View {
 
     private var en: Bool { store.isEnglish }
     private var captureKey: String { HotkeyDisplay.symbols(store.config.hotkeys.capture_area) }
+
+    private func showNotice(_ text: String) {
+        notice = text
+        noticeToken = UUID()
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -164,22 +181,40 @@ struct PreferencesView: View {
 
                 // Subtle bottom status bar
                 HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(store.hasScreenPermission ? Color.green : Color.orange)
-                            .frame(width: 7, height: 7)
-                        Text(store.statusMessage)
+                    if let notice {
+                        Label(notice, systemImage: "checkmark.circle.fill")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
+                            .transition(.opacity)
+                    } else {
+                        // What the user needs to know here is whether capturing works, not what
+                        // the last capture did (that is confirmed where it happens).
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(store.hasScreenPermission ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(store.hasScreenPermission
+                                 ? L10n.t("已获得屏幕录制权限", "Screen Recording allowed", isEnglish: en)
+                                 : L10n.t("还没有屏幕录制权限，无法截图", "No Screen Recording permission — captures won’t work", isEnglish: en))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if !store.hasScreenPermission {
+                                Button(L10n.t("去允许", "Allow…", isEnglish: en)) { onOpenScreenPermission() }
+                                    .controlSize(.small)
+                            }
+                        }
                     }
                     Spacer()
                     Button {
                         onTriggerCapture()
                     } label: {
                         Label(
-                            L10n.t("截图 (\(captureKey))", "Capture (\(captureKey))", isEnglish: en),
+                            captureKey.isEmpty
+                                ? L10n.t("截图", "Capture", isEnglish: en)
+                                : L10n.t("截图 (\(captureKey))", "Capture (\(captureKey))", isEnglish: en),
                             systemImage: "viewfinder"
                         )
                     }
@@ -192,6 +227,13 @@ struct PreferencesView: View {
             }
         }
         .frame(minWidth: 780, minHeight: 540)
+        .onChange(of: selectedCategory) { PrefCategory.lastViewed = $0 }
+        .task(id: noticeToken) {
+            guard notice != nil else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { notice = nil }
+        }
         // `myshot://preferences?tab=…` asks for a page; it is shown and the request cleared.
         .onReceive(store.$requestedPreferencesCategory) { requested in
             guard let requested else { return }
@@ -205,6 +247,7 @@ struct PreferencesView: View {
             Button(L10n.t("取消", "Cancel", isEnglish: en), role: .cancel) {}
             Button(L10n.t("恢复默认", "Restore Defaults", isEnglish: en), role: .destructive) {
                 store.resetDefaults()
+                showNotice(L10n.t("已恢复默认设置", "Defaults restored", isEnglish: en))
             }
         } message: {
             Text(L10n.t(
@@ -452,8 +495,14 @@ struct PreferencesView: View {
                         Button(L10n.t("打开", "Open", isEnglish: en)) { onOpenHistory() }
                             .controlSize(.small)
                     }
-                    captureTableRow(L10n.t("长截图", "Scrolling Capture", isEnglish: en), key: L10n.t("框选后按 S", "S after selecting", isEnglish: en)) {
-                        EmptyView()
+                    hotkeyTableRow(.scrollCapture) {
+                        Text(L10n.t("或框选后按 S", "Or S after selecting", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    hotkeyTableRow(.frameClipboard) {
+                        Button(L10n.t("试一下", "Try", isEnglish: en), action: onBeautifyClipboard)
+                            .controlSize(.small)
                     }
                     captureTableRow(L10n.t("多窗口截图", "Multi-Window Capture", isEnglish: en), key: L10n.t("⇧ + 点击", "⇧ + Click", isEnglish: en)) {
                         EmptyView()
@@ -464,8 +513,8 @@ struct PreferencesView: View {
             } footer: {
                 HStack(alignment: .firstTextBaseline) {
                     Text(L10n.t(
-                        "快捷键在任何应用中都能用。点击快捷键后按下新的组合即可修改：字母和数字需配合 ⌘、⌥ 或 ⌃，F1–F12 可单独使用；按 Esc 取消。",
-                        "Hotkeys work in any app. Click one and press a new combination to change it: letters and digits need ⌘, ⌥, or ⌃, and F1–F12 work on their own. Esc cancels.",
+                        "快捷键在任何应用中都能用。点击快捷键后按下新的组合即可修改：字母和数字需配合 ⌘、⌥ 或 ⌃，F1–F12 可单独使用；按 ⌫ 清除，按 Esc 取消。",
+                        "Hotkeys work in any app. Click one and press a new combination to change it: letters and digits need ⌘, ⌥, or ⌃, and F1–F12 work on their own. ⌫ clears it, Esc cancels.",
                         isEnglish: en
                     ))
                     Spacer()
@@ -1281,7 +1330,7 @@ struct PreferencesView: View {
                             Button {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(endpoint.url, forType: .string)
-                                store.statusMessage = L10n.t("已复制 \(endpoint.url)", "Copied \(endpoint.url)")
+                                showNotice(L10n.t("已复制 \(endpoint.url)", "Copied \(endpoint.url)", isEnglish: en))
                             } label: {
                                 Image(systemName: "doc.on.doc")
                                     .font(.system(size: 11))
@@ -1613,7 +1662,7 @@ struct PreferencesView: View {
         store.config.watermark_font_size = preset.font_size
         store.config.watermark_color = preset.color
         store.config.watermark_angle = preset.angle
-        store.statusMessage = L10n.t("已应用预设「\(preset.name)」", "Applied preset \"\(preset.name)\"")
+        showNotice(L10n.t("已应用预设「\(preset.name)」", "Applied preset \"\(preset.name)\"", isEnglish: en))
     }
 
     private func saveCurrentWatermarkPreset() {
@@ -1630,7 +1679,7 @@ struct PreferencesView: View {
         )
         store.config.watermark_presets.append(preset)
         newWatermarkPresetName = ""
-        store.statusMessage = L10n.t("已保存预设「\(name)」", "Saved preset \"\(name)\"")
+        showNotice(L10n.t("已保存预设「\(name)」", "Saved preset \"\(name)\"", isEnglish: en))
     }
 
     private func privacyRow(_ symbol: String, _ text: String) -> some View {
@@ -1673,19 +1722,23 @@ private struct HotkeyRecorderField: View {
     @State private var isRecording = false
     @State private var monitor: Any?
 
+    private var isUnset: Bool { spec.trimmingCharacters(in: .whitespaces).isEmpty }
+
     var body: some View {
         HStack(spacing: 5) {
             Button {
                 if isRecording { stopRecording() } else { startRecording() }
             } label: {
-                Text(isRecording ? L10n.t("按下组合键…", "Press keys…", isEnglish: isEnglish) : HotkeyDisplay.symbols(spec))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(isRecording ? Color.accentColor : Color.primary)
+                Text(isRecording ? L10n.t("按下组合键…", "Press keys…", isEnglish: isEnglish) : (isUnset ? L10n.t("未设置", "None", isEnglish: isEnglish) : HotkeyDisplay.symbols(spec)))
+                    .font(.system(size: 11, weight: .medium, design: isUnset && !isRecording ? .default : .monospaced))
+                    .foregroundStyle(isRecording ? Color.accentColor : (isUnset ? Color.secondary : Color.primary))
                     .frame(minWidth: 70)
             }
             .controlSize(.small)
             .help(L10n.t("点击后按下新的快捷键", "Click, then press a new hotkey", isEnglish: isEnglish))
-            .accessibilityLabel(L10n.t("快捷键 \(HotkeyDisplay.symbols(spec))", "Hotkey \(HotkeyDisplay.symbols(spec))", isEnglish: isEnglish))
+            .accessibilityLabel(isUnset
+                ? L10n.t("未设置快捷键", "No hotkey", isEnglish: isEnglish)
+                : L10n.t("快捷键 \(HotkeyDisplay.symbols(spec))", "Hotkey \(HotkeyDisplay.symbols(spec))", isEnglish: isEnglish))
 
             if let problem {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -1703,6 +1756,11 @@ private struct HotkeyRecorderField: View {
         onRecordingChange(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == 53 { // Esc
+                stopRecording()
+                return nil
+            }
+            if event.keyCode == 51 || event.keyCode == 117 { // Delete, Forward Delete: no hotkey
+                onChange("")
                 stopRecording()
                 return nil
             }

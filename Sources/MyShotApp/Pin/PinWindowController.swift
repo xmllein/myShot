@@ -77,6 +77,11 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     var onSaveImage: ((CGImage) -> Void)?
     /// Called after the composited image was copied, to confirm it on screen.
     var onCopied: (() -> Void)?
+    /// Right-click actions handled by the app; each menu item shows only when its handler is set.
+    var onRecognizeText: ((CGImage) -> Void)?
+    /// Opens the pin's image and annotations in the full editor (image, annotations, pixels per point).
+    var onEditInEditor: ((CGImage, [AnnotationItem], CGFloat) -> Void)?
+    var onCloseAll: (() -> Void)?
     let onNudge: (CGFloat, CGFloat) -> Void
     let onSyncAccessoryBar: () -> Void
 
@@ -101,6 +106,12 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     private var draftFreehand: [FfiPoint] = []
     private var activeTextField: NSTextField?
     private var activeTextLogicalOrigin: CGPoint?
+
+    /// Select tool: the annotation picked, and the move in progress.
+    private var selectedIndex: Int?
+    private var moveOriginal: AnnotationItem?
+    private var moveSnapshot: [AnnotationItem]?
+    private var didMoveSelection = false
 
     private var baseLogicalSize: CGSize {
         CGSize(width: CGFloat(cgImage.width) * baseScale, height: CGFloat(cgImage.height) * baseScale)
@@ -211,6 +222,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
     func performUndo() {
         guard let prev = undoSnapshots.popLast() else { return }
+        selectedIndex = nil
         redoSnapshots.append(annotations)
         annotations = prev
         syncUndoState()
@@ -219,6 +231,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
     func performRedo() {
         guard let next = redoSnapshots.popLast() else { return }
+        selectedIndex = nil
         undoSnapshots.append(annotations)
         annotations = next
         syncUndoState()
@@ -228,6 +241,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     func clearAnnotations() {
         guard !annotations.isEmpty else { return }
         pushUndoSnapshot()
+        selectedIndex = nil
         annotations.removeAll()
         mosaicPatchCache.removeAll()
         syncUndoState()
@@ -296,6 +310,8 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
                 NSCursor.arrow.set()
             } else if state.activeTool == .text {
                 NSCursor.iBeam.set()
+            } else if state.activeTool == .select {
+                NSCursor.arrow.set()
             } else {
                 NSCursor.crosshair.set()
             }
@@ -413,6 +429,18 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             if isDrawing {
                 drawDraftAnnotation(ctx: ctx, zoom: z)
             }
+            ctx.restoreGState()
+        }
+        if state.isAnnotating, state.activeTool == .select,
+           let idx = selectedIndex, annotations.indices.contains(idx) {
+            let box = annotations[idx].boundingBox
+            let viewBox = CGRect(x: box.minX * z, y: box.minY * z, width: box.width * z, height: box.height * z)
+                .insetBy(dx: -4, dy: -4)
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setLineWidth(1.2)
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            ctx.stroke(viewBox)
             ctx.restoreGState()
         }
 
@@ -564,8 +592,19 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             ctx.fill(toViewRect(r))
         case let .text(pos, content, style):
             ImageExportEngine.drawStyledText(ctx: ctx, at: toViewPt(pos), content: content, style: style, scale: z)
-        case .counter:
-            break
+        case let .counter(pos, number, style):
+            // Same proportions as the exported image: a 12 pt radius disc with a 13 pt number.
+            let c = toViewPt(pos)
+            let radius = 12 * z
+            ctx.setFillColor(style.color.nsColor.cgColor)
+            ctx.fillEllipse(in: CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2))
+            let numStr = "\(number)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: max(6, 13 * z), weight: .bold),
+                .foregroundColor: NSColor.white
+            ]
+            let sz = numStr.size(withAttributes: attrs)
+            numStr.draw(at: CGPoint(x: c.x - sz.width * 0.5, y: c.y - sz.height * 0.5), withAttributes: attrs)
         }
     }
 
@@ -606,8 +645,21 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
                 return
             }
             let logical = viewToLogical(pt)
+            if state.activeTool == .select {
+                beginSelectionMove(at: logical)
+                // Nothing under the pointer: the pin moves, as it does outside annotate mode.
+                if selectedIndex == nil {
+                    window?.performDrag(with: event)
+                }
+                return
+            }
+            selectedIndex = nil
             if state.activeTool == .text {
                 beginTextAnnotation(at: logical, viewPt: pt)
+                return
+            }
+            if state.activeTool == .counter {
+                placeCounter(at: logical)
                 return
             }
             isDrawing = true
@@ -637,6 +689,13 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             beginImageDrag(with: start)
             return
         }
+        if state.isAnnotating, let idx = selectedIndex, let original = moveOriginal, annotations.indices.contains(idx) {
+            let logical = viewToLogical(convert(event.locationInWindow, from: nil))
+            annotations[idx] = original.translated(dx: logical.x - dragStartLogical.x, dy: logical.y - dragStartLogical.y)
+            didMoveSelection = true
+            needsDisplay = true
+            return
+        }
         guard state.isAnnotating, isDrawing else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let logical = viewToLogical(pt)
@@ -649,6 +708,18 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
     override func mouseUp(with event: NSEvent) {
         imageDragStartEvent = nil
+        if moveOriginal != nil {
+            if didMoveSelection, let snapshot = moveSnapshot {
+                undoSnapshots.append(snapshot)
+                if undoSnapshots.count > 50 { undoSnapshots.removeFirst() }
+                redoSnapshots.removeAll()
+                syncUndoState()
+            }
+            moveOriginal = nil
+            moveSnapshot = nil
+            didMoveSelection = false
+            return
+        }
         guard state.isAnnotating, isDrawing else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let logical = viewToLogical(pt)
@@ -690,6 +761,42 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         needsDisplay = true
     }
 
+    /// Picks the topmost annotation under the pointer and starts moving it.
+    private func beginSelectionMove(at logical: CGPoint) {
+        selectedIndex = annotations.indices.reversed().first { annotations[$0].hitTest(at: logical, preferInterior: true) }
+        if let idx = selectedIndex {
+            moveOriginal = annotations[idx]
+            moveSnapshot = annotations
+            didMoveSelection = false
+            dragStartLogical = logical
+        }
+        needsDisplay = true
+    }
+
+    private func placeCounter(at logical: CGPoint) {
+        let used = annotations.compactMap { item -> UInt32? in
+            if case let .counter(_, number, _) = item { return number }
+            return nil
+        }
+        pushUndoSnapshot()
+        annotations.append(.counter(
+            position: FfiPoint(x: Float(logical.x), y: Float(logical.y)),
+            number: (used.max() ?? 0) + 1,
+            style: currentStyle()
+        ))
+        syncUndoState()
+        needsDisplay = true
+    }
+
+    private func deleteSelectedAnnotation() {
+        guard let idx = selectedIndex, annotations.indices.contains(idx) else { return }
+        pushUndoSnapshot()
+        annotations.remove(at: idx)
+        selectedIndex = nil
+        syncUndoState()
+        needsDisplay = true
+    }
+
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
 
@@ -725,11 +832,31 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         saveAsItem.target = self
         menu.addItem(saveAsItem)
 
+        if onRecognizeText != nil || onEditInEditor != nil {
+            menu.addItem(.separator())
+        }
+        if onRecognizeText != nil {
+            let ocrItem = NSMenuItem(title: L10n.t("识别文字", "Recognize Text"), action: #selector(menuRecognizeText), keyEquivalent: "")
+            ocrItem.target = self
+            menu.addItem(ocrItem)
+        }
+        if onEditInEditor != nil {
+            let editItem = NSMenuItem(title: L10n.t("在编辑器中打开…", "Open in Editor…"), action: #selector(menuEditInEditor), keyEquivalent: "")
+            editItem.target = self
+            menu.addItem(editItem)
+        }
+
         menu.addItem(.separator())
 
         let closeItem = NSMenuItem(title: L10n.t("关闭贴图 (双击 / Esc)", "Close Pin (Double-Click / Esc)"), action: #selector(closePin), keyEquivalent: "")
         closeItem.target = self
         menu.addItem(closeItem)
+
+        if onCloseAll != nil {
+            let closeAllItem = NSMenuItem(title: L10n.t("关闭全部贴图", "Close All Pins"), action: #selector(menuCloseAll), keyEquivalent: "")
+            closeAllItem.target = self
+            menu.addItem(closeAllItem)
+        }
 
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
@@ -763,13 +890,22 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
         if event.keyCode == 53 { // Esc
-            if state.isAnnotating {
+            if state.isAnnotating, state.activeTool == .select, selectedIndex != nil {
+                selectedIndex = nil
+                needsDisplay = true
+            } else if state.isAnnotating {
                 toggleAnnotateMode()
             } else if state.isCompareMode {
                 exitCompareMode()
             } else {
                 onClose()
             }
+            return true
+        }
+
+        if state.isAnnotating, state.activeTool == .select, selectedIndex != nil,
+           event.keyCode == 51 || event.keyCode == 117 {
+            deleteSelectedAnnotation()
             return true
         }
 
@@ -846,6 +982,20 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     }
 
     @objc private func menuToggleAnnotate() { toggleAnnotateMode() }
+
+    /// Text is read from the pin's own image, without annotations, which would only get in the way.
+    @objc private func menuRecognizeText() {
+        onRecognizeText?(cgImage)
+    }
+
+    @objc private func menuEditInEditor() {
+        commitActiveTextField()
+        onEditInEditor?(cgImage, annotations, 1.0 / baseScale)
+    }
+
+    @objc private func menuCloseAll() {
+        onCloseAll?()
+    }
     @objc private func menuToggleCompare() { toggleCompareMode() }
 
     @objc private func resetSize() {
@@ -948,6 +1098,9 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         defaultOpacity: Float,
         onSave: ((CGImage) -> Void)? = nil,
         onCopied: (() -> Void)? = nil,
+        onRecognizeText: ((CGImage) -> Void)? = nil,
+        onEditInEditor: ((CGImage, [AnnotationItem], CGFloat) -> Void)? = nil,
+        onCloseAll: (() -> Void)? = nil,
         onClose: @escaping (UUID) -> Void
     ) {
         let screen: NSScreen?
@@ -1043,6 +1196,9 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         )
         cView.onSaveImage = onSave
         cView.onCopied = onCopied
+        cView.onRecognizeText = onRecognizeText
+        cView.onEditInEditor = onEditInEditor
+        cView.onCloseAll = onCloseAll
         self.contentView = cView
         panel.contentView = cView
 

@@ -63,6 +63,9 @@ struct HotkeyConfigModel: Codable, Equatable {
     var capture_ocr: String = "Opt + O"
     var capture_record: String = "Opt + W"
     var open_history: String = "Opt + H"
+    /// Off by default (empty): every ⌥-letter taken globally is one the user can no longer type.
+    var scroll_capture: String = ""
+    var frame_clipboard: String = ""
 
     init() {}
 
@@ -76,6 +79,8 @@ struct HotkeyConfigModel: Codable, Equatable {
         capture_ocr = (try? c.decode(String.self, forKey: .capture_ocr)) ?? "Opt + O"
         capture_record = (try? c.decode(String.self, forKey: .capture_record)) ?? "Opt + W"
         open_history = (try? c.decode(String.self, forKey: .open_history)) ?? "Opt + H"
+        scroll_capture = (try? c.decode(String.self, forKey: .scroll_capture)) ?? ""
+        frame_clipboard = (try? c.decode(String.self, forKey: .frame_clipboard)) ?? ""
     }
 
     /// The spec configured for `action`.
@@ -90,6 +95,8 @@ struct HotkeyConfigModel: Codable, Equatable {
             case .captureOCR: return capture_ocr
             case .captureRecord: return capture_record
             case .openHistory: return open_history
+            case .scrollCapture: return scroll_capture
+            case .frameClipboard: return frame_clipboard
             }
         }
         set {
@@ -102,6 +109,8 @@ struct HotkeyConfigModel: Codable, Equatable {
             case .captureOCR: capture_ocr = newValue
             case .captureRecord: capture_record = newValue
             case .openHistory: open_history = newValue
+            case .scrollCapture: scroll_capture = newValue
+            case .frameClipboard: frame_clipboard = newValue
             }
         }
     }
@@ -118,6 +127,8 @@ extension HotkeyAction {
         case .captureOCR: return L10n.t("截图 OCR", "Capture Text (OCR)", isEnglish: isEnglish)
         case .captureRecord: return L10n.t("开始 / 停止录屏", "Start / Stop Recording", isEnglish: isEnglish)
         case .openHistory: return L10n.t("截图历史", "History", isEnglish: isEnglish)
+        case .scrollCapture: return L10n.t("长截图", "Scrolling Capture", isEnglish: isEnglish)
+        case .frameClipboard: return L10n.t("给剪贴板图片加壳", "Frame Clipboard Image", isEnglish: isEnglish)
         }
     }
 }
