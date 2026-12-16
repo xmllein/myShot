@@ -453,17 +453,18 @@ final class ScreenshotHistoryStore: ObservableObject {
             // Keep the damaged index instead of overwriting it with the next capture, so the
             // entries (whose images are still in the folder) can be recovered.
             NSLog("[myShot] History index could not be read: \(error)")
-            let backupURL = Self.backupURL(forDamagedIndex: indexURL)
-            let movedAside = (try? FileManager.default.moveItem(at: indexURL, to: backupURL)) != nil
+            let backupURL = DamagedFile.moveAside(indexURL)
             items = []
             fileSizes = [:]
             updateTotalBytes()
-            reportProblem(movedAside
-                ? L10n.t(
+            if let backupURL {
+                reportProblem(L10n.t(
                     "历史记录索引已损坏，已备份为 \(backupURL.lastPathComponent) 并重新开始记录",
                     "The history index was damaged. It was kept as \(backupURL.lastPathComponent) and history starts over"
-                )
-                : L10n.t("历史记录索引已损坏，无法读取", "The history index is damaged and could not be read"))
+                ))
+            } else {
+                reportProblem(L10n.t("历史记录索引已损坏，无法读取", "The history index is damaged and could not be read"))
+            }
             return
         }
         let fm = FileManager.default
@@ -511,15 +512,6 @@ final class ScreenshotHistoryStore: ObservableObject {
             if case .mosaic = item { return true }
             return false
         }
-    }
-
-    static func backupURL(forDamagedIndex indexURL: URL, date: Date = Date()) -> URL {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let dir = indexURL.deletingLastPathComponent()
-        let base = indexURL.deletingPathExtension().lastPathComponent
-        return dir.appendingPathComponent("\(base).damaged-\(formatter.string(from: date)).json")
     }
 
     /// Main queue only.

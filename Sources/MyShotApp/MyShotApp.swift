@@ -131,6 +131,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         historyStore.onProblem = { [weak self] message in
             self?.showFeedback(message, isError: true)
         }
+        configStore.onProblem = { [weak self] message in
+            self?.showFeedback(message, isError: true)
+        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleScreenParametersChanged(_:)),

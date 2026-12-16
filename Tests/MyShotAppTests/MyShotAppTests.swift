@@ -371,6 +371,35 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(messages.first?.contains("history.damaged-") == true)
     }
 
+    func testConfigKeepsDamagedFileAndReportsIt() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-config-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let configURL = tempDir.appendingPathComponent("config.json")
+
+        // No file yet: defaults, nothing to report.
+        let missing = AppConfigStore.load(from: configURL)
+        XCTAssertNil(missing.problem)
+        XCTAssertEqual(missing.config.save_dir, AppConfigModel.defaultConfig().save_dir)
+
+        // A saved config reads back as written.
+        var custom = AppConfigModel.defaultConfig()
+        custom.save_dir = "/tmp/myshot-custom"
+        try AppConfigStore.write(custom, to: configURL)
+        let saved = AppConfigStore.load(from: configURL)
+        XCTAssertNil(saved.problem)
+        XCTAssertEqual(saved.config.save_dir, "/tmp/myshot-custom")
+
+        // Not valid JSON: defaults, the file is kept aside, and the problem names the backup.
+        try Data("{ \"save_dir\": ".utf8).write(to: configURL)
+        let damaged = AppConfigStore.load(from: configURL)
+        XCTAssertEqual(damaged.config.save_dir, AppConfigModel.defaultConfig().save_dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: configURL.path), "The damaged config is moved aside, not overwritten")
+        let backups = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+            .filter { $0.hasPrefix("config.damaged-") && $0.hasSuffix(".json") }
+        XCTAssertEqual(backups.count, 1)
+        XCTAssertTrue(damaged.problem?.contains(backups.first ?? "-") == true)
+    }
+
     func testHistoryNeverStoresUnredactedRawImage() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-history-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
