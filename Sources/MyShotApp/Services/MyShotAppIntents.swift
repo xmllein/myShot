@@ -58,8 +58,8 @@ struct DelayedCaptureAppIntent: AppIntent {
 
 @available(macOS 13.0, *)
 struct CaptureOCRAppIntent: AppIntent {
-    static var title: LocalizedStringResource = "Offline OCR Capture"
-    static var description = IntentDescription("Select a screen region and extract text offline with Apple Vision.")
+    static var title: LocalizedStringResource = "Capture Text (OCR)"
+    static var description = IntentDescription("Select an area of the screen and recognize its text.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -98,7 +98,7 @@ struct PinFromClipboardAppIntent: AppIntent {
 @available(macOS 13.0, *)
 struct OpenHistoryGalleryAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Open Screenshot History"
-    static var description = IntentDescription("Open the myShot local screenshot history gallery.")
+    static var description = IntentDescription("Open myShot screenshot history.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
@@ -126,7 +126,7 @@ struct MyShotAppShortcuts: AppShortcutsProvider {
                 "Extract text with \(.applicationName)",
                 "OCR screen with \(.applicationName)"
             ],
-            shortTitle: "Offline OCR",
+            shortTitle: "Capture Text",
             systemImageName: "text.viewfinder"
         )
         AppShortcut(

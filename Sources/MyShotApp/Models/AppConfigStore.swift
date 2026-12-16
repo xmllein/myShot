@@ -103,10 +103,10 @@ enum SelectionDoubleClickAction: String, Codable, CaseIterable, Identifiable {
 
     func displayName(isEnglish: Bool) -> String {
         switch self {
-        case .copy: return L10n.t("复制到剪贴板", "Copy to Clipboard", isEnglish: isEnglish)
-        case .pin: return L10n.t("贴图到桌面", "Pin to Screen", isEnglish: isEnglish)
-        case .save: return L10n.t("保存到文件", "Save to File", isEnglish: isEnglish)
-        case .none: return L10n.t("无动作（禁用）", "Do Nothing (Disabled)", isEnglish: isEnglish)
+        case .copy: return L10n.t("复制", "Copy", isEnglish: isEnglish)
+        case .pin: return L10n.t("贴图", "Pin", isEnglish: isEnglish)
+        case .save: return L10n.t("保存", "Save", isEnglish: isEnglish)
+        case .none: return L10n.t("无", "None", isEnglish: isEnglish)
         }
     }
 }
@@ -200,8 +200,8 @@ enum BeautifyOutputMode: String, Codable, CaseIterable, Identifiable {
     func displayName(isEnglish: Bool) -> String {
         switch self {
         case .clipboard: return L10n.t("剪贴板", "Clipboard", isEnglish: isEnglish)
-        case .localFile: return L10n.t("本地文件", "Local Folder", isEnglish: isEnglish)
-        case .both: return L10n.t("本地 + 剪贴板", "Local + Clipboard", isEnglish: isEnglish)
+        case .localFile: return L10n.t("文件", "File", isEnglish: isEnglish)
+        case .both: return L10n.t("文件 + 剪贴板", "File + Clipboard", isEnglish: isEnglish)
         }
     }
 }
@@ -471,7 +471,7 @@ final class AppConfigStore: ObservableObject {
         L10n.sync(language: loaded.language)
         self.config = loaded
         self.hasScreenPermission = CGPreflightScreenCaptureAccess()
-        self.statusMessage = L10n.t("就绪 • 按 ⌥A 开始截图", "Ready • Press ⌥A to capture")
+        self.statusMessage = L10n.t("按 \(HotkeyDisplay.symbols(loaded.hotkeys.capture_area)) 截图", "Press \(HotkeyDisplay.symbols(loaded.hotkeys.capture_area)) to capture")
     }
 
     private static var configURL: URL {

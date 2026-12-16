@@ -230,7 +230,7 @@ struct PinAccessoryBarView: View {
                 .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("开启后鼠标可直接操作底层页面（方向键可 1px 微调）", "Pass clicks through to underlying app (Arrow keys nudge 1px)"))
+            .help(L10n.t("点击穿透到下方窗口（方向键微调 1px）", "Click through to the window below (arrow keys nudge 1px)"))
 
             Button(action: onExitCompare) {
                 Image(systemName: "xmark")

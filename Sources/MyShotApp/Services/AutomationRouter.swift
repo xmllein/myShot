@@ -26,15 +26,15 @@ enum AutomationRouter {
     static let scheme = "myshot"
 
     static let documentedEndpoints: [AutomationEndpointDoc] = [
-        AutomationEndpointDoc(id: "capture", url: "myshot://capture", zhTitle: "区域 / 窗口截图", enTitle: "Capture Area / Window"),
+        AutomationEndpointDoc(id: "capture", url: "myshot://capture", zhTitle: "截图", enTitle: "Capture"),
         AutomationEndpointDoc(id: "capture-last", url: "myshot://capture-last", zhTitle: "截取上次区域", enTitle: "Capture Last Area"),
         AutomationEndpointDoc(id: "capture-window", url: "myshot://capture-window", zhTitle: "截取光标下窗口", enTitle: "Capture Window Under Cursor"),
-        AutomationEndpointDoc(id: "ocr", url: "myshot://ocr", zhTitle: "离线 OCR 文字识别", enTitle: "Offline OCR Capture"),
-        AutomationEndpointDoc(id: "record", url: "myshot://record", zhTitle: "开始 / 停止录屏或 GIF", enTitle: "Toggle Screen Recording / GIF"),
-        AutomationEndpointDoc(id: "pin", url: "myshot://pin", zhTitle: "从剪贴板贴图", enTitle: "Pin Image from Clipboard"),
-        AutomationEndpointDoc(id: "delayed", url: "myshot://delayed?seconds=3", zhTitle: "延时倒计时截图", enTitle: "Delayed Countdown Capture"),
-        AutomationEndpointDoc(id: "beautify", url: "myshot://beautify", zhTitle: "一键美化剪贴板图片", enTitle: "Beautify Clipboard Image"),
-        AutomationEndpointDoc(id: "history", url: "myshot://history", zhTitle: "打开截图历史画廊", enTitle: "Open Screenshot History")
+        AutomationEndpointDoc(id: "ocr", url: "myshot://ocr", zhTitle: "截图 OCR", enTitle: "Capture Text (OCR)"),
+        AutomationEndpointDoc(id: "record", url: "myshot://record", zhTitle: "开始 / 停止录屏", enTitle: "Start / Stop Recording"),
+        AutomationEndpointDoc(id: "pin", url: "myshot://pin", zhTitle: "从剪贴板贴图", enTitle: "Pin from Clipboard"),
+        AutomationEndpointDoc(id: "delayed", url: "myshot://delayed?seconds=3", zhTitle: "延时截图", enTitle: "Delayed Capture"),
+        AutomationEndpointDoc(id: "beautify", url: "myshot://beautify", zhTitle: "给剪贴板图片加壳", enTitle: "Frame Clipboard Image"),
+        AutomationEndpointDoc(id: "history", url: "myshot://history", zhTitle: "截图历史", enTitle: "History")
     ]
 
     static func parse(url: URL) -> AutomationAction? {

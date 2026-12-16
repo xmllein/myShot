@@ -57,14 +57,14 @@
 
 | Action | Shortcut |
 | :--- | :--- |
-| Area / Window Capture | `⌥ A` |
+| Capture | `⌥ A` |
 | Capture Last Area | `⌥ L` |
 | Capture Window Under Cursor | `⌥ Z` |
-| Pin Image from Clipboard | `⌥ S` |
-| Delayed Countdown Capture | `⌥ D` |
-| Offline OCR Text Recognition | `⌥ O` |
-| Screen Recording / GIF (Start / Stop) | `⌥ W` |
-| Open Local Screenshot History Gallery | `⌥ H` |
+| Pin from Clipboard | `⌥ S` |
+| Delayed Capture | `⌥ D` |
+| Capture Text (OCR) | `⌥ O` |
+| Start / Stop Recording | `⌥ W` |
+| History | `⌥ H` |
 
 ### Inside Capture Overlay
 

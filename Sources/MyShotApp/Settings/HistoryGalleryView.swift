@@ -29,7 +29,7 @@ struct HistoryGalleryView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                     TextField(
-                        L10n.t("按应用名、尺寸、日期或备注检索…", "Search by app, dimensions, date, or note…", isEnglish: isEnglish),
+                        L10n.t("搜索应用、尺寸、日期或备注", "Search app, size, date, or note", isEnglish: isEnglish),
                         text: $searchText
                     )
                     .textFieldStyle(.plain)
@@ -67,14 +67,14 @@ struct HistoryGalleryView: View {
 
                 Toggle(isOn: $configStore.config.history_enabled) {
                     Text(isHistoryEnabled
-                         ? L10n.t("记录已开启", "Enabled", isEnglish: isEnglish)
-                         : L10n.t("已禁用", "Disabled", isEnglish: isEnglish))
+                         ? L10n.t("已开启", "On", isEnglish: isEnglish)
+                         : L10n.t("已关闭", "Off", isEnglish: isEnglish))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(isHistoryEnabled ? .primary : .secondary)
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .help(L10n.t("手动开启或禁用本地截图历史自动归档", "Enable or disable automatic local screenshot history archiving", isEnglish: isEnglish))
+                .help(L10n.t("开启或关闭截图历史", "Turn history on or off", isEnglish: isEnglish))
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
@@ -86,14 +86,14 @@ struct HistoryGalleryView: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.orange)
                     Text(L10n.t(
-                        "历史画廊记录已禁用：新截图将不再自动保存至历史记录（已有记录仍可查看、编辑或清理）。",
-                        "History recording is disabled: new captures will not be archived automatically (existing items remain accessible).",
+                        "截图历史已关闭，新截图不会再保存到这里。",
+                        "History is off. New captures won’t be saved here.",
                         isEnglish: isEnglish
                     ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     Spacer()
-                    Button(L10n.t("立即开启", "Enable", isEnglish: isEnglish)) {
+                    Button(L10n.t("开启", "Turn On", isEnglish: isEnglish)) {
                         configStore.config.history_enabled = true
                     }
                     .controlSize(.small)
@@ -155,7 +155,7 @@ struct HistoryGalleryView: View {
                     showClearConfirm = true
                 } label: {
                     Label(
-                        L10n.t("一键清理", "Clear All", isEnglish: isEnglish),
+                        L10n.t("清空", "Clear All", isEnglish: isEnglish),
                         systemImage: "trash"
                     )
                 }
@@ -171,13 +171,13 @@ struct HistoryGalleryView: View {
             isPresented: $showClearConfirm
         ) {
             Button(L10n.t("取消", "Cancel", isEnglish: isEnglish), role: .cancel) {}
-            Button(L10n.t("确认清空", "Clear All", isEnglish: isEnglish), role: .destructive) {
+            Button(L10n.t("清空", "Clear All", isEnglish: isEnglish), role: .destructive) {
                 historyStore.clearAll()
             }
         } message: {
             Text(L10n.t(
-                "将删除画廊中的所有本地历史缓存图片（不会影响您已主动保存到桌面或自定义目录的文件）。",
-                "Deletes all cached history items from the local gallery. Files already saved to your Desktop or custom folder are untouched.",
+                "截图历史里的图片都会被删除，已保存到文件夹的文件不受影响。",
+                "Deletes everything in history. Files you already saved to a folder are kept.",
                 isEnglish: isEnglish
             ))
         }
@@ -189,12 +189,12 @@ struct HistoryGalleryView: View {
                 .font(.system(size: 36))
                 .foregroundStyle(.secondary.opacity(0.65))
             Text(searchText.isEmpty
-                 ? L10n.t("暂无本地截图历史", "No Screenshot History Yet", isEnglish: isEnglish)
+                 ? L10n.t("还没有截图历史", "No History Yet", isEnglish: isEnglish)
                  : L10n.t("未找到匹配的截图", "No Matching Screenshots", isEnglish: isEnglish))
                 .font(.system(size: 14, weight: .semibold))
             Text(searchText.isEmpty
-                 ? L10n.t("按 ⌥A 完成任意截图、贴图或保存后，将自动归档到这里，支持随时二次编辑与重新贴图。", "Screenshots you copy, save, or pin with ⌥A appear here automatically for instant re-editing and re-pinning.", isEnglish: isEnglish)
-                 : L10n.t("尝试更换关键词或切换上方筛选条件。", "Try a different search keyword or switch the filter above.", isEnglish: isEnglish))
+                 ? L10n.t("按 \(HotkeyDisplay.symbols(configStore.config.hotkeys.capture_area)) 截图后，复制、保存或贴图的截图会出现在这里。", "Captures you copy, save, or pin with \(HotkeyDisplay.symbols(configStore.config.hotkeys.capture_area)) show up here.", isEnglish: isEnglish)
+                 : L10n.t("换个关键词或筛选条件试试。", "Try another keyword or filter.", isEnglish: isEnglish))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -299,7 +299,7 @@ private struct HistoryItemCard: View {
                         .font(.system(size: 11))
                 }
                 .controlSize(.small)
-                .help(L10n.t("重新贴图到桌面", "Re-Pin to Screen", isEnglish: isEnglish))
+                .help(L10n.t("重新贴图", "Pin Again", isEnglish: isEnglish))
 
                 Button(action: onSaveOrReveal) {
                     Image(systemName: item.savedFilePath != nil ? "folder" : "square.and.arrow.down")
@@ -318,7 +318,7 @@ private struct HistoryItemCard: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help(L10n.t("删除此条记录", "Delete Item", isEnglish: isEnglish))
+                .help(L10n.t("删除", "Delete", isEnglish: isEnglish))
             }
         }
         .padding(10)
