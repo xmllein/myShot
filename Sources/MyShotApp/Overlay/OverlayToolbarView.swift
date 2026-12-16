@@ -291,6 +291,7 @@ struct OverlayToolbarView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.white.opacity(0.85))
+                    .iconHelp(L10n.t("上一个码", "Previous code"))
 
                     Text("\(safeIdx + 1)/\(count)")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -305,6 +306,7 @@ struct OverlayToolbarView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.white.opacity(0.85))
+                    .iconHelp(L10n.t("下一个码", "Next code"))
                 }
             }
 

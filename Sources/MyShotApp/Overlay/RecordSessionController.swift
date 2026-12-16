@@ -126,7 +126,11 @@ struct RecordControlBarView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(state.format == .gif)
-                    .help(state.format == .gif ? L10n.t("GIF 格式不含音频", "GIF does not include audio") : L10n.t("录制系统内音", "Capture system audio"))
+                    .iconToggleHelp(
+                        state.format == .gif ? L10n.t("GIF 格式不含音频", "GIF does not include audio") : L10n.t("录制系统内音", "Capture system audio"),
+                        label: L10n.t("系统声音", "System audio"),
+                        isOn: state.captureSystemAudio && state.format != .gif
+                    )
 
                     HStack(spacing: 1) {
                         Button {
@@ -142,9 +146,12 @@ struct RecordControlBarView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(state.format == .gif)
-                        .help(state.format == .gif
-                              ? L10n.t("GIF 格式不含音频", "GIF does not include audio")
-                              : L10n.t("录制麦克风：\(state.activeMicDisplayName)", "Record microphone: \(state.activeMicDisplayName)"))
+                        .iconToggleHelp(
+                            state.format == .gif
+                                ? L10n.t("GIF 格式不含音频", "GIF does not include audio")
+                                : L10n.t("录制麦克风：\(state.activeMicDisplayName)", "Record microphone: \(state.activeMicDisplayName)"),
+                            isOn: state.captureMicrophone && state.format != .gif
+                        )
 
                         if state.format != .gif {
                             Menu {
@@ -182,7 +189,7 @@ struct RecordControlBarView: View {
                             .menuStyle(.borderlessButton)
                             .menuIndicator(.hidden)
                             .fixedSize()
-                            .help(L10n.t("选择麦克风", "Choose microphone"))
+                            .iconHelp(L10n.t("选择麦克风", "Choose microphone"))
                         }
                     }
 
@@ -195,7 +202,11 @@ struct RecordControlBarView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("摄像头画中画：拖动移动，滚轮缩放，双击换形状", "Camera PiP: drag to move, scroll to resize, double-click to change shape"))
+                    .iconToggleHelp(
+                        L10n.t("摄像头画中画：拖动移动，滚轮缩放，双击换形状", "Camera PiP: drag to move, scroll to resize, double-click to change shape"),
+                        label: L10n.t("摄像头画中画", "Camera picture-in-picture"),
+                        isOn: state.cameraPipEnabled
+                    )
 
                     Button {
                         state.showInputHighlights.toggle()
@@ -217,7 +228,7 @@ struct RecordControlBarView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("按键与鼠标点击高亮提示", "Keystroke & Mouse Click Highlights"))
+                    .iconToggleHelp(L10n.t("按键与鼠标点击高亮提示", "Keystroke & Mouse Click Highlights"), isOn: state.showInputHighlights)
 
                     Button {
                         state.showCursor.toggle()
@@ -230,7 +241,7 @@ struct RecordControlBarView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("录制鼠标光标", "Show mouse cursor"))
+                    .iconToggleHelp(L10n.t("录制鼠标光标", "Show mouse cursor"), isOn: state.showCursor)
 
                     Divider().frame(height: 18)
 
@@ -239,7 +250,7 @@ struct RecordControlBarView: View {
                             .frame(width: 24, height: 24)
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("取消 (Esc)", "Cancel (Esc)"))
+                    .iconHelp(L10n.t("取消 (Esc)", "Cancel (Esc)"), label: L10n.t("取消", "Cancel"))
 
                     Button(action: onStart) {
                         HStack(spacing: 5) {
@@ -286,21 +297,22 @@ struct RecordControlBarView: View {
                                         .frame(width: max(3, CGFloat(min(1.0, state.micLevel * 2.2)) * 24), height: 5)
                                 }
                         }
-                        .help(L10n.t("麦克风已开启：\(state.activeMicDisplayName)", "Microphone on: \(state.activeMicDisplayName)"))
+                        .accessibilityElement(children: .ignore)
+                        .iconHelp(L10n.t("麦克风已开启：\(state.activeMicDisplayName)", "Microphone on: \(state.activeMicDisplayName)"))
                     }
 
                     if state.captureSystemAudio && state.format != .gif {
                         Image(systemName: "speaker.wave.2.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(.secondary)
-                            .help(L10n.t("正在录制系统声音", "Recording system audio"))
+                            .iconHelp(L10n.t("正在录制系统声音", "Recording system audio"))
                     }
 
                     if state.cameraPipEnabled {
                         Image(systemName: "video.fill")
                             .font(.system(size: 10))
                             .foregroundStyle(.green)
-                            .help(L10n.t("摄像头已开启", "Camera on"))
+                            .iconHelp(L10n.t("摄像头已开启", "Camera on"))
                     }
 
                     Divider().frame(height: 16)
@@ -311,7 +323,7 @@ struct RecordControlBarView: View {
                             .frame(width: 24, height: 24)
                     }
                     .buttonStyle(.plain)
-                    .help(state.isPaused ? L10n.t("继续录制", "Resume") : L10n.t("暂停录制", "Pause"))
+                    .iconHelp(state.isPaused ? L10n.t("继续录制", "Resume") : L10n.t("暂停录制", "Pause"))
 
                     Button(action: onStop) {
                         HStack(spacing: 4) {

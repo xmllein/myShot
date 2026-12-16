@@ -105,7 +105,7 @@ struct PinHoverBarView: View {
                     .foregroundStyle(state.isAnnotating ? .white : .primary)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("直接标注贴图 (A)", "Annotate Pin Directly (A)"))
+            .iconToggleHelp(L10n.t("直接标注贴图 (A)", "Annotate Pin Directly (A)"), isOn: state.isAnnotating)
 
             Button(action: onToggleCompare) {
                 Image(systemName: "square.on.square.intersection.dashed")
@@ -115,7 +115,7 @@ struct PinHoverBarView: View {
                     .foregroundStyle(state.isCompareMode ? .white : .primary)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("半透明 UI 像素对比模式 (C)", "Translucent UI Pixel Compare Mode (C)"))
+            .iconHelp(L10n.t("半透明 UI 像素对比模式 (C)", "Translucent UI Pixel Compare Mode (C)"))
 
             if !state.isCompactWidth {
                 Divider().frame(height: 14)
@@ -135,6 +135,7 @@ struct PinHoverBarView: View {
                 )
                 .controlSize(.mini)
                 .frame(width: 68)
+                .accessibilityLabel(L10n.t("贴图不透明度", "Pin opacity"))
 
                 Text("\(state.zoomPercent)%")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -148,7 +149,7 @@ struct PinHoverBarView: View {
                     .frame(width: 20, height: 20)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("复制贴图（含标注）(⌘C)", "Copy Image with Annotations (⌘C)"))
+            .iconHelp(L10n.t("复制贴图（含标注）(⌘C)", "Copy Image with Annotations (⌘C)"))
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
@@ -276,7 +277,7 @@ struct PinAccessoryBarView: View {
                     .foregroundStyle(.white.opacity(0.85))
             }
             .buttonStyle(.plain)
-            .help(L10n.t("退出对比模式", "Exit Compare Mode"))
+            .iconHelp(L10n.t("退出对比模式", "Exit Compare Mode"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -299,7 +300,8 @@ struct PinAccessoryBarView: View {
                         .foregroundStyle(selected ? .white : .white.opacity(0.88))
                 }
                 .buttonStyle(.plain)
-                .help(tip)
+                .iconHelp(tip)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
 
             Divider().frame(height: 16)
@@ -317,7 +319,8 @@ struct PinAccessoryBarView: View {
                             .background(isSelected ? Color.white.opacity(0.16) : Color.clear, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("线宽 \(Int(w.rounded()))px", "Stroke Width \(Int(w.rounded()))px"))
+                    .iconHelp(L10n.t("线宽 \(Int(w.rounded()))px", "Stroke Width \(Int(w.rounded()))px"))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
 
@@ -339,6 +342,8 @@ struct PinAccessoryBarView: View {
                             .frame(width: 18, height: 18)
                     }
                     .buttonStyle(.plain)
+                    .iconHelp(color.paletteName ?? L10n.t("颜色", "Color"))
+                    .accessibilityAddTraits(state.selectedColor == color ? .isSelected : [])
                 }
             }
 
@@ -352,7 +357,7 @@ struct PinAccessoryBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(!state.canUndo)
-            .help(L10n.t("撤销 (⌘Z)", "Undo (⌘Z)"))
+            .iconHelp(L10n.t("撤销 (⌘Z)", "Undo (⌘Z)"))
 
             Button(action: onRedo) {
                 Image(systemName: "arrow.uturn.forward")
@@ -362,7 +367,7 @@ struct PinAccessoryBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(!state.canRedo)
-            .help(L10n.t("重做 (⌘⇧Z)", "Redo (⌘⇧Z)"))
+            .iconHelp(L10n.t("重做 (⌘⇧Z)", "Redo (⌘⇧Z)"))
 
             if state.annotationCount > 0 {
                 Button(action: onClearAnnotations) {
@@ -372,7 +377,7 @@ struct PinAccessoryBarView: View {
                         .foregroundStyle(Color.red.opacity(0.9))
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("清空所有标注", "Clear Annotations"))
+                .iconHelp(L10n.t("清空所有标注", "Clear Annotations"))
             }
 
             Button(action: onSave) {
@@ -383,7 +388,7 @@ struct PinAccessoryBarView: View {
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("保存图片（含标注）(⌘S)", "Save Image with Annotations (⌘S)"))
+            .iconHelp(L10n.t("保存图片（含标注）(⌘S)", "Save Image with Annotations (⌘S)"))
 
             Button(action: onCopy) {
                 HStack(spacing: 3) {
@@ -407,7 +412,7 @@ struct PinAccessoryBarView: View {
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("完成标注", "Done Annotating"))
+            .iconHelp(L10n.t("完成标注", "Done Annotating"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

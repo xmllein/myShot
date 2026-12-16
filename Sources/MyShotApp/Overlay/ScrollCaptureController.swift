@@ -79,28 +79,28 @@ struct ScrollControlBarView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("识别文字 (O)", "Recognize Text (O)"))
+                .iconHelp(L10n.t("识别文字 (O)", "Recognize Text (O)"))
 
                 Button(action: onPin) {
                     Image(systemName: "pin")
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("贴图 (T)", "Pin (T)"))
+                .iconHelp(L10n.t("贴图 (T)", "Pin (T)"))
 
                 Button(action: onSave) {
                     Image(systemName: "square.and.arrow.down")
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("保存长图 (Space)", "Save Image (Space)"))
+                .iconHelp(L10n.t("保存长图 (Space)", "Save Image (Space)"))
 
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("取消 (Esc)", "Cancel (Esc)"))
+                .iconHelp(L10n.t("取消 (Esc)", "Cancel (Esc)"))
 
                 Button(action: onCopy) {
                     HStack(spacing: 4) {

@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Annotation tool buttons show their shortcut letter in the corner.
 - Hidden main menu so ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z work in text fields (OCR result, annotation text, Preferences, history search) and ⌘W closes windows. It has no Quit item, so ⌘Q cannot end a capture or recording by accident.
 
+- **VoiceOver names for icon-only buttons** in the recording bar, pin toolbar, scrolling capture bar, history window, QR code navigation, and Preferences. On/off buttons (system audio, microphone, camera, highlights, cursor, annotate) also announce their state, and the selected pin tool, stroke width, and color are announced as selected.
 - CI marks every compiler warning on its line and lists them in the job summary (`scripts/check-warnings.sh`); adding `.github/warning-budget` makes it fail when warnings go above that number.
 
 ### Changed

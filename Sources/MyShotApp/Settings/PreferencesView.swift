@@ -683,6 +683,7 @@ struct PreferencesView: View {
                                                     .foregroundStyle(.secondary)
                                             }
                                             .buttonStyle(.plain)
+                                            .iconHelp(L10n.t("删除预设「\(preset.name)」", "Delete preset \"\(preset.name)\"", isEnglish: en))
                                         }
                                     }
                                     .padding(.horizontal, 9)
@@ -1259,7 +1260,7 @@ struct PreferencesView: View {
                                     .font(.system(size: 11))
                             }
                             .buttonStyle(.borderless)
-                            .help(L10n.t("复制 URL", "Copy URL", isEnglish: en))
+                            .iconHelp(L10n.t("复制 URL", "Copy URL", isEnglish: en))
                         }
                     }
                 }

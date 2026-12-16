@@ -67,6 +67,7 @@ struct HistoryGalleryView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .iconHelp(L10n.t("清除搜索", "Clear Search", isEnglish: isEnglish))
                     }
                 }
                 .padding(.horizontal, 10)
@@ -558,14 +559,14 @@ private struct HistoryItemCard: View {
                         .font(.system(size: 11))
                 }
                 .controlSize(.small)
-                .help(L10n.t("重新贴图", "Pin Again", isEnglish: isEnglish))
+                .iconHelp(L10n.t("重新贴图", "Pin Again", isEnglish: isEnglish))
 
                 Button(action: onSaveOrReveal) {
                     Image(systemName: item.savedFilePath != nil ? "folder" : "square.and.arrow.down")
                         .font(.system(size: 11))
                 }
                 .controlSize(.small)
-                .help(item.savedFilePath != nil
+                .iconHelp(item.savedFilePath != nil
                       ? L10n.t("在访达中显示", "Reveal in Finder", isEnglish: isEnglish)
                       : L10n.t("保存到文件", "Save to File", isEnglish: isEnglish))
 
@@ -577,7 +578,7 @@ private struct HistoryItemCard: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help(L10n.t("删除", "Delete", isEnglish: isEnglish))
+                .iconHelp(L10n.t("删除", "Delete", isEnglish: isEnglish))
             }
         }
         .padding(10)
