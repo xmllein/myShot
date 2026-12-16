@@ -568,6 +568,56 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(AppConfigModel.defaultConfig().check_updates_automatically)
     }
 
+    func testUpdateCheckerFallsBackToWebRedirectOnRateLimit() async throws {
+        let redirectURL = try XCTUnwrap(URL(string: "https://github.com/xmllein/myShot/releases/tag/v1.0.2"))
+        let parsedArm = try UpdateCheckerService.parseLatestReleaseRedirectURL(redirectURL, preferredArch: "arm64")
+        XCTAssertEqual(parsedArm.tagName, "v1.0.2")
+        XCTAssertEqual(parsedArm.version, AppSemanticVersion(raw: "1.0.2"))
+        XCTAssertEqual(
+            parsedArm.dmgDownloadURL?.absoluteString,
+            "https://github.com/xmllein/myShot/releases/download/v1.0.2/myShot-v1.0.2-macos-arm64.dmg"
+        )
+
+        let parsedIntel = try UpdateCheckerService.parseLatestReleaseRedirectURL(redirectURL, preferredArch: "x86_64")
+        XCTAssertEqual(
+            parsedIntel.dmgDownloadURL?.absoluteString,
+            "https://github.com/xmllein/myShot/releases/download/v1.0.2/myShot-v1.0.2-macos-universal.dmg"
+        )
+
+        let invalidURL = try XCTUnwrap(URL(string: "https://github.com/xmllein/myShot/releases"))
+        XCTAssertThrowsError(try UpdateCheckerService.parseLatestReleaseRedirectURL(invalidURL))
+
+        var requestedURLs: [URL] = []
+        let fallbackInfo = try await UpdateCheckerService.fetchLatestRelease(
+            currentVersionString: "1.0.1",
+            preferredArch: "arm64",
+            dataLoader: { request in
+                guard let url = request.url else { throw URLError(.badURL) }
+                requestedURLs.append(url)
+                if url == UpdateCheckerService.latestReleaseAPIURL {
+                    let response = HTTPURLResponse(
+                        url: url,
+                        statusCode: 403,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["X-RateLimit-Remaining": "0"]
+                    )!
+                    return (Data(), response)
+                }
+                XCTAssertEqual(request.httpMethod, "HEAD")
+                let response = HTTPURLResponse(
+                    url: redirectURL,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: nil
+                )!
+                return (Data(), response)
+            }
+        )
+        XCTAssertEqual(requestedURLs, [UpdateCheckerService.latestReleaseAPIURL, UpdateCheckerService.latestReleasePageURL])
+        XCTAssertEqual(fallbackInfo.tagName, "v1.0.2")
+        XCTAssertEqual(fallbackInfo.htmlURL, redirectURL)
+    }
+
     func testAutomationURLSchemeRouting() throws {
         XCTAssertEqual(
             AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://capture"))),

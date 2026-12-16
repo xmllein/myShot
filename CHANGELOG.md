@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-16
+
+### Fixed
+- **Rate-Limit Resilient In-App Update Checks**:
+  - Automatically falls back to the rate-limit-free `github.com/xmllein/myShot/releases/latest` `HEAD` redirect when unauthenticated GitHub REST API requests hit HTTP `403` / `429` (common on shared proxy/VPN egress IPs), and surfaces a clearer rate-limit message if both endpoints fail.
+
 ## [1.0.2] - 2026-12-16
 
 ### Fixed

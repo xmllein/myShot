@@ -96,6 +96,7 @@ private struct GitHubReleaseAPIResponse: Decodable {
 
 final class UpdateCheckerService: ObservableObject {
     static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/xmllein/myShot/releases/latest")!
+    static let latestReleasePageURL = URL(string: "https://github.com/xmllein/myShot/releases/latest")!
     static let releasesPageURL = URL(string: "https://github.com/xmllein/myShot/releases")!
     private static let lastCheckDefaultsKey = "io.myshot.updateChecker.lastCheckTimestamp"
     private static let autoCheckIntervalSeconds: TimeInterval = 24 * 60 * 60
@@ -249,6 +250,44 @@ final class UpdateCheckerService: ObservableObject {
         )
     }
 
+    nonisolated static func parseLatestReleaseRedirectURL(
+        _ finalURL: URL,
+        preferredArch: String = currentArchToken()
+    ) throws -> GitHubReleaseInfo {
+        let components = finalURL.pathComponents.filter { $0 != "/" }
+        guard let tagIndex = components.firstIndex(of: "tag"),
+              tagIndex + 1 < components.count else {
+            throw NSError(
+                domain: "io.myshot.updateChecker",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("无法解析 GitHub Release 版本信息", "Could not parse GitHub Release version metadata")]
+            )
+        }
+        let rawTag = components[tagIndex + 1]
+        let tagName = rawTag.removingPercentEncoding ?? rawTag
+        guard let semver = AppSemanticVersion(raw: tagName) else {
+            throw NSError(
+                domain: "io.myshot.updateChecker",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("无法解析 GitHub Release 版本信息", "Could not parse GitHub Release version metadata")]
+            )
+        }
+
+        let dmgArch = preferredArch.localizedCaseInsensitiveContains("arm64") ? "arm64" : "universal"
+        let encodedTag = tagName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tagName
+        let dmgURL = URL(string: "https://github.com/xmllein/myShot/releases/download/\(encodedTag)/myShot-\(encodedTag)-macos-\(dmgArch).dmg")
+
+        return GitHubReleaseInfo(
+            tagName: tagName,
+            version: semver,
+            title: "myShot \(tagName)",
+            htmlURL: finalURL,
+            releaseNotes: "",
+            publishedAt: nil,
+            dmgDownloadURL: dmgURL
+        )
+    }
+
     nonisolated private static func currentArchToken() -> String {
         #if arch(arm64)
         return "arm64"
@@ -257,14 +296,18 @@ final class UpdateCheckerService: ObservableObject {
         #endif
     }
 
-    nonisolated private static func fetchLatestRelease(currentVersionString: String) async throws -> GitHubReleaseInfo {
+    nonisolated static func fetchLatestRelease(
+        currentVersionString: String,
+        preferredArch: String = currentArchToken(),
+        dataLoader: @escaping (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    ) async throws -> GitHubReleaseInfo {
         var request = URLRequest(url: latestReleaseAPIURL)
         request.timeoutInterval = 12
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("myShot/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await dataLoader(request)
         guard let http = response as? HTTPURLResponse else {
             throw NSError(
                 domain: "io.myshot.updateChecker",
@@ -272,13 +315,68 @@ final class UpdateCheckerService: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: L10n.t("无效的网络响应", "Invalid network response")]
             )
         }
-        guard (200...299).contains(http.statusCode) else {
+        if (200...299).contains(http.statusCode) {
+            return try parseReleaseResponse(data: data, preferredArch: preferredArch)
+        }
+
+        // Unauthenticated GitHub API requests share a 60 req/hour per-IP rate limit (often hit on
+        // shared proxy/VPN egress nodes with HTTP 403/429). Fall back to the web `/releases/latest`
+        // redirect, which is not subject to the REST API rate limit.
+        if http.statusCode == 403 || http.statusCode == 429 {
+            if let fallback = try? await fetchLatestReleaseViaRedirect(
+                currentVersionString: currentVersionString,
+                preferredArch: preferredArch,
+                dataLoader: dataLoader
+            ) {
+                return fallback
+            }
+            if http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" || http.statusCode == 429 {
+                throw NSError(
+                    domain: "io.myshot.updateChecker",
+                    code: http.statusCode,
+                    userInfo: [NSLocalizedDescriptionKey: L10n.t("GitHub API 请求频率受限（HTTP \(http.statusCode)），请稍后重试或前往 Releases 页面查看", "GitHub API rate limit exceeded (HTTP \(http.statusCode)). Please retry later or open GitHub Releases.")]
+                )
+            }
+        }
+
+        throw NSError(
+            domain: "io.myshot.updateChecker",
+            code: http.statusCode,
+            userInfo: [NSLocalizedDescriptionKey: L10n.t("GitHub Releases 请求失败（HTTP \(http.statusCode)）", "GitHub Releases request failed (HTTP \(http.statusCode))")]
+        )
+    }
+
+    nonisolated private static func fetchLatestReleaseViaRedirect(
+        currentVersionString: String,
+        preferredArch: String,
+        dataLoader: @escaping (URLRequest) async throws -> (Data, URLResponse)
+    ) async throws -> GitHubReleaseInfo {
+        var request = URLRequest(url: latestReleasePageURL)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 12
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("myShot/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+
+        let (_, response) = try await dataLoader(request)
+        guard let http = response as? HTTPURLResponse else {
+            throw NSError(
+                domain: "io.myshot.updateChecker",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("无效的网络响应", "Invalid network response")]
+            )
+        }
+        if (300...399).contains(http.statusCode),
+           let location = http.value(forHTTPHeaderField: "Location"),
+           let redirectURL = URL(string: location, relativeTo: latestReleasePageURL)?.absoluteURL {
+            return try parseLatestReleaseRedirectURL(redirectURL, preferredArch: preferredArch)
+        }
+        guard (200...299).contains(http.statusCode), let finalURL = http.url else {
             throw NSError(
                 domain: "io.myshot.updateChecker",
                 code: http.statusCode,
                 userInfo: [NSLocalizedDescriptionKey: L10n.t("GitHub Releases 请求失败（HTTP \(http.statusCode)）", "GitHub Releases request failed (HTTP \(http.statusCode))")]
             )
         }
-        return try parseReleaseResponse(data: data)
+        return try parseLatestReleaseRedirectURL(finalURL, preferredArch: preferredArch)
     }
 }
