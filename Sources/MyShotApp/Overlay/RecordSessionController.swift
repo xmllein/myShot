@@ -646,10 +646,11 @@ final class RecordSessionController {
                 self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
 
+                // Scheduled from the main actor, so the timer fires on the main run loop and can
+                // update state directly. Wrapping this in `Task { @MainActor }` would capture the
+                // non-Sendable controller in a @Sendable closure (#SendableClosureCaptures).
                 self.timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        self?.updateElapsed()
-                    }
+                    self?.updateElapsed()
                 }
             } catch {
                 self.inputHighlightController?.close()
