@@ -696,6 +696,13 @@ struct GIFFrameScheduler {
         return .emitHeldAndHold(delay: min(delta, Self.maxFrameDelay))
     }
 
+    /// The held frame's delay when the recording stops at `endTime` (same clock as `offer`): the
+    /// time until then, at least one nominal frame. The screen may have been still for a while.
+    func finalDelay(endTime: Double) -> Double {
+        guard let held = heldFrameTime, endTime.isFinite else { return nominalDelay }
+        return min(Self.maxFrameDelay, max(nominalDelay, endTime - held))
+    }
+
     /// Returns true once, when accepted frames first reach `warningFraction` of the budget.
     mutating func consumeWarning() -> Bool {
         guard !hasWarned, Double(acceptedFrames) >= Double(maxFrames) * Self.warningFraction else {
@@ -721,6 +728,10 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var sessionStarted = false
     private var sessionStartPTS: CMTime = .invalid
     private var lastAppendedVideoPTS: CMTime = .invalid
+    /// The last frame written, repeated at the stop time (see `extendVideoToStopTime`).
+    private var lastVideoSample: CMSampleBuffer?
+    /// Host-clock time of Stop, or of the pause that was still on when Stop was pressed.
+    private var stopHostTime: CMTime = .invalid
     private var totalPausedVideoOffset: CMTime = .zero
     private var totalAudioFramesWritten: Int64 = 0
     private var audioPumpStartUptime: TimeInterval = 0
@@ -761,6 +772,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.sessionStarted = false
         self.sessionStartPTS = .invalid
         self.lastAppendedVideoPTS = .invalid
+        self.lastVideoSample = nil
+        self.stopHostTime = .invalid
         self.totalPausedVideoOffset = .zero
         self.totalAudioFramesWritten = 0
         self.audioPumpStartUptime = 0
@@ -1045,6 +1058,12 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     func stop() async -> URL? {
         let streamAlreadyEnded = queue.sync {
             isStopping = true
+            var stopTime = CMClockGetTime(CMClockGetHostTimeClock())
+            if isPaused, let pausedAt = pauseStartUptime {
+                let pausedFor = max(0, ProcessInfo.processInfo.systemUptime - pausedAt)
+                stopTime = CMTimeSubtract(stopTime, CMTime(seconds: pausedFor, preferredTimescale: 600))
+            }
+            stopHostTime = stopTime
             audioPumpTimer?.cancel()
             audioPumpTimer = nil
             return streamEndedBySystem
@@ -1071,7 +1090,11 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
 
                 if let dest = self.gifDestination {
                     if let held = self.gifHeldFrame, let scheduler = self.gifScheduler {
-                        self.addGIFFrame(held, delay: scheduler.nominalDelay, to: dest)
+                        // Shown until Stop, however long the screen stayed still.
+                        let endTime = self.stopHostTime.isValid
+                            ? CMTimeGetSeconds(self.stopHostTime) - CMTimeGetSeconds(self.totalPausedVideoOffset)
+                            : .nan
+                        self.addGIFFrame(held, delay: scheduler.finalDelay(endTime: endTime), to: dest)
                     }
                     self.gifHeldFrame = nil
                     self.gifScheduler = nil
@@ -1085,6 +1108,10 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                     continuation.resume(returning: nil)
                     return
                 }
+                if self.sessionStarted && writer.status == .writing {
+                    self.extendVideoToStopTime(writer)
+                }
+                self.lastVideoSample = nil
                 self.videoInput?.markAsFinished()
                 self.audioInput?.markAsFinished()
 
@@ -1105,6 +1132,21 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 }
             }
         }
+    }
+
+    /// ScreenCaptureKit sends a frame only when the screen changes, so a recording whose last
+    /// seconds were still (a slide, a paused video) would end at its last change. The last frame
+    /// is written again at the stop time and the session ends there. Runs on `queue`.
+    private func extendVideoToStopTime(_ writer: AVAssetWriter) {
+        guard stopHostTime.isValid, lastAppendedVideoPTS.isValid, let last = lastVideoSample else { return }
+        let end = CMTimeSubtract(stopHostTime, totalPausedVideoOffset)
+        guard end.isValid, CMTimeCompare(end, lastAppendedVideoPTS) > 0 else { return }
+        if let input = videoInput, input.isReadyForMoreMediaData,
+           let tail = Self.offsetSampleBufferTiming(last, by: CMTimeSubtract(lastAppendedVideoPTS, end)),
+           input.append(tail) {
+            lastAppendedVideoPTS = end
+        }
+        writer.endSession(atSourceTime: end)
     }
 
     // MARK: - SCStreamOutput
@@ -1139,6 +1181,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             if let vIn = videoInput, vIn.isReadyForMoreMediaData {
                 if vIn.append(adjustedBuffer) {
                     lastAppendedVideoPTS = adjustedPTS
+                    lastVideoSample = adjustedBuffer
                 }
             }
         } else if outputType == .audio {

@@ -1273,6 +1273,19 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(GIFFrameScheduler.Decision.skip, scheduler.offer(frameTime: 2_000.001))
     }
 
+    func testGIFFinalFrameLastsUntilStop() {
+        var scheduler = GIFFrameScheduler(frameBytes: 4, fps: 15)
+        // Nothing held yet, or no stop time: one nominal frame.
+        XCTAssertEqual(scheduler.finalDelay(endTime: 5), scheduler.nominalDelay, accuracy: 0.0001)
+        XCTAssertEqual(scheduler.offer(frameTime: 2.0), .hold)
+        XCTAssertEqual(scheduler.finalDelay(endTime: .nan), scheduler.nominalDelay, accuracy: 0.0001)
+        // The screen stayed still from 2 s until Stop at 7 s.
+        XCTAssertEqual(scheduler.finalDelay(endTime: 7.0), 5.0, accuracy: 0.0001)
+        // Stop right after the last frame still shows it for one frame.
+        XCTAssertEqual(scheduler.finalDelay(endTime: 2.01), scheduler.nominalDelay, accuracy: 0.0001)
+        XCTAssertEqual(scheduler.finalDelay(endTime: 5_000), GIFFrameScheduler.maxFrameDelay, accuracy: 0.0001)
+    }
+
     func testGIFFrameSchedulerStopsAtMemoryBudgetAndWarnsOnce() {
         // 960×540 BGRA frames in a 1 GiB budget.
         let realistic = GIFFrameScheduler(frameBytes: 960 * 540 * 4, fps: 30)

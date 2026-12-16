@@ -1097,6 +1097,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         cgImage: CGImage,
         targetDisplayID: CGDirectDisplayID? = nil,
         anchorRectTopLeft: CGRect? = nil,
+        pixelsPerPoint: CGFloat? = nil,
         defaultOpacity: Float,
         onSave: ((CGImage) -> Void)? = nil,
         onCopied: (() -> Void)? = nil,
@@ -1113,7 +1114,10 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         } else {
             screen = ScreenCaptureService.screenUnderCursor()
         }
-        let scale = screen?.backingScaleFactor ?? 2.0
+        // The image's own pixels per point when known (a capture from history), so a Retina
+        // capture pinned on a 1× display opens at the size it was taken, not twice that.
+        let knownScale = pixelsPerPoint.flatMap { $0.isFinite && $0 >= 1 ? $0 : nil }
+        let scale = knownScale ?? screen?.backingScaleFactor ?? 2.0
         let baseScale = 1.0 / scale
         let logicalSize = PinGeometry.size(imageWidth: cgImage.width, imageHeight: cgImage.height, scale: baseScale)
 

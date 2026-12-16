@@ -718,7 +718,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func rePinHistoryItem(_ item: ScreenshotHistoryItem) {
         guard let cg = loadHistoryImage(item) else { return }
-        spawnPin(cgImage: cg, targetDisplayID: nil)
+        spawnPin(cgImage: cg, targetDisplayID: nil, pixelsPerPoint: CGFloat(item.scaleFactor))
         configStore.statusMessage = L10n.t(
             "已从历史记录重新贴图 (\(item.dimensionText))",
             "Re-pinned screenshot from history (\(item.dimensionText))"
@@ -1671,11 +1671,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         configStore.statusMessage = L10n.t("已从剪贴板贴图", "Pinned from clipboard")
     }
 
-    private func spawnPin(cgImage: CGImage, targetDisplayID: CGDirectDisplayID?, anchorRectTopLeft: CGRect? = nil) {
+    /// - Parameter pixelsPerPoint: the image's scale when it is known and may differ from the
+    ///   display it opens on; otherwise the display's own scale is used.
+    private func spawnPin(
+        cgImage: CGImage,
+        targetDisplayID: CGDirectDisplayID?,
+        anchorRectTopLeft: CGRect? = nil,
+        pixelsPerPoint: CGFloat? = nil
+    ) {
         let controller = PinWindowController(
             cgImage: cgImage,
             targetDisplayID: targetDisplayID,
             anchorRectTopLeft: anchorRectTopLeft,
+            pixelsPerPoint: pixelsPerPoint,
             defaultOpacity: configStore.config.pin_default_opacity,
             onSave: { [weak self] image in
                 self?.saveImageToConfiguredFolder(image, appName: "Pin") { [weak self] url in
