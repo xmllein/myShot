@@ -1,0 +1,23 @@
+/* 「捷徑」App 中顯示的 myShot 動作名稱與說明（鍵為 MyShotAppIntents.swift 中的英文原文）。 */
+"Capture Area or Window" = "截取區域或視窗";
+"Start myShot interactive area and window capture." = "開始用 myShot 框選區域或視窗截圖。";
+"Capture Last Area" = "截取上次區域";
+"Re-open myShot capture with the previous selection region." = "用上次的選取範圍重新開始 myShot 截圖。";
+"Capture Window Under Cursor" = "截取游標下的視窗";
+"Instantly capture the window beneath the mouse cursor." = "立即截取滑鼠游標下方的視窗。";
+"Delayed Screenshot" = "延遲截圖";
+"Start a countdown before capturing the screen with myShot." = "倒數結束後再用 myShot 截圖。";
+"Delay (Seconds)" = "延遲（秒）";
+"Capture Text (OCR)" = "辨識文字 (OCR)";
+"Select an area of the screen and recognize its text." = "框選螢幕區域並辨識其中的文字。";
+"Toggle Screen Recording" = "開始或停止錄影";
+"Start or stop myShot screen recording (MP4 / MOV / GIF)." = "開始或停止 myShot 錄影（MP4 / MOV / GIF）。";
+"Pin Image from Clipboard" = "貼圖剪貼簿圖片";
+"Float the current clipboard image above all windows." = "把剪貼簿中的圖片固定顯示在所有視窗之上。";
+"Open Screenshot History" = "打開截圖歷史";
+"Open myShot screenshot history." = "打開 myShot 截圖歷史。";
+"Capture Area" = "截取區域";
+"Capture Text" = "辨識文字";
+"Record Screen" = "錄影";
+"Pin Clipboard" = "貼圖剪貼簿";
+"Screenshot History" = "截圖歷史";
