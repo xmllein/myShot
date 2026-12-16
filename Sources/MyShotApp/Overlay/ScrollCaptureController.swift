@@ -178,8 +178,9 @@ private final class ScrollBorderView: NSView {
 
 final class ScrollCaptureController {
     private let screen: NSScreen
-    private let displayID: CGDirectDisplayID
-    private let cgBounds: CGRect
+    let displayID: CGDirectDisplayID
+    /// The display's CoreGraphics bounds when the capture began.
+    let cgBounds: CGRect
     private let selectionTopLeft: CGRect
     private let scaleFactor: CGFloat
     private let config: AppConfigModel

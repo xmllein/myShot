@@ -968,6 +968,31 @@ final class MyShotAppTests: XCTestCase {
         }
     }
 
+    func testDisplayLayoutFindsRemovedResizedAndMovedDisplays() {
+        let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let external = CGRect(x: 1512, y: -200, width: 2560, height: 1440)
+        let expected: [CGDirectDisplayID: CGRect] = [1: main, 2: external]
+
+        XCTAssertTrue(DisplayLayout.changedDisplays(expected: expected, current: expected).isEmpty)
+        // A display added later does not affect what was captured.
+        XCTAssertTrue(DisplayLayout.changedDisplays(
+            expected: expected,
+            current: [1: main, 2: external, 3: CGRect(x: -1920, y: 0, width: 1920, height: 1080)]
+        ).isEmpty)
+        // Unplugged.
+        XCTAssertEqual(DisplayLayout.changedDisplays(expected: expected, current: [1: main]), [2])
+        // Resolution changed.
+        XCTAssertEqual(DisplayLayout.changedDisplays(
+            expected: expected,
+            current: [1: CGRect(x: 0, y: 0, width: 1800, height: 1169), 2: external]
+        ), [1])
+        // Rearranged in System Settings.
+        XCTAssertEqual(DisplayLayout.changedDisplays(
+            expected: expected,
+            current: [1: main, 2: CGRect(x: -2560, y: 0, width: 2560, height: 1440)]
+        ), [2])
+    }
+
     func testCaptureGeometryRetinaScalingAndClamping() {
         // 1440×900 pt display captured at 2× (2880×1800 px).
         let retina = CaptureGeometry(imageWidth: 2880, imageHeight: 1800, logicalSize: CGSize(width: 1440, height: 900))

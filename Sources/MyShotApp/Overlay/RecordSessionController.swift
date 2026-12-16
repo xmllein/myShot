@@ -367,7 +367,9 @@ enum RecordSessionOutcome {
 }
 
 final class RecordSessionController {
-    private let displayID: CGDirectDisplayID
+    let displayID: CGDirectDisplayID
+    /// The display's CoreGraphics bounds when the session began, to notice it being resized or removed.
+    let displayBounds: CGRect
     private let screenFrame: NSRect
     private let selectionTopLeft: CGRect
     private let scaleFactor: CGFloat
@@ -410,6 +412,7 @@ final class RecordSessionController {
         onFinished: @escaping (RecordSessionOutcome) -> Void
     ) {
         self.displayID = displayID
+        self.displayBounds = CGDisplayBounds(displayID)
         self.screenFrame = screen.frame
         self.selectionTopLeft = selectionTopLeft
         self.scaleFactor = scaleFactor

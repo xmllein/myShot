@@ -131,6 +131,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         historyStore.onProblem = { [weak self] message in
             self?.showFeedback(message, isError: true)
         }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleScreenParametersChanged(_:)),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
         configStore.onLanguageChanged = { [weak self] in
             self?.setupMainMenu()
             self?.rebuildMenuBarMenu()
@@ -699,6 +705,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             symbol: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
             duration: isError ? 3.0 : 1.6
         )
+    }
+
+    /// A display was unplugged, resized, or rearranged. Captures laid out for the old geometry are
+    /// closed instead of being left on the wrong screen or at the wrong size. A recording in progress
+    /// is left alone: if its display goes away, the recorder saves it and reports the interruption.
+    @objc private func handleScreenParametersChanged(_ notification: Notification) {
+        let current = ScreenCaptureService.activeDisplayBounds()
+        // An empty list means the display list could not be read right now; do not act on it.
+        guard !current.isEmpty else { return }
+        func hasChanged(_ displayID: CGDirectDisplayID, _ bounds: CGRect) -> Bool {
+            !DisplayLayout.changedDisplays(expected: [displayID: bounds], current: current).isEmpty
+        }
+
+        let affectedOverlays = activeOverlays.filter { hasChanged($0.displayID, $0.cgBounds) }
+        if !affectedOverlays.isEmpty {
+            if affectedOverlays.count == activeOverlays.count || affectedOverlays.contains(where: \.hasSelection) {
+                handleOverlayResult(.cancel)
+                showFeedback(L10n.t(
+                    "显示器布局已变化，已取消截图，请重新截图",
+                    "The display layout changed, so the capture was cancelled. Please capture again."
+                ), isError: true)
+            } else {
+                // Nothing selected there: drop only those screens and keep the selection elsewhere.
+                for overlay in affectedOverlays {
+                    overlay.close()
+                }
+                activeOverlays.removeAll { overlay in affectedOverlays.contains { $0 === overlay } }
+            }
+        }
+
+        if let scroll = activeScrollCapture, hasChanged(scroll.displayID, scroll.cgBounds) {
+            scroll.cancel()
+            showFeedback(L10n.t(
+                "显示器布局已变化，已取消长截图，请重新开始",
+                "The display layout changed, so the scrolling capture was cancelled. Please start again."
+            ), isError: true)
+        }
+
+        if let rec = activeRecordSession, !rec.isCurrentlyRecording, hasChanged(rec.displayID, rec.displayBounds) {
+            rec.cancel()
+            showFeedback(L10n.t(
+                "显示器布局已变化，已取消录屏设置，请重新选择区域",
+                "The display layout changed, so recording setup was cancelled. Please select the area again."
+            ), isError: true)
+        }
     }
 
     private func closeAllOverlays() {
