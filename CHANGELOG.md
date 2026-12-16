@@ -11,14 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Traditional Chinese (繁體中文)** interface language, chosen automatically for `zh-Hant`, `zh-TW`, `zh-HK`, and `zh-MO` systems, plus Traditional Chinese permission prompts and `README.zh-TW.md`.
 - **Privacy section** in *Preferences → General* summarizing what stays on the Mac, with buttons to manage history and open the data folder.
 - Recording bar now shows when the microphone, system audio, or camera is in use.
+- **Confirmation HUD** after copy, save, color pick, QR copy, history copy, and scrolling capture, plus visible errors when saving fails, the clipboard holds no image, or Screen Recording permission is missing. Confirmations can be turned off in *Preferences → Capture* (“Show a confirmation when done”); errors always show.
+- Hidden main menu so ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z work in text fields (OCR result, annotation text, Preferences, history search) and ⌘W closes windows. It has no Quit item, so ⌘Q cannot end a capture or recording by accident.
 
 ### Changed
 - Shorter, consistent names across the menu bar, Preferences, status messages, history, OCR window, and automation. Recording settings moved to their own Preferences page, and capture modes are shown as an *Action | Hotkey | Options* table.
 - Menu items and hotkey hints follow the configured hotkeys instead of a hardcoded `⌥A`.
 - Permission prompts now say where captures, audio, and video go, and are localized in English, Simplified Chinese, and Traditional Chinese.
 - README rewritten: install first, shorter feature list, privacy details, and links to all three languages.
+- **Esc steps back one layer** in the capture overlay: it first deselects the selected annotation, then returns to the Select tool, and only then cancels the capture.
 
 ### Fixed
+- Taking a screenshot while recording no longer stops the recording (and no longer leaves its file behind while reporting it as cancelled). Starting a second recording from the overlay while one is running is refused with a message.
+- Cancelling a recording deletes the partly written file, including when the cancel lands while the recorder is still starting.
+- Clicking outside the selection while it has annotations no longer starts a new selection that silently discards every annotation; a hint explains how to select again (undo the annotations first).
 - The update-check description no longer claims there is no network access while it is off; a manual check also contacts GitHub.
 - Website and README no longer claim "zero network requests".
 

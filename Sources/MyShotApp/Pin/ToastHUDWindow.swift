@@ -9,7 +9,7 @@ struct ToastHUDView: View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(symbol.hasPrefix("exclamationmark") ? Color.orange : Color.accentColor)
             Text(message)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.primary)
@@ -24,7 +24,7 @@ struct ToastHUDView: View {
 }
 
 /// Short, click-through confirmation shown near the top of the screen under the cursor,
-/// for actions that finish without any other visible UI (e.g. ones triggered by a URL).
+/// for actions that finish without any other visible UI (copy, save, color pick, failures).
 final class ToastHUDController {
     private let panel: NSPanel
     private var dismissWorkItem: DispatchWorkItem?

@@ -528,6 +528,7 @@ struct PreferencesView: View {
                 }
 
                 Toggle(L10n.t("保存后同时复制", "Also copy after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
+                Toggle(L10n.t("完成后显示提示", "Show a confirmation when done", isEnglish: en), isOn: $store.config.show_action_feedback)
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {

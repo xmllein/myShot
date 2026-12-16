@@ -376,6 +376,8 @@ final class RecordSessionController {
 
     private var timer: Timer?
     private var stopRequested = false
+    /// Set by `cancel()`, so a recorder start that is still in flight is stopped and discarded.
+    private var cancelRequested = false
     private var keyMonitor: Any?
 
     var isCurrentlyRecording: Bool { state.isRecording }
@@ -616,6 +618,13 @@ final class RecordSessionController {
 
             do {
                 _ = try await self.recorder.start(options: opts)
+                if self.cancelRequested {
+                    // Cancelled while the recorder was starting: discard what it began writing.
+                    if let url = await self.recorder.stop() {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                    return
+                }
                 self.state.errorMessage = nil
                 self.state.isRecording = true
                 self.state.isPaused = false
@@ -635,6 +644,7 @@ final class RecordSessionController {
             } catch {
                 self.inputHighlightController?.close()
                 self.inputHighlightController = nil
+                guard !self.cancelRequested else { return }
                 self.state.errorMessage = L10n.t("启动录屏失败：\(error.localizedDescription)", "Failed to start recording: \(error.localizedDescription)")
                 self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
@@ -650,7 +660,7 @@ final class RecordSessionController {
 
     func stopAndSave() {
         // The GIF frame limit can trigger this while the user also clicks Stop; save only once.
-        guard !stopRequested else { return }
+        guard !stopRequested, !cancelRequested else { return }
         stopRequested = true
         timer?.invalidate()
         timer = nil
@@ -662,11 +672,16 @@ final class RecordSessionController {
     }
 
     func cancel() {
+        guard !cancelRequested, !stopRequested else { return }
+        cancelRequested = true
         timer?.invalidate()
         timer = nil
         if state.isRecording {
             Task { @MainActor in
-                _ = await recorder.stop()
+                // A cancelled recording must not leave a file behind in the save folder.
+                if let url = await recorder.stop() {
+                    try? FileManager.default.removeItem(at: url)
+                }
                 teardown()
                 onFinished(nil)
             }

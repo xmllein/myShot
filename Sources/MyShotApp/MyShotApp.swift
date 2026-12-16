@@ -127,10 +127,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             historyStore.reloadFromDisk()
         }
         configStore.onLanguageChanged = { [weak self] in
+            self?.setupMainMenu()
             self?.rebuildMenuBarMenu()
             self?.preferencesWindow?.title = L10n.t("myShot 偏好设置", "myShot Preferences")
             self?.historyWindow?.title = L10n.t("myShot 截图历史", "myShot Screenshot History")
         }
+        setupMainMenu()
         setupMenuBar()
         setupHotkeys()
         AutomationBridge.shared.register { [weak self] action in
@@ -191,6 +193,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .checkForUpdates:
             menuCheckForUpdates()
         }
+    }
+
+    // MARK: - Main Menu (never visible)
+
+    /// An accessory app shows no menu bar, but AppKit still routes ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z and ⌘W
+    /// through `NSApp.mainMenu`. Without it those shortcuts do nothing in text fields (OCR result,
+    /// annotation text, Preferences, history search) and windows cannot be closed from the keyboard.
+    /// The capture canvas and pins claim their own ⌘Z / ⌘C / ⌘S first in `performKeyEquivalent`,
+    /// so this menu only serves text fields and ordinary windows.
+    /// There is deliberately no Quit item: ⌘Q must not end a capture or a recording by accident.
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        func submenu(_ title: String) -> NSMenu {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            item.submenu = menu
+            mainMenu.addItem(item)
+            return menu
+        }
+
+        func add(
+            _ menu: NSMenu,
+            _ title: String,
+            _ action: Selector,
+            _ key: String,
+            _ modifiers: NSEvent.ModifierFlags = .command,
+            target: AnyObject? = nil
+        ) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = target
+            menu.addItem(item)
+        }
+
+        // AppKit treats the first submenu as the application menu.
+        let appMenu = submenu("myShot")
+        add(appMenu, L10n.t("偏好设置…", "Settings…"), #selector(openPreferences), ",", target: self)
+
+        let editMenu = submenu(L10n.t("编辑", "Edit"))
+        add(editMenu, L10n.t("撤销", "Undo"), Selector(("undo:")), "z")
+        add(editMenu, L10n.t("重做", "Redo"), Selector(("redo:")), "z", [.command, .shift])
+        editMenu.addItem(.separator())
+        add(editMenu, L10n.t("剪切", "Cut"), #selector(NSText.cut(_:)), "x")
+        add(editMenu, L10n.t("复制", "Copy"), #selector(NSText.copy(_:)), "c")
+        add(editMenu, L10n.t("粘贴", "Paste"), #selector(NSText.paste(_:)), "v")
+        add(editMenu, L10n.t("全选", "Select All"), #selector(NSText.selectAll(_:)), "a")
+
+        let windowMenu = submenu(L10n.t("窗口", "Window"))
+        add(windowMenu, L10n.t("关闭", "Close"), #selector(NSWindow.performClose(_:)), "w")
+        add(windowMenu, L10n.t("最小化", "Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m")
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 
     // MARK: - Menu Bar (NSStatusItem)
@@ -415,10 +471,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func copyHistoryItem(_ item: ScreenshotHistoryItem) {
         guard let cg = historyStore.loadImage(for: item) else { return }
         ClipboardService.copyImage(cg, scaleFactor: CGFloat(item.scaleFactor))
-        configStore.statusMessage = L10n.t(
+        showFeedback(L10n.t(
             "已从历史记录复制截图 (\(item.dimensionText))",
             "Copied screenshot from history (\(item.dimensionText))"
-        )
+        ))
     }
 
     private func rePinHistoryItem(_ item: ScreenshotHistoryItem) {
@@ -545,9 +601,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return true
         }
         configStore.hasScreenPermission = false
-        configStore.statusMessage = L10n.t("需要录屏权限，授权后请重启 myShot", "Screen Recording permission needed — grant it, then relaunch myShot")
+        showFeedback(L10n.t("需要录屏权限，授权后请重启 myShot", "Screen Recording permission needed — grant it, then relaunch myShot"), isError: true)
         ScreenCaptureService.requestPermission()
         return false
+    }
+
+    /// Records `message` for the Preferences status bar and, unless the user turned confirmations
+    /// off, shows it as a short click-through HUD: copy, save and color pick otherwise finish with
+    /// no visible sign. Failures are always shown; `force` shows a confirmation regardless.
+    private func showFeedback(_ message: String, isError: Bool = false, force: Bool = false) {
+        configStore.statusMessage = message
+        guard isError || force || configStore.config.show_action_feedback else { return }
+        activeToast?.close()
+        activeToast = ToastHUDController(
+            message: message,
+            symbol: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+            duration: isError ? 3.0 : 1.6
+        )
     }
 
     private func closeAllOverlays() {
@@ -569,8 +639,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         activeBeautifySession = beautifyMode
         activeScrollCapture?.cancel()
         activeScrollCapture = nil
-        activeRecordSession?.cancel()
-        activeRecordSession = nil
+        // A recording in progress keeps running: a screenshot taken meanwhile must not end it.
+        // Only a recording that is still being set up is dropped.
+        if let rec = activeRecordSession, !rec.isCurrentlyRecording {
+            rec.cancel()
+            activeRecordSession = nil
+        }
         preferencesWindow?.orderOut(nil)
 
         let cursorDisplayID = ScreenCaptureService.screenUnderCursor().map { ScreenCaptureService.displayID(for: $0) }
@@ -582,7 +656,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let showCursor = self.configStore.config.capture_cursor
                 let captures = await ScreenCaptureService.captureAllDisplays(showCursor: showCursor)
                 guard !captures.isEmpty else {
-                    self.configStore.statusMessage = L10n.t("截图失败，请检查录屏权限", "Capture failed — check Screen Recording permission")
+                    self.showFeedback(L10n.t("截图失败，请检查录屏权限", "Capture failed — check Screen Recording permission"), isError: true)
                     return
                 }
 
@@ -654,10 +728,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     actionKind: .copy,
                     sourceAppName: payload.sourceAppName
                 )
-                configStore.statusMessage = L10n.t(
+                showFeedback(L10n.t(
                     "已复制（\(payload.image.width)×\(payload.image.height)）",
                     "Copied (\(payload.image.width)×\(payload.image.height))"
-                )
+                ))
             }
         case let .pin(payload):
             lastSelection = (payload.displayID, payload.selection)
@@ -679,7 +753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             saveImageToConfiguredFolder(payload.image, appName: payload.sourceAppName) { [weak self] url in
                 guard let self else { return }
                 guard let url else {
-                    configStore.statusMessage = L10n.t("保存文件失败", "Failed to save file")
+                    showFeedback(L10n.t("保存文件失败", "Failed to save file"), isError: true)
                     return
                 }
                 if configStore.config.copy_to_clipboard_after_save {
@@ -694,23 +768,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     sourceAppName: payload.sourceAppName,
                     savedFilePath: url.path
                 )
-                configStore.statusMessage = L10n.t(
+                showFeedback(L10n.t(
                     "已保存到 \(url.lastPathComponent)",
                     "Saved to \(url.lastPathComponent)"
-                )
+                ))
             }
         case let .ocr(img):
             presentOCR(for: img)
         case let .startScrollCapture(sel, displayID, scaleFactor):
             startScrollCapture(selectionTopLeft: sel, displayID: displayID, scaleFactor: scaleFactor)
         case let .startRecord(sel, displayID, scaleFactor):
+            if activeRecordSession?.isCurrentlyRecording == true {
+                showFeedback(L10n.t("正在录屏，先停止当前录屏", "Already recording — stop it first"), isError: true)
+                return
+            }
             startRecordSession(selectionTopLeft: sel, displayID: displayID, scaleFactor: scaleFactor)
         case let .copyColor(colorStr):
             ClipboardService.copyText(colorStr)
-            configStore.statusMessage = L10n.t("已复制色值 \(colorStr)", "Copied color \(colorStr)")
+            showFeedback(L10n.t("已复制色值 \(colorStr)", "Copied color \(colorStr)"))
         case let .copyBarcode(payload):
             ClipboardService.copyText(payload)
-            configStore.statusMessage = L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode content")
+            showFeedback(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode content"))
         case let .openBarcodeURL(url):
             NSWorkspace.shared.open(url)
             configStore.statusMessage = L10n.t("已打开链接：\(url.absoluteString)", "Opened link: \(url.absoluteString)")
@@ -786,25 +864,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case let .copy(img, sf):
                 ClipboardService.copyImage(img, scaleFactor: sf)
                 self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
-                self.configStore.statusMessage = L10n.t(
+                self.showFeedback(L10n.t(
                     "已复制长截图（\(img.width)×\(img.height)）",
                     "Copied scrolling capture (\(img.width)×\(img.height))"
-                )
+                ))
             case let .save(img, sf):
                 self.saveImageToConfiguredFolder(img, appName: "ScrollCapture") { [weak self] url in
                     guard let self else { return }
                     guard let url else {
-                        self.configStore.statusMessage = L10n.t("保存长截图失败", "Failed to save scrolling capture")
+                        self.showFeedback(L10n.t("保存长截图失败", "Failed to save scrolling capture"), isError: true)
                         return
                     }
                     if self.configStore.config.copy_to_clipboard_after_save {
                         ClipboardService.copyImage(img, scaleFactor: sf)
                     }
                     self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture", savedFilePath: url.path)
-                    self.configStore.statusMessage = L10n.t(
+                    self.showFeedback(L10n.t(
                         "长截图已保存：\(url.lastPathComponent)",
                         "Scrolling capture saved: \(url.lastPathComponent)"
-                    )
+                    ))
                 }
             case let .pin(img, sf):
                 self.spawnPin(cgImage: img, targetDisplayID: displayID)
@@ -827,7 +905,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Task { @MainActor in
             let showCursor = self.configStore.config.capture_cursor
             guard let capture = await ScreenCaptureService.captureDisplayUnderCursor(showCursor: showCursor) else {
-                self.configStore.statusMessage = L10n.t("截取窗口失败", "Failed to capture window")
+                self.showFeedback(L10n.t("截取窗口失败", "Failed to capture window"), isError: true)
                 return
             }
             let displayBounds = capture.cgBounds
@@ -862,17 +940,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     actionKind: .window,
                     sourceAppName: target.appName
                 )
-                self.configStore.statusMessage = L10n.t(
-                    "已截取「\(name)」（\(exported.width)×\(exported.height)）",
-                    "Captured \"\(name)\" (\(exported.width)×\(exported.height))"
-                )
-                if confirmVisibly {
-                    self.activeToast?.close()
-                    self.activeToast = ToastHUDController(message: L10n.t(
-                        "已复制「\(name)」",
-                        "Copied \"\(name)\""
-                    ))
-                }
+                // A URL-triggered capture finishes without any overlay, so it always confirms
+                // visibly that the clipboard was replaced, whatever the feedback setting.
+                self.showFeedback(L10n.t(
+                    "已复制「\(name)」（\(exported.width)×\(exported.height)）",
+                    "Copied \"\(name)\" (\(exported.width)×\(exported.height))"
+                ), force: confirmVisibly)
             }
         }
     }
@@ -889,15 +962,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .clipboard:
             ClipboardService.copyImage(img, scaleFactor: scaleFactor)
             recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
-            configStore.statusMessage = L10n.t(
+            showFeedback(L10n.t(
                 "已复制带壳截图（\(img.width)×\(img.height)）",
                 "Copied framed capture (\(img.width)×\(img.height))"
-            )
+            ))
         case .localFile:
             saveImageToConfiguredFolder(img, appName: sourceAppName) { [weak self] url in
                 guard let self else { return }
                 guard let url else {
-                    configStore.statusMessage = L10n.t("保存带壳截图失败", "Failed to save framed capture")
+                    showFeedback(L10n.t("保存带壳截图失败", "Failed to save framed capture"), isError: true)
                     return
                 }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
@@ -913,10 +986,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self else { return }
                 guard let url else {
                     recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
-                    configStore.statusMessage = L10n.t(
+                    showFeedback(L10n.t(
                         "已复制带壳截图，但保存失败",
                         "Copied framed capture, but saving failed"
-                    )
+                    ), isError: true)
                     return
                 }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
@@ -931,7 +1004,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func beautifyClipboardImage() {
         guard let cg = ClipboardService.readImage() else {
-            configStore.statusMessage = L10n.t("剪贴板里没有图片", "No image in clipboard")
+            showFeedback(L10n.t("剪贴板里没有图片", "No image in clipboard"), isError: true)
             return
         }
         let scale = ScreenCaptureService.screenUnderCursor()?.backingScaleFactor ?? 2.0
@@ -943,7 +1016,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             frameStyle: configStore.config.beautify_frame_style,
             cornerRadiusLogical: CGFloat(max(12, configStore.config.corner_radius_px))
         ) else {
-            configStore.statusMessage = L10n.t("生成带壳截图失败", "Failed to create framed capture")
+            showFeedback(L10n.t("生成带壳截图失败", "Failed to create framed capture"), isError: true)
             return
         }
         deliverBeautifiedOutput(framed, scaleFactor: scale)
@@ -951,7 +1024,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func pinFromClipboard() {
         guard let cg = ClipboardService.readImage() else {
-            configStore.statusMessage = L10n.t("剪贴板里没有图片", "No image in clipboard")
+            showFeedback(L10n.t("剪贴板里没有图片", "No image in clipboard"), isError: true)
             return
         }
         spawnPin(cgImage: cg, targetDisplayID: nil)

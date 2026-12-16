@@ -338,6 +338,8 @@ struct AppConfigModel: Codable, Equatable {
     var default_format: ImageFormatModel = .Png
     var filename_template: String = FilenameTemplateFormatter.defaultTemplate
     var copy_to_clipboard_after_save: Bool = true
+    /// Show a short on-screen confirmation after copy, save, pin, color pick and similar actions.
+    var show_action_feedback: Bool = true
     var capture_cursor: Bool = false
     var show_crosshair: Bool = true
     var show_magnifier: Bool = true
@@ -389,6 +391,7 @@ struct AppConfigModel: Codable, Equatable {
         default_format = (try? c.decode(ImageFormatModel.self, forKey: .default_format)) ?? def.default_format
         filename_template = (try? c.decode(String.self, forKey: .filename_template)) ?? def.filename_template
         copy_to_clipboard_after_save = (try? c.decode(Bool.self, forKey: .copy_to_clipboard_after_save)) ?? def.copy_to_clipboard_after_save
+        show_action_feedback = (try? c.decode(Bool.self, forKey: .show_action_feedback)) ?? def.show_action_feedback
         capture_cursor = (try? c.decode(Bool.self, forKey: .capture_cursor)) ?? def.capture_cursor
         show_crosshair = (try? c.decode(Bool.self, forKey: .show_crosshair)) ?? def.show_crosshair
         show_magnifier = (try? c.decode(Bool.self, forKey: .show_magnifier)) ?? def.show_magnifier

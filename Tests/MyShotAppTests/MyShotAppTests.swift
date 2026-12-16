@@ -18,6 +18,7 @@ final class MyShotAppTests: XCTestCase {
         original.record_format = .gif
         original.record_fps = 15
         original.double_click_action = .pin
+        original.show_action_feedback = false
         original.language = .en
         original.hotkeys.capture_area = "Cmd + Shift + 4"
 
@@ -42,6 +43,8 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(decoded.default_format, .Png)
         XCTAssertEqual(decoded.record_fps, 30)
         XCTAssertEqual(decoded.double_click_action, .copy)
+        // Configs written before the setting existed keep confirmations on.
+        XCTAssertTrue(decoded.show_action_feedback)
     }
 
     func testLocalizationHelper() {

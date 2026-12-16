@@ -18,6 +18,14 @@ private final class PinAccessoryPanel: NSPanel {
         }
         super.keyDown(with: event)
     }
+
+    /// Lets the pin's own ⌘C / ⌘S / ⌘Z win over the app's Edit menu.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command), onForwardKeyDown?(event) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 }
 
 final class PinControlState: ObservableObject {
@@ -1041,6 +1049,18 @@ final class PinContentView: NSView, NSTextFieldDelegate {
         if !handleShortcutKeyDown(event) {
             super.keyDown(with: event)
         }
+    }
+
+    /// Lets the pin's own ⌘C / ⌘S / ⌘Z win over the app's Edit menu. While a text annotation is
+    /// being typed, `handleShortcutKeyDown` declines and the Edit menu serves the field editor.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let responder = window?.firstResponder
+        if event.modifierFlags.contains(.command),
+           responder === self || responder === window,
+           handleShortcutKeyDown(event) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     @discardableResult

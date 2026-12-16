@@ -890,6 +890,23 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Keyboard & Scroll Events
 
+    /// ⌘-shortcuts would otherwise go to the app's Edit menu first (⌘Z to the window's undo
+    /// manager, ⌘C to `copy:`); the canvas handles its own in `keyDown`. While an inline text
+    /// field is editing, the field editor is first responder and the Edit menu serves it instead.
+    /// ⌘W and ⌘M are left to the menu so the re-edit window can still be closed or minimized.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let responder = window?.firstResponder
+        guard mods.contains(.command),
+              responder === self || responder === window,
+              !["w", "m"].contains(chars) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        keyDown(with: event)
+        return true
+    }
+
     override func keyDown(with event: NSEvent) {
         if activeTextField != nil {
             super.keyDown(with: event)
@@ -905,9 +922,18 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             deleteSelectedAnnotation()
             return
         }
-        // Escape
+        // Escape steps back one layer at a time, so a single press never discards annotations:
+        // selected annotation -> drawing tool -> whole capture.
         if keyCode == 53 {
-            onFinish(.cancel)
+            if selectedAnnotationIndex != nil {
+                selectedAnnotationIndex = nil
+                needsDisplay = true
+            } else if toolbarState.activeTool != .select {
+                toolbarState.activeTool = .select
+                needsDisplay = true
+            } else {
+                onFinish(.cancel)
+            }
             return
         }
         // Enter / Return -> Copy
@@ -1172,6 +1198,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             } else if editOnlyMode {
                 selectedAnnotationIndex = nil
                 dragMode = .none
+            } else if !annotations.isEmpty {
+                // Starting a new selection would throw away every annotation with no way back,
+                // and a stray click just outside the selection while drawing is easy to make.
+                selectedAnnotationIndex = nil
+                dragMode = .none
+                showOverlayToast(L10n.t(
+                    "已有标注，不会重新框选。撤销全部标注后可重新框选",
+                    "Annotations keep this selection. Undo them all to select again"
+                ))
             } else {
                 onSelectionStarted(capture.displayID)
                 dragMode = .creatingSelection
