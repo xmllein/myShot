@@ -1,10 +1,12 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum PrefCategory: String, CaseIterable, Identifiable {
-    case quickStart
+    case hotkeys
     case capture
+    case output
     case record
     case beautify
     case annotation
@@ -18,7 +20,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 
     /// The Preferences page last looked at, so the window reopens where the user left it.
     static var lastViewed: PrefCategory {
-        get { UserDefaults.standard.string(forKey: lastViewedKey).flatMap(PrefCategory.init(rawValue:)) ?? .quickStart }
+        get { UserDefaults.standard.string(forKey: lastViewedKey).flatMap(PrefCategory.init(rawValue:)) ?? .general }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: lastViewedKey) }
     }
 
@@ -31,23 +33,27 @@ enum PrefCategory: String, CaseIterable, Identifiable {
             return match
         }
         switch key {
-        case "start", "help": return .quickStart
-        case "hotkeys", "shortcuts", "save": return .capture
+        // Quick Start became the welcome window, shown from General.
+        case "start", "help", "quickstart", "welcome": return .general
+        case "hotkey", "shortcuts", "keys": return .hotkeys
+        case "selection", "colorpicker", "color", "history": return .capture
+        case "save", "saving", "export", "format", "filename", "watermark": return .output
         case "recording", "video": return .record
-        case "frames", "frame", "mockup": return .beautify
+        case "frames", "frame", "mockup", "shadow", "corners": return .beautify
         case "annotate", "annotations": return .annotation
         case "pins": return .pin
-        case "privacy", "language", "permissions", "updates": return .general
+        case "privacy", "language", "permissions", "updates", "import", "settingsfile", "menubar": return .general
         default: return nil
         }
     }
 
     func title(isEnglish: Bool) -> String {
         switch self {
-        case .quickStart: return L10n.t("快速上手", "Quick Start", isEnglish: isEnglish)
+        case .hotkeys: return L10n.t("快捷键", "Hotkeys", isEnglish: isEnglish)
         case .capture: return L10n.t("截图", "Capture", isEnglish: isEnglish)
+        case .output: return L10n.t("输出", "Output", isEnglish: isEnglish)
         case .record: return L10n.t("录屏", "Recording", isEnglish: isEnglish)
-        case .beautify: return L10n.t("带壳", "Frames", isEnglish: isEnglish)
+        case .beautify: return L10n.t("美化", "Beautify", isEnglish: isEnglish)
         case .annotation: return L10n.t("标注", "Annotate", isEnglish: isEnglish)
         case .pin: return L10n.t("贴图", "Pin", isEnglish: isEnglish)
         case .general: return L10n.t("通用", "General", isEnglish: isEnglish)
@@ -57,20 +63,22 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 
     func subtitle(isEnglish: Bool) -> String {
         switch self {
-        case .quickStart:
-            return L10n.t("常用功能和快捷键", "Core features and shortcuts", isEnglish: isEnglish)
+        case .hotkeys:
+            return L10n.t("在任何应用中都能用的全局快捷键", "Global hotkeys that work in any app", isEnglish: isEnglish)
         case .capture:
-            return L10n.t("快捷键、取色、保存和水印", "Hotkeys, color picker, saving, and watermark", isEnglish: isEnglish)
+            return L10n.t("选区、遮罩、取色和截图历史", "Selection, dimming, color picker, and history", isEnglish: isEnglish)
+        case .output:
+            return L10n.t("保存位置、格式、文件名和水印", "Save location, format, file name, and watermark", isEnglish: isEnglish)
         case .record:
             return L10n.t("录屏的默认参数", "Default recording settings", isEnglish: isEnglish)
         case .beautify:
-            return L10n.t("为截图加上设备外壳和背景", "Add a device frame and backdrop", isEnglish: isEnglish)
+            return L10n.t("圆角、窗口阴影、设备外壳和背景", "Rounded corners, window shadow, device frame, and backdrop", isEnglish: isEnglish)
         case .annotation:
-            return L10n.t("线宽和标注快捷键", "Stroke width and annotation keys", isEnglish: isEnglish)
+            return L10n.t("默认颜色、线宽、字号和打码方式", "Default color, stroke, text size, and blur", isEnglish: isEnglish)
         case .pin:
             return L10n.t("让图片置顶显示", "Keep images on top", isEnglish: isEnglish)
         case .general:
-            return L10n.t("隐私、语言、权限和更新", "Privacy, language, permissions, and updates", isEnglish: isEnglish)
+            return L10n.t("隐私、启动、语言、权限、更新和设置文件", "Privacy, startup, language, permissions, updates, and the settings file", isEnglish: isEnglish)
         case .about:
             return L10n.t("开源的 macOS 截图工具", "Open-source screenshot tool for macOS", isEnglish: isEnglish)
         }
@@ -78,8 +86,9 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .quickStart: return "sparkles"
+        case .hotkeys: return "command"
         case .capture: return "viewfinder"
+        case .output: return "square.and.arrow.down"
         case .record: return "record.circle"
         case .beautify: return "macwindow.on.rectangle"
         case .annotation: return "pencil.and.outline"
@@ -91,8 +100,9 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 
     var badgeColor: Color {
         switch self {
-        case .quickStart: return .blue
-        case .capture: return .indigo
+        case .hotkeys: return .indigo
+        case .capture: return .cyan
+        case .output: return .green
         case .record: return .red
         case .beautify: return .purple
         case .annotation: return .orange
@@ -100,6 +110,49 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .general: return .gray
         case .about: return .teal
         }
+    }
+
+    /// Words for what each page holds, in English and Chinese, so the sidebar search finds a
+    /// setting by name whatever the interface language.
+    private var searchKeywords: (zh: String, en: String) {
+        switch self {
+        case .hotkeys:
+            return ("快捷键 热键 按键 键盘 全屏 长截图 延时 贴图 历史", "hotkey shortcut key keyboard full screen scrolling delayed pin history")
+        case .capture:
+            return ("选区 十字线 放大镜 光标 鼠标 双击 多窗口 取色 颜色 遮罩 暗度 桌面图标 声音 快门 历史",
+                    "selection crosshair magnifier loupe cursor pointer double-click multi-window color picker hex dim overlay desktop icons sound shutter history")
+        case .output:
+            return ("保存 位置 文件夹 格式 质量 文件名 水印 缩略图 提示 访达",
+                    "save location folder format png jpeg jpg webp quality file name watermark thumbnail confirmation finder")
+        case .record:
+            return ("录屏 视频 帧率 麦克风 音频 系统声音 画质 分辨率 倒计时 光标",
+                    "record recording video gif mp4 mov fps frame rate microphone audio quality resolution retina countdown cursor")
+        case .beautify:
+            return ("美化 外壳 设备 边框 背景 圆角 阴影 边距", "beautify frame mockup device bezel background backdrop corners shadow padding")
+        case .annotation:
+            return ("标注 颜色 线宽 粗细 字号 文字 马赛克 毛玻璃 打码 样式 记住", "annotate annotation color stroke width font text size mosaic blur pixelate frosted style remember")
+        case .pin:
+            return ("贴图 置顶 透明度 缩放 双击 对比 网格", "pin float on top opacity zoom double-click compare grid")
+        case .general:
+            return ("通用 隐私 启动 登录 语言 权限 更新 自动化 快捷指令 配置 设置文件 导入 导出 恢复默认 菜单栏 图标 欢迎 入门",
+                    "general privacy startup login language permission update automation url shortcuts raycast settings file import export reset defaults menu bar icon welcome")
+        case .about:
+            return ("关于 版本 许可 开源", "about version license open source")
+        }
+    }
+
+    /// Whether the page matches the sidebar search; every word of the query has to match.
+    func matches(search query: String) -> Bool {
+        let words = query.lowercased().split(whereSeparator: { $0.isWhitespace })
+        guard !words.isEmpty else { return true }
+        let keywords = searchKeywords
+        let haystack = [
+            title(isEnglish: true), title(isEnglish: false),
+            subtitle(isEnglish: true), subtitle(isEnglish: false),
+            keywords.en, keywords.zh, L10n.t(keywords.zh, keywords.en, isEnglish: false),
+            rawValue,
+        ].joined(separator: " ").lowercased()
+        return words.allSatisfy { haystack.contains($0) }
     }
 }
 
@@ -118,9 +171,13 @@ struct PreferencesView: View {
     let onOpenSaveDir: () -> Void
     /// History has one home, its own window; Preferences links to it instead of embedding a second copy.
     let onOpenHistory: () -> Void
+    /// Shows the welcome window (permission, a first capture, the main hotkeys) again.
+    let onShowWelcome: () -> Void
 
-    /// Opens on the page last looked at; Quick Start only the first time.
+    /// Opens on the page last looked at; General the first time.
     @State private var selectedCategory: PrefCategory = PrefCategory.lastViewed
+    /// Text typed in the sidebar search; only pages that mention it are listed.
+    @State private var searchText = ""
     /// A short confirmation of something done on these pages ("Applied preset …"); clears itself.
     @State private var notice: String?
     @State private var noticeToken = UUID()
@@ -131,6 +188,9 @@ struct PreferencesView: View {
     @State private var launchAtLoginError: String?
 
     private var en: Bool { store.isEnglish }
+    private var visibleCategories: [PrefCategory] {
+        PrefCategory.allCases.filter { $0.matches(search: searchText) }
+    }
     private var captureKey: String { HotkeyDisplay.symbols(store.config.hotkeys.capture_area) }
 
     private func showNotice(_ text: String) {
@@ -140,7 +200,7 @@ struct PreferencesView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(PrefCategory.allCases, selection: $selectedCategory) { cat in
+            List(visibleCategories, selection: $selectedCategory) { cat in
                 Label {
                     Text(cat.title(isEnglish: en))
                         .font(.system(size: 13, weight: .medium))
@@ -155,6 +215,24 @@ struct PreferencesView: View {
                 .padding(.vertical, 3)
             }
             .listStyle(.sidebar)
+            .overlay {
+                if visibleCategories.isEmpty {
+                    Text(L10n.t("没有匹配的设置", "No matching settings", isEnglish: en))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .searchable(
+                text: $searchText,
+                placement: .sidebar,
+                prompt: L10n.t("搜索设置", "Search Settings", isEnglish: en)
+            )
+            .onChange(of: searchText) { _ in
+                // Show a page that matches, so the result is visible without another click.
+                if let first = visibleCategories.first, !visibleCategories.contains(selectedCategory) {
+                    selectedCategory = first
+                }
+            }
             .navigationSplitViewColumnWidth(min: 185, ideal: 200, max: 225)
         } detail: {
             VStack(spacing: 0) {
@@ -165,8 +243,9 @@ struct PreferencesView: View {
 
                 Group {
                     switch selectedCategory {
-                    case .quickStart: quickStartPage
+                    case .hotkeys: hotkeysPage
                     case .capture: capturePage
+                    case .output: outputPage
                     case .record: recordPage
                     case .beautify: beautifyPage
                     case .annotation: annotationPage
@@ -283,169 +362,9 @@ struct PreferencesView: View {
         .background(.bar)
     }
 
-    // MARK: - 1. Quick Start Page
+    // MARK: - 2. Hotkeys Page
 
-    private var quickStartPage: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Label(
-                    L10n.t("所有处理都在本机完成，不上传任何内容。", "Everything is processed on your Mac. Nothing is uploaded.", isEnglish: en),
-                    systemImage: "lock.shield.fill"
-                )
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.green)
-
-                // Quick Actions Grid (2x2)
-                VStack(alignment: .leading, spacing: 10) {
-                    sectionTitle(
-                        L10n.t("常用功能", "Core Features", isEnglish: en),
-                        subtitle: L10n.t("点击卡片即可使用，也可以用快捷键。", "Click a card, or use its hotkey.", isEnglish: en)
-                    )
-
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        quickActionCard(
-                            icon: "viewfinder",
-                            color: .blue,
-                            title: L10n.t("截图", "Capture", isEnglish: en),
-                            description: L10n.t("框选区域或窗口，可标注、打码、加外壳。", "Select an area or window, then annotate, blur, or frame it.", isEnglish: en),
-                            shortcut: store.config.hotkeys.capture_area,
-                            buttonTitle: L10n.t("截图", "Capture", isEnglish: en),
-                            action: onTriggerCapture
-                        )
-                        quickActionCard(
-                            icon: "text.viewfinder",
-                            color: .teal,
-                            title: L10n.t("截图 OCR", "Capture Text (OCR)", isEnglish: en),
-                            description: L10n.t("框选区域，识别其中的中英文。", "Select an area to recognize its text.", isEnglish: en),
-                            shortcut: store.config.hotkeys.capture_ocr,
-                            buttonTitle: L10n.t("识别", "Recognize", isEnglish: en),
-                            action: onTriggerOCR
-                        )
-                        quickActionCard(
-                            icon: "video.fill",
-                            color: .red,
-                            title: L10n.t("录屏", "Record Screen", isEnglish: en),
-                            description: L10n.t("录制选定区域，支持 MP4、MOV 和 GIF。", "Record an area as MP4, MOV, or GIF.", isEnglish: en),
-                            shortcut: store.config.hotkeys.capture_record,
-                            buttonTitle: L10n.t("录屏", "Record", isEnglish: en),
-                            action: onTriggerRecord
-                        )
-                        quickActionCard(
-                            icon: "pin.fill",
-                            color: .pink,
-                            title: L10n.t("从剪贴板贴图", "Pin from Clipboard", isEnglish: en),
-                            description: L10n.t("让剪贴板里的图片置顶显示。", "Keep the clipboard image on top of other windows.", isEnglish: en),
-                            shortcut: store.config.hotkeys.pin_from_clipboard,
-                            buttonTitle: L10n.t("贴图", "Pin", isEnglish: en),
-                            action: onTriggerPin
-                        )
-                    }
-                }
-
-                // 3-Step Guided Workflow
-                VStack(alignment: .leading, spacing: 10) {
-                    sectionTitle(
-                        L10n.t("三步完成", "Three Steps", isEnglish: en),
-                        subtitle: L10n.t("常用操作都能用单个按键完成。", "Common actions take a single key.", isEnglish: en)
-                    )
-
-                    HStack(spacing: 12) {
-                        workflowStepCard(
-                            step: "1",
-                            title: L10n.t("选区", "Select", isEnglish: en),
-                            detail: L10n.t("按 \(captureKey) 开始，悬停选窗口或拖拽框选；⇧ + 点击可选多个窗口。", "Press \(captureKey), hover to pick a window or drag to select; ⇧ + Click picks several windows.", isEnglish: en)
-                        )
-                        workflowStepCard(
-                            step: "2",
-                            title: L10n.t("标注", "Annotate", isEnglish: en),
-                            detail: L10n.t("按 R/E/A/P/M/H/X/N 切换工具，滚动滚轮调粗细和字号。", "Press R/E/A/P/M/H/X/N to switch tools; scroll to adjust width or font size.", isEnglish: en)
-                        )
-                        workflowStepCard(
-                            step: "3",
-                            title: L10n.t("输出", "Finish", isEnglish: en),
-                            detail: L10n.t("Enter 复制，Space 保存，T 贴图，S 长截图，O 识别文字。", "Enter copies, Space saves, T pins, S scrolls, O recognizes text.", isEnglish: en)
-                        )
-                    }
-                }
-            }
-            .padding(20)
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private func quickActionCard(
-        icon: String,
-        color: Color,
-        title: String,
-        description: String,
-        shortcut: String,
-        buttonTitle: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                Spacer()
-                keyCap(HotkeyDisplay.symbols(shortcut))
-            }
-
-            Text(description)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
-
-            HStack {
-                Spacer()
-                Button(buttonTitle, action: action)
-                    .controlSize(.small)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-        )
-    }
-
-    private func workflowStepCard(step: String, title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 7) {
-                Text(step)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .frame(width: 20, height: 20)
-                    .background(Color.accentColor.gradient, in: Circle())
-                Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            Text(detail)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.primary.opacity(0.07), lineWidth: 1)
-        )
-    }
-
-    // MARK: - 2. Capture Page
-
-    private var capturePage: some View {
+    private var hotkeysPage: some View {
         Form {
             Section {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
@@ -468,6 +387,11 @@ struct PreferencesView: View {
                     }
                     hotkeyTableRow(.captureWindowUnderCursor) {
                         EmptyView()
+                    }
+                    hotkeyTableRow(.captureFullScreen) {
+                        Text(L10n.t("选中整个屏幕，可继续标注", "Selects the whole screen, ready to annotate", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     hotkeyTableRow(.captureDelayed) {
                         HStack(spacing: 8) {
@@ -504,9 +428,6 @@ struct PreferencesView: View {
                         Button(L10n.t("试一下", "Try", isEnglish: en), action: onBeautifyClipboard)
                             .controlSize(.small)
                     }
-                    captureTableRow(L10n.t("多窗口截图", "Multi-Window Capture", isEnglish: en), key: L10n.t("⇧ + 点击", "⇧ + Click", isEnglish: en)) {
-                        EmptyView()
-                    }
                 }
             } header: {
                 Text(L10n.t("截图模式", "Capture Modes", isEnglish: en))
@@ -525,7 +446,14 @@ struct PreferencesView: View {
                     .disabled(store.config.hotkeys == HotkeyConfigModel())
                 }
             }
+        }
+        .formStyle(.grouped)
+    }
 
+    // MARK: - 3. Capture Page
+
+    private var capturePage: some View {
+        Form {
             Section {
                 Toggle(L10n.t("显示十字线", "Show crosshair", isEnglish: en), isOn: $store.config.show_crosshair)
                 Toggle(L10n.t("显示放大镜", "Show magnifier", isEnglish: en), isOn: $store.config.show_magnifier)
@@ -537,35 +465,69 @@ struct PreferencesView: View {
                     }
                 }
 
-                Toggle(L10n.t("圆角", "Rounded corners", isEnglish: en), isOn: $store.config.auto_round_corners)
-                if store.config.auto_round_corners {
-                    sliderRow(
-                        title: L10n.t("半径", "Radius", isEnglish: en),
-                        value: Binding(
-                            get: { Double(store.config.corner_radius_px) },
-                            set: { store.config.corner_radius_px = UInt32($0.rounded()) }
-                        ),
-                        range: 4...48,
-                        readout: "\(store.config.corner_radius_px) px"
-                    )
-                }
-
-                Toggle(L10n.t("阴影", "Shadow", isEnglish: en), isOn: $store.config.add_shadow)
-                if store.config.add_shadow {
-                    sliderRow(
-                        title: L10n.t("大小", "Size", isEnglish: en),
-                        value: Binding(
-                            get: { Double(store.config.shadow_size_px) },
-                            set: { store.config.shadow_size_px = UInt32($0.rounded()) }
-                        ),
-                        range: 4...40,
-                        readout: "\(store.config.shadow_size_px) px"
-                    )
-                }
+                // Not a global hotkey, so it is listed here rather than on the Hotkeys page.
+                shortcutRow(
+                    title: L10n.t("多窗口截图", "Multi-Window Capture", isEnglish: en),
+                    subtitle: L10n.t("框选前按住 ⇧ 依次点击窗口", "Before selecting, hold ⇧ and click each window", isEnglish: en),
+                    key: L10n.t("⇧ + 点击", "⇧ + Click", isEnglish: en)
+                )
             } header: {
-                Text(L10n.t("效果", "Effects", isEnglish: en))
+                Text(L10n.t("选区", "Selection", isEnglish: en))
             }
 
+            Section {
+                HStack(spacing: 10) {
+                    Text(L10n.t("选区外变暗", "Dim outside the selection", isEnglish: en))
+                    Spacer()
+                    Slider(value: $store.config.overlay_dim_opacity, in: 0.1...0.8, step: 0.05)
+                        .frame(width: 180)
+                    Text("\(Int((store.config.overlay_dim_opacity * 100).rounded()))%")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 38, alignment: .trailing)
+                }
+                Toggle(isOn: $store.config.hide_desktop_icons) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("截图时隐藏桌面图标", "Hide desktop icons in captures", isEnglish: en))
+                        Text(L10n.t("截图里只显示桌面壁纸，不显示桌面上的文件。", "Captures show the wallpaper instead of the files on your desktop.", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Toggle(L10n.t("播放截图声音", "Play capture sound", isEnglish: en), isOn: $store.config.play_capture_sound)
+            } header: {
+                Text(L10n.t("截图画面", "Capture Screen", isEnglish: en))
+            }
+
+            colorPickerSection
+
+            Section {
+                Toggle(L10n.t("保存到截图历史", "Keep in history", isEnglish: en), isOn: $store.config.history_enabled)
+                if store.config.history_enabled {
+                    Picker(L10n.t("最多保留", "Keep up to", isEnglish: en), selection: $store.config.history_max_items) {
+                        Text("50").tag(50)
+                        Text("100").tag(100)
+                        Text("200").tag(200)
+                        Text("500").tag(500)
+                    }
+                }
+            } header: {
+                Text(L10n.t("截图历史", "History", isEnglish: en))
+            } footer: {
+                HStack {
+                    Spacer()
+                    Button(L10n.t("打开截图历史", "Open History", isEnglish: en)) { onOpenHistory() }
+                        .controlSize(.small)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    // MARK: - 4. Output Page
+
+    private var outputPage: some View {
+        Form {
             Section {
                 HStack(spacing: 8) {
                     Text(L10n.t("保存位置", "Save Location", isEnglish: en))
@@ -593,8 +555,43 @@ struct PreferencesView: View {
                     }
                 }
 
+                if store.config.default_format.effectiveFormat != .Png {
+                    sliderRow(
+                        title: L10n.t("图片质量", "Quality", isEnglish: en),
+                        value: Binding(
+                            get: { store.config.lossy_quality * 100 },
+                            set: { store.config.lossy_quality = ($0 / 5).rounded() * 5 / 100 }
+                        ),
+                        range: 30...100,
+                        readout: "\(Int((store.config.lossy_quality * 100).rounded()))%"
+                    )
+                }
+
                 Toggle(L10n.t("保存后同时复制", "Also copy after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
                 Toggle(L10n.t("完成后显示提示", "Show a confirmation when done", isEnglish: en), isOn: $store.config.show_action_feedback)
+                if store.config.show_action_feedback {
+                    Toggle(isOn: $store.config.show_capture_thumbnail) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.t("显示缩略图", "Show a thumbnail", isEnglish: en))
+                            Text(L10n.t("可拖到其他应用、再次编辑或贴图；关闭后只显示一行提示。", "Drag it into another app, edit again, or pin it. Off shows a one-line confirmation instead.", isEnglish: en))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if store.config.show_capture_thumbnail {
+                        Picker(L10n.t("缩略图位置", "Thumbnail position", isEnglish: en), selection: $store.config.thumbnail_corner) {
+                            ForEach(ThumbnailCorner.allCases) { corner in
+                                Text(corner.displayName(isEnglish: en)).tag(corner)
+                            }
+                        }
+                        Picker(L10n.t("缩略图停留", "Thumbnail stays for", isEnglish: en), selection: $store.config.thumbnail_duration_seconds) {
+                            Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
+                            Text(L10n.t("6 秒", "6 sec", isEnglish: en)).tag(6)
+                            Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(10)
+                            Text(L10n.t("30 秒", "30 sec", isEnglish: en)).tag(30)
+                        }
+                    }
+                }
                 Toggle(L10n.t("保存后在访达中显示", "Show in Finder after saving", isEnglish: en), isOn: $store.config.reveal_after_save)
                     .help(L10n.t("对截图、长截图、带壳、录屏和贴图的保存都有效", "Applies to captures, scrolling captures, frames, recordings, and pins", isEnglish: en))
 
@@ -730,6 +727,20 @@ struct PreferencesView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        ColorPicker(
+                            "",
+                            selection: Binding(
+                                get: { Color(nsColor: store.config.watermark_color.nsColor) },
+                                set: { newValue in
+                                    if let color = FfiRgbaColor(opaque: NSColor(newValue)) {
+                                        store.config.watermark_color = color
+                                    }
+                                }
+                            ),
+                            supportsOpacity: false
+                        )
+                        .labelsHidden()
+                        .help(L10n.t("其他颜色…", "Other color…", isEnglish: en))
                     }
 
                     // Preset chips + Save current as preset
@@ -791,33 +802,11 @@ struct PreferencesView: View {
             } footer: {
                 Text(L10n.t("识别文字时会忽略水印。", "Text recognition ignores the watermark.", isEnglish: en))
             }
-
-            Section {
-                Toggle(L10n.t("保存到截图历史", "Keep in history", isEnglish: en), isOn: $store.config.history_enabled)
-                if store.config.history_enabled {
-                    Picker(L10n.t("最多保留", "Keep up to", isEnglish: en), selection: $store.config.history_max_items) {
-                        Text("50").tag(50)
-                        Text("100").tag(100)
-                        Text("200").tag(200)
-                        Text("500").tag(500)
-                    }
-                }
-            } header: {
-                Text(L10n.t("截图历史", "History", isEnglish: en))
-            } footer: {
-                HStack {
-                    Spacer()
-                    Button(L10n.t("打开截图历史", "Open History", isEnglish: en)) { onOpenHistory() }
-                        .controlSize(.small)
-                }
-            }
-
-            colorPickerSection
         }
         .formStyle(.grouped)
     }
 
-    // MARK: - Recording Page
+    // MARK: - 5. Recording Page
 
     private var recordPage: some View {
         Form {
@@ -843,6 +832,7 @@ struct PreferencesView: View {
 
                 Toggle(L10n.t("摄像头画中画", "Camera picture-in-picture", isEnglish: en), isOn: $store.config.record_camera_pip)
                 Toggle(L10n.t("显示按键与点击", "Show keystrokes and clicks", isEnglish: en), isOn: $store.config.record_input_highlights)
+                Toggle(L10n.t("录制鼠标光标", "Show mouse cursor", isEnglish: en), isOn: $store.config.record_show_cursor)
             } header: {
                 Text(L10n.t("默认参数", "Defaults", isEnglish: en))
             } footer: {
@@ -850,16 +840,134 @@ struct PreferencesView: View {
                     ? L10n.t("GIF 不含声音。录制前仍可在悬浮条里调整。", "GIF has no audio. You can still adjust these in the floating bar before recording.", isEnglish: en)
                     : L10n.t("录制前仍可在悬浮条里调整。", "You can still adjust these in the floating bar before recording.", isEnglish: en))
             }
+
+            Section {
+                Picker(L10n.t("视频画质", "Video quality", isEnglish: en), selection: $store.config.record_quality) {
+                    ForEach(RecordQuality.allCases) { quality in
+                        Text(quality.displayName(isEnglish: en)).tag(quality)
+                    }
+                }
+                .disabled(store.config.record_format == .gif)
+
+                Picker(L10n.t("分辨率", "Resolution", isEnglish: en), selection: $store.config.record_retina) {
+                    Text(L10n.t("Retina 原始分辨率", "Full Retina", isEnglish: en)).tag(true)
+                    Text(L10n.t("标准（1 倍）", "Standard (1×)", isEnglish: en)).tag(false)
+                }
+
+                Picker(L10n.t("GIF 最大宽度", "GIF maximum width", isEnglish: en), selection: $store.config.record_gif_max_width) {
+                    Text("480 px").tag(480)
+                    Text("640 px").tag(640)
+                    Text("960 px").tag(960)
+                    Text("1280 px").tag(1280)
+                }
+                .disabled(store.config.record_format != .gif)
+
+                Picker(L10n.t("开始前倒计时", "Countdown", isEnglish: en), selection: $store.config.record_countdown_seconds) {
+                    Text(L10n.t("不倒计时", "None", isEnglish: en)).tag(0)
+                    Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
+                    Text(L10n.t("5 秒", "5 sec", isEnglish: en)).tag(5)
+                }
+            } header: {
+                Text(L10n.t("画质", "Quality", isEnglish: en))
+            } footer: {
+                Text(L10n.t(
+                    "“标准（1 倍）”和“小文件”能明显减小文件体积，适合发给别人；画面里的小字会没那么清晰。",
+                    "Standard (1×) and Small file make much smaller files, good for sharing; small text looks less sharp.",
+                    isEnglish: en
+                ))
+            }
+
+            Section {
+                HStack(spacing: 8) {
+                    Text(L10n.t("录屏保存位置", "Save recordings to", isEnglish: en))
+                    Spacer()
+                    Text(store.config.record_save_dir.isEmpty
+                         ? L10n.t("与截图相同", "Same as captures", isEnglish: en)
+                         : store.config.record_save_dir)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 240, alignment: .trailing)
+                    if !store.config.record_save_dir.isEmpty {
+                        Button(L10n.t("还原", "Reset", isEnglish: en)) {
+                            store.config.record_save_dir = ""
+                        }
+                        .controlSize(.small)
+                    }
+                    Button(L10n.t("选择…", "Choose…", isEnglish: en)) {
+                        chooseRecordSaveDir()
+                    }
+                    .controlSize(.small)
+                }
+            } header: {
+                Text(L10n.t("保存", "Saving", isEnglish: en))
+            }
         }
         .formStyle(.grouped)
     }
 
-    // MARK: - 3. Beautify / Device Mockup Gallery Page
+    // MARK: - 6. Beautify Page (corners, shadow, device frames)
 
     private var beautifyPage: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    // Rounded corners and window shadow: the beautifying applied to every capture
+                    // that is not put in a device frame.
+                    VStack(alignment: .leading, spacing: 12) {
+                        sectionTitle(
+                            L10n.t("圆角与阴影", "Corners and Shadow", isEnglish: en),
+                            subtitle: L10n.t("用于不加外壳的截图。", "For captures without a device frame.", isEnglish: en)
+                        )
+
+                        Toggle(L10n.t("圆角", "Rounded corners", isEnglish: en), isOn: $store.config.auto_round_corners)
+                        if store.config.auto_round_corners {
+                            sliderRow(
+                                title: L10n.t("半径", "Radius", isEnglish: en),
+                                value: Binding(
+                                    get: { Double(store.config.corner_radius_px) },
+                                    set: { store.config.corner_radius_px = UInt32($0.rounded()) }
+                                ),
+                                range: 4...48,
+                                readout: "\(store.config.corner_radius_px) px"
+                            )
+                        }
+
+                        Divider()
+
+                        Toggle(isOn: $store.config.add_shadow) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.t("窗口截图加阴影", "Shadow on window captures", isEnglish: en))
+                                Text(L10n.t(
+                                    "点选窗口截图时加上 macOS 风格的阴影；框选区域保持原尺寸，不加透明边。",
+                                    "Window captures get a macOS-style shadow. Area captures keep their exact size, with no transparent margin.",
+                                    isEnglish: en
+                                ))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        if store.config.add_shadow {
+                            sliderRow(
+                                title: L10n.t("大小", "Size", isEnglish: en),
+                                value: Binding(
+                                    get: { Double(store.config.shadow_size_px) },
+                                    set: { store.config.shadow_size_px = UInt32($0.rounded()) }
+                                ),
+                                range: 4...40,
+                                readout: "\(store.config.shadow_size_px) px"
+                            )
+                        }
+                    }
+                    .padding(16)
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                    )
+
                     // 3-Column Apple Device Mockup Gallery
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -1067,18 +1175,20 @@ struct PreferencesView: View {
         }
     }
 
-    // MARK: - 4. Annotation Page
+    // MARK: - 7. Annotation Page
 
     private var annotationPage: some View {
         Form {
             Section {
+                annotationColorRow
+
                 sliderRow(
                     title: L10n.t("线宽", "Stroke width", isEnglish: en),
                     value: Binding(
                         get: { Double(store.config.default_stroke_width) },
-                        set: { store.config.default_stroke_width = Float($0) }
+                        set: { store.config.default_stroke_width = Float($0.rounded()) }
                     ),
-                    range: 1...12,
+                    range: Double(AnnotationStyleMemory.strokeWidthRange.lowerBound)...Double(AnnotationStyleMemory.strokeWidthRange.upperBound),
                     readout: String(format: "%.0f px", store.config.default_stroke_width)
                 )
 
@@ -1087,14 +1197,57 @@ struct PreferencesView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Capsule()
-                        .fill(Color.red)
+                        .fill(Color(nsColor: store.config.default_annotation_color.nsColor))
+                        .overlay(Capsule().stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
                         .frame(width: 140, height: CGFloat(store.config.default_stroke_width))
                 }
                 .frame(height: 22)
+
+                sliderRow(
+                    title: L10n.t("文字字号", "Text size", isEnglish: en),
+                    value: Binding(
+                        get: { Double(store.config.default_font_size) },
+                        set: { store.config.default_font_size = Float($0.rounded()) }
+                    ),
+                    range: Double(AnnotationStyleMemory.fontSizeRange.lowerBound)...Double(AnnotationStyleMemory.fontSizeRange.upperBound),
+                    readout: "\(Int(store.config.default_font_size.rounded())) pt"
+                )
+
+                Picker(L10n.t("打码方式", "Blur style", isEnglish: en), selection: $store.config.default_mosaic_mode) {
+                    Text(L10n.t("马赛克", "Mosaic", isEnglish: en)).tag(MosaicMode.pixelate)
+                    Text(L10n.t("毛玻璃", "Frosted", isEnglish: en)).tag(MosaicMode.frostedGlass)
+                }
+                .pickerStyle(.segmented)
+
+                sliderRow(
+                    title: L10n.t("打码强度", "Blur strength", isEnglish: en),
+                    value: Binding(
+                        get: { Double(store.config.default_mosaic_block_size) },
+                        set: { store.config.default_mosaic_block_size = UInt32($0.rounded()) }
+                    ),
+                    range: Double(AnnotationStyleMemory.mosaicBlockSizeRange.lowerBound)...Double(AnnotationStyleMemory.mosaicBlockSizeRange.upperBound),
+                    readout: "\(store.config.default_mosaic_block_size)"
+                )
             } header: {
-                Text(L10n.t("默认参数", "Defaults", isEnglish: en))
+                Text(L10n.t("默认样式", "Default Style", isEnglish: en))
             } footer: {
                 Text(L10n.t("标注时滚动滚轮，可调粗细、字号和马赛克大小。", "While annotating, scroll to adjust width, font size, or mosaic size.", isEnglish: en))
+            }
+
+            Section {
+                Toggle(isOn: $store.config.remember_annotation_style) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("记住上次使用的样式", "Remember the last style", isEnglish: en))
+                        Text(L10n.t(
+                            "下次截图沿用上次的颜色和大小，重启后也保留；修改上面的默认样式后，从新的默认样式开始。",
+                            "The next capture starts with the color and sizes you used last, also after a relaunch. Changing a default above starts from the new defaults.",
+                            isEnglish: en
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
 
             Section {
@@ -1111,7 +1264,46 @@ struct PreferencesView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - 5. Pin Page
+    /// The default annotation color: the toolbar's palette, plus any other color.
+    private var annotationColorRow: some View {
+        HStack(spacing: 6) {
+            Text(L10n.t("颜色", "Color", isEnglish: en))
+            Spacer()
+            ForEach(Array(FfiRgbaColor.annotationPalette.enumerated()), id: \.offset) { _, col in
+                let selected = store.config.default_annotation_color == col
+                Button {
+                    store.config.default_annotation_color = col
+                } label: {
+                    Circle()
+                        .fill(Color(nsColor: col.nsColor))
+                        .frame(width: 17, height: 17)
+                        .overlay(
+                            Circle()
+                                .stroke(selected ? Color.accentColor : Color.primary.opacity(0.22), lineWidth: selected ? 2.2 : 1)
+                                .padding(selected ? -2 : 0)
+                        )
+                }
+                .buttonStyle(.plain)
+                .iconHelp(col.paletteName ?? "")
+            }
+            ColorPicker(
+                "",
+                selection: Binding(
+                    get: { Color(nsColor: store.config.default_annotation_color.nsColor) },
+                    set: { newValue in
+                        if let color = FfiRgbaColor(opaque: NSColor(newValue)) {
+                            store.config.default_annotation_color = color
+                        }
+                    }
+                ),
+                supportsOpacity: false
+            )
+            .labelsHidden()
+            .help(L10n.t("其他颜色…", "Other color…", isEnglish: en))
+        }
+    }
+
+    // MARK: - 8. Pin Page
 
     private var pinPage: some View {
         Form {
@@ -1149,18 +1341,40 @@ struct PreferencesView: View {
                     }
                     .frame(width: 140, height: 28)
                 }
+
+                Toggle(L10n.t("双击关闭贴图", "Double-click closes a pin", isEnglish: en), isOn: $store.config.pin_double_click_closes)
             } header: {
                 Text(L10n.t("默认参数", "Defaults", isEnglish: en))
             } footer: {
-                Text(L10n.t("贴图在所有桌面和全屏应用中置顶。右键可恢复原始大小或复制。", "Pins stay on top in every Space and full-screen app. Right-click to reset size or copy.", isEnglish: en))
+                Text(L10n.t(
+                    "贴图在所有桌面和全屏应用中置顶。误关的贴图可以从菜单栏的“重新打开关闭的贴图”找回。",
+                    "Pins stay on top in every Space and full-screen app. A pin closed by mistake comes back with Reopen Closed Pin in the menu bar menu.",
+                    isEnglish: en
+                ))
             }
 
             Section {
-                shortcutRow(title: L10n.t("缩放", "Zoom", isEnglish: en), subtitle: "25% – 400%", key: L10n.t("滚轮 / 双指滑动", "Scroll Wheel", isEnglish: en))
+                shortcutRow(title: L10n.t("缩放", "Zoom", isEnglish: en), subtitle: "25% – 400%", key: L10n.t("滚轮 / 双指滑动", "Scroll", isEnglish: en))
                 shortcutRow(title: L10n.t("调节不透明度", "Adjust Opacity", isEnglish: en), subtitle: L10n.t("也可拖动贴图顶部的滑条", "Or drag the slider at the top of the pin", isEnglish: en), key: L10n.t("⌘ + 滚轮", "⌘ + Scroll", isEnglish: en))
-                shortcutRow(title: L10n.t("关闭", "Close", isEnglish: en), key: L10n.t("双击 / Esc", "Double-Click / Esc", isEnglish: en))
+                shortcutRow(title: L10n.t("标注", "Annotate", isEnglish: en), subtitle: L10n.t("⌘Z / ⌘⇧Z 撤销、重做", "⌘Z / ⌘⇧Z undo and redo", isEnglish: en), key: "A")
+                shortcutRow(title: L10n.t("对比：半透明叠加 / 网格", "Compare: Overlay / Grid", isEnglish: en), subtitle: L10n.t("对照设计稿检查像素", "Check pixels against a design", isEnglish: en), key: "C / G")
+                shortcutRow(title: L10n.t("移动 1 px / 10 px", "Move 1 px / 10 px", isEnglish: en), key: L10n.t("方向键 / ⇧ + 方向键", "Arrows / ⇧ + Arrows", isEnglish: en))
+                shortcutRow(title: L10n.t("把图片拖到其他应用", "Drag the image into another app", isEnglish: en), key: L10n.t("⌥ + 拖动", "⌥ + Drag", isEnglish: en))
+                shortcutRow(title: L10n.t("复制 / 保存", "Copy / Save", isEnglish: en), subtitle: L10n.t("含标注", "With annotations", isEnglish: en), key: "⌘C / ⌘S")
+                shortcutRow(
+                    title: L10n.t("关闭", "Close", isEnglish: en),
+                    key: store.config.pin_double_click_closes
+                        ? L10n.t("双击 / Esc", "Double-Click / Esc", isEnglish: en)
+                        : "Esc"
+                )
             } header: {
                 Text(L10n.t("操作", "Controls", isEnglish: en))
+            } footer: {
+                Text(L10n.t(
+                    "右键贴图还可以：恢复原始大小、另存为、识别文字、在编辑器中打开、点击穿透、关闭全部贴图。",
+                    "Right-click a pin for more: reset size, Save As, recognize text, open in the editor, click-through, and close all pins.",
+                    isEnglish: en
+                ))
             }
         }
         .formStyle(.grouped)
@@ -1195,7 +1409,7 @@ struct PreferencesView: View {
         }
     }
 
-    // MARK: - 7. General Page
+    // MARK: - 9. General Page
 
     private var generalPage: some View {
         Form {
@@ -1241,6 +1455,20 @@ struct PreferencesView: View {
                     Text(launchAtLoginError)
                         .font(.caption)
                         .foregroundStyle(.red)
+                }
+                Toggle(isOn: $store.config.hide_menu_bar_icon) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("隐藏菜单栏图标", "Hide menu bar icon", isEnglish: en))
+                        Text(L10n.t("快捷键照常可用。要回到设置，从访达或聚焦搜索再次打开 myShot。", "Hotkeys keep working. To get back to Settings, open myShot again from Finder or Spotlight.", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Text(L10n.t("欢迎窗口", "Welcome window", isEnglish: en))
+                    Spacer()
+                    Button(L10n.t("显示…", "Show…", isEnglish: en), action: onShowWelcome)
+                        .controlSize(.small)
                 }
             } header: {
                 Text(L10n.t("启动", "Startup", isEnglish: en))
@@ -1348,17 +1576,34 @@ struct PreferencesView: View {
             }
 
             Section {
-                HStack {
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("恢复默认设置", "Restore Defaults", isEnglish: en))
-                        Text(L10n.t("配置文件：~/Library/Application Support/io.myshot.myShot/config.json", "Config file: ~/Library/Application Support/io.myshot.myShot/config.json", isEnglish: en))
+                        Text(L10n.t("设置文件", "Settings file", isEnglish: en))
+                        Text(L10n.t("导出后可在另一台 Mac 上导入。", "Export it to import on another Mac.", isEnglish: en))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button(L10n.t("在访达中显示", "Show in Finder", isEnglish: en)) {
+                        revealSettingsFile()
+                    }
+                    .controlSize(.small)
+                    Button(L10n.t("导入…", "Import…", isEnglish: en)) {
+                        importSettings()
+                    }
+                    .controlSize(.small)
+                    Button(L10n.t("导出…", "Export…", isEnglish: en)) {
+                        exportSettings()
+                    }
+                    .controlSize(.small)
+                }
+                HStack {
+                    Text(L10n.t("恢复默认设置", "Restore Defaults", isEnglish: en))
+                    Spacer()
                     Button(L10n.t("恢复默认…", "Restore Defaults…", isEnglish: en), role: .destructive) {
                         showResetConfirm = true
                     }
+                    .controlSize(.small)
                 }
             } header: {
                 Text(L10n.t("配置", "Configuration", isEnglish: en))
@@ -1367,7 +1612,7 @@ struct PreferencesView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - 8. About Page (Open-Source Standard)
+    // MARK: - 10. About Page (Open-Source Standard)
 
     private var aboutPage: some View {
         ScrollView {
@@ -1437,9 +1682,9 @@ struct PreferencesView: View {
 
                 HStack(spacing: 10) {
                     Button {
-                        selectedCategory = .quickStart
+                        onShowWelcome()
                     } label: {
-                        Label(L10n.t("返回快速上手", "Back to Quick Start", isEnglish: en), systemImage: "sparkles")
+                        Label(L10n.t("显示欢迎窗口", "Show Welcome Window", isEnglish: en), systemImage: "sparkles")
                     }
                     Button {
                         onOpenSaveDir()
@@ -1523,14 +1768,6 @@ struct PreferencesView: View {
                 .font(.system(size: 12, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .frame(width: 52, alignment: .trailing)
-        }
-    }
-
-    private func captureTableRow<Options: View>(_ title: String, key: String, @ViewBuilder options: () -> Options) -> some View {
-        GridRow {
-            Text(title)
-            keyCap(key)
-            options()
         }
     }
 
@@ -1696,6 +1933,52 @@ struct PreferencesView: View {
         let dir = ScreenshotHistoryStore.defaultDirectoryURL().deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(dir)
+    }
+
+    /// Shows config.json in Finder, writing it first so there is a file to show.
+    private func revealSettingsFile() {
+        store.saveToDisk()
+        NSWorkspace.shared.activateFileViewerSelecting([AppConfigStore.settingsFileURL])
+    }
+
+    private func exportSettings() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "myShot Settings.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try store.exportSettings(to: url)
+            showNotice(L10n.t("已导出设置", "Settings exported", isEnglish: en))
+        } catch {
+            showNotice(L10n.t("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)", isEnglish: en))
+        }
+    }
+
+    private func importSettings() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try store.importSettings(from: url)
+            showNotice(L10n.t("已导入设置", "Settings imported", isEnglish: store.isEnglish))
+        } catch {
+            showNotice(L10n.t("无法导入：这不是 myShot 的设置文件", "Couldn’t import: this isn’t a myShot settings file", isEnglish: en))
+        }
+    }
+
+    private func chooseRecordSaveDir() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = URL(fileURLWithPath: store.config.effectiveRecordSaveDir)
+        if panel.runModal() == .OK, let url = panel.url {
+            store.config.record_save_dir = url.path
+        }
     }
 
     private func chooseSaveDir() {

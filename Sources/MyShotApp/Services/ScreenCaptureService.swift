@@ -68,7 +68,7 @@ enum ScreenCaptureService {
     }
 
     /// Capture ALL connected macOS displays concurrently at each display's native Retina resolution.
-    static func captureAllDisplays(showCursor: Bool) async -> [DisplayCaptureResult] {
+    static func captureAllDisplays(showCursor: Bool, hidesDesktopIcons: Bool = false) async -> [DisplayCaptureResult] {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return [] }
 
@@ -78,6 +78,7 @@ enum ScreenCaptureService {
                 let scByID: [CGDirectDisplayID: SCDisplay] = Dictionary(
                     uniqueKeysWithValues: content.displays.map { ($0.displayID, $0) }
                 )
+                let excludedWindows = hidesDesktopIcons ? desktopIconWindows(in: content) : []
 
                 var results: [DisplayCaptureResult] = []
                 await withTaskGroup(of: DisplayCaptureResult?.self) { group in
@@ -93,6 +94,7 @@ enum ScreenCaptureService {
                             if let scDisplay {
                                 if let img = await captureSCDisplay(
                                     scDisplay,
+                                    excludingWindows: excludedWindows,
                                     logicalSize: cgBounds.size,
                                     scale: scale,
                                     showCursor: showCursor,
@@ -135,13 +137,26 @@ enum ScreenCaptureService {
     }
 
     /// Capture only the display currently containing the mouse cursor.
-    static func captureDisplayUnderCursor(showCursor: Bool) async -> DisplayCaptureResult? {
+    static func captureDisplayUnderCursor(showCursor: Bool, hidesDesktopIcons: Bool = false) async -> DisplayCaptureResult? {
         guard let screen = screenUnderCursor() else { return nil }
-        return await captureDisplay(screen: screen, showCursor: showCursor)
+        return await captureDisplay(screen: screen, showCursor: showCursor, hidesDesktopIcons: hidesDesktopIcons)
+    }
+
+    /// Finder's desktop-icon windows: Finder windows below the normal window level.
+    @available(macOS 14.0, *)
+    private static func desktopIconWindows(in content: SCShareableContent) -> [SCWindow] {
+        content.windows.filter { window in
+            window.owningApplication?.bundleIdentifier == "com.apple.finder" && window.windowLayer < 0
+        }
     }
 
     /// Capture a specific NSScreen at its native Retina resolution.
-    static func captureDisplay(screen: NSScreen, showCursor: Bool, excludingOwnApp: Bool = false) async -> DisplayCaptureResult? {
+    static func captureDisplay(
+        screen: NSScreen,
+        showCursor: Bool,
+        excludingOwnApp: Bool = false,
+        hidesDesktopIcons: Bool = false
+    ) async -> DisplayCaptureResult? {
         let dID = displayID(for: screen)
         let screenFrame = screen.frame
         let scale = screen.backingScaleFactor
@@ -152,16 +167,23 @@ enum ScreenCaptureService {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 if let scDisplay = content.displays.first(where: { $0.displayID == dID }) {
-                    let excludedApps: [SCRunningApplication]
-                    if excludingOwnApp {
-                        let myPID = ProcessInfo.processInfo.processIdentifier
+                    var excludedApps: [SCRunningApplication] = []
+                    var excludedWindows: [SCWindow] = []
+                    let myPID = ProcessInfo.processInfo.processIdentifier
+                    if hidesDesktopIcons {
+                        // One filter cannot exclude both apps and windows, so myShot's own windows
+                        // are listed one by one next to the desktop icons.
+                        excludedWindows = desktopIconWindows(in: content)
+                        if excludingOwnApp {
+                            excludedWindows += content.windows.filter { $0.owningApplication?.processID == myPID }
+                        }
+                    } else if excludingOwnApp {
                         excludedApps = content.applications.filter { $0.processID == myPID }
-                    } else {
-                        excludedApps = []
                     }
                     if let img = await captureSCDisplay(
                         scDisplay,
                         excludingApplications: excludedApps,
+                        excludingWindows: excludedWindows,
                         logicalSize: cgBounds.size,
                         scale: scale,
                         showCursor: showCursor,
@@ -191,6 +213,7 @@ enum ScreenCaptureService {
     private static func captureSCDisplay(
         _ scDisplay: SCDisplay,
         excludingApplications: [SCRunningApplication] = [],
+        excludingWindows: [SCWindow] = [],
         logicalSize: CGSize,
         scale: CGFloat,
         showCursor: Bool,
@@ -198,7 +221,7 @@ enum ScreenCaptureService {
     ) async -> CGImage? {
         let filter: SCContentFilter
         if excludingApplications.isEmpty {
-            filter = SCContentFilter(display: scDisplay, excludingWindows: [])
+            filter = SCContentFilter(display: scDisplay, excludingWindows: excludingWindows)
         } else {
             filter = SCContentFilter(display: scDisplay, excludingApplications: excludingApplications, exceptingWindows: [])
         }

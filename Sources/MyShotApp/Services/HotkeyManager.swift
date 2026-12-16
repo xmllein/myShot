@@ -12,6 +12,7 @@ enum HotkeyAction: UInt32, CaseIterable {
     case openHistory = 8
     case scrollCapture = 9
     case frameClipboard = 10
+    case captureFullScreen = 11
 }
 
 final class HotkeyManager {

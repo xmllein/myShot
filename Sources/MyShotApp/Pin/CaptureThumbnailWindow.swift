@@ -169,7 +169,6 @@ final class CaptureThumbnailController {
     private var dismissWorkItem: DispatchWorkItem?
     private var isClosed = false
 
-    private static let visibleDuration: TimeInterval = 6
     private static let afterHoverDuration: TimeInterval = 3
 
     /// - Parameters:
@@ -184,6 +183,8 @@ final class CaptureThumbnailController {
         onEdit: (() -> Void)?,
         onPin: (() -> Void)?,
         onOpen: (() -> Void)? = nil,
+        corner: ThumbnailCorner = .bottomRight,
+        visibleDuration: TimeInterval = 6,
         onRevealOrSave: @escaping () -> Void
     ) {
         let sf = max(1, scaleFactor)
@@ -258,10 +259,14 @@ final class CaptureThumbnailController {
             ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let margin: CGFloat = 16
-        panel.setFrame(
-            NSRect(x: visible.maxX - size.width - margin, y: visible.minY + margin, width: size.width, height: size.height),
-            display: false
-        )
+        let origin: NSPoint
+        switch corner {
+        case .bottomRight: origin = NSPoint(x: visible.maxX - size.width - margin, y: visible.minY + margin)
+        case .bottomLeft: origin = NSPoint(x: visible.minX + margin, y: visible.minY + margin)
+        case .topRight: origin = NSPoint(x: visible.maxX - size.width - margin, y: visible.maxY - size.height - margin)
+        case .topLeft: origin = NSPoint(x: visible.minX + margin, y: visible.maxY - size.height - margin)
+        }
+        panel.setFrame(NSRect(origin: origin, size: size), display: false)
         panel.contentView = hosting
         panel.alphaValue = 0
         panel.orderFrontRegardless()
@@ -269,7 +274,7 @@ final class CaptureThumbnailController {
             ctx.duration = 0.18
             panel.animator().alphaValue = 1
         }
-        scheduleDismiss(after: Self.visibleDuration)
+        scheduleDismiss(after: max(1, visibleDuration))
     }
 
     func close() {

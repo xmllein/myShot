@@ -40,7 +40,7 @@ Requires **macOS 13** or later (macOS 14+ recommended).
 - **Private by default**: no account, no telemetry, no uploads. Capturing, recording, and text recognition all run on your Mac. The only network request is an optional update check, and it is off by default. [Details](#privacy)
 - **Native and tiny**: built with SwiftUI, AppKit, ScreenCaptureKit, Vision, and AVFoundation. No Electron, instant startup.
 - **Keyboard first**: every capture mode, annotation tool, and output action has a global hotkey or a single key.
-- **Three languages**: English, Simplified Chinese, and Traditional Chinese. Follows your system language or switch anytime in Preferences.
+- **Three languages**: English, Simplified Chinese, and Traditional Chinese. Follows your system language or switch anytime in Settings.
 
 ---
 
@@ -70,7 +70,7 @@ Requires **macOS 13** or later (macOS 14+ recommended).
 
 ### Global hotkeys
 
-Change any of them in *Preferences → Capture*: click the hotkey, then press a new combination.
+Change any of them in *Settings → Hotkeys*: click the hotkey, then press a new combination.
 
 | Action | Shortcut |
 | :--- | :--- |
@@ -82,6 +82,7 @@ Change any of them in *Preferences → Capture*: click the hotkey, then press a 
 | Capture Text (OCR) | `⌥ O` |
 | Start / Stop Recording | `⌥ W` |
 | History | `⌥ H` |
+| Capture Full Screen, Scrolling Capture, Frame Clipboard Image | Unset; set them in Settings |
 
 ### While capturing
 
@@ -109,7 +110,7 @@ Change any of them in *Preferences → Capture*: click the hotkey, then press a 
 | Move by 1px / 10px | Arrow keys / `⇧ + Arrow keys` |
 | Reset size / copy | Right-click |
 | Drag the image into another app | `⌥ + Drag` |
-| Close | Double-click or `Esc` |
+| Close | Double-click (can be turned off) or `Esc`; *Reopen Closed Pin* in the menu bar brings it back |
 
 ### History
 
@@ -120,6 +121,7 @@ Change any of them in *Preferences → Capture*: click the hotkey, then press a 
 | Select | Click, `⌘ + Click`, `⇧ + Click`, arrow keys, `⌘ A` |
 | Delete / undo | `⌫` / `⌘ Z` (for a few seconds) |
 | Use in another app | Drag the thumbnail |
+| Export to a folder | `⌘ E` or *Export…* (the selected captures) |
 
 ---
 
@@ -134,7 +136,7 @@ myShot is **offline by default**:
 - **The clipboard is read only when you ask** (pinning or framing from the clipboard). myShot never watches it in the background.
 - **Microphone and camera** are used only while recording with those options on, and the recording bar shows when they are active.
 
-The same summary is in *Preferences → General → Privacy*, with a button to open the data folder.
+The same summary is in *Settings → General → Privacy*, with a button to open the data folder.
 
 ---
 
@@ -142,7 +144,7 @@ The same summary is in *Preferences → General → Privacy*, with a button to o
 
 | Permission | Needed for |
 | :--- | :--- |
-| **Screen & System Audio Recording** (required) | Capturing and recording. Enable myShot in *System Settings → Privacy & Security*, then relaunch. *Preferences → General* shows the current status. |
+| **Screen & System Audio Recording** (required) | Capturing and recording. Enable myShot in *System Settings → Privacy & Security*, then relaunch. *Settings → General* shows the current status. |
 | **Accessibility** (optional) | Auto-Scroll in scrolling capture and keystroke highlights in recordings. Manual scrolling works without it. |
 | **Microphone / Camera** (optional) | Recording with the microphone or camera picture-in-picture turned on. |
 
@@ -150,7 +152,7 @@ The same summary is in *Preferences → General → Privacy*, with a button to o
 
 ## Automation
 
-- **URL scheme**: `myshot://capture`, `capture-last`, `capture-window`, `ocr`, `record`, `pin`, `delayed?seconds=3`, `beautify`, `history`, `preferences?tab=record`
+- **URL scheme**: `myshot://capture`, `capture-last`, `capture-window`, `capture-fullscreen`, `ocr`, `record`, `pin`, `delayed?seconds=3`, `beautify`, `history`, `preferences?tab=record`
 - **macOS Shortcuts**: search for `myShot` in the Shortcuts app.
 - **Raycast**: add [integrations/raycast](./integrations/raycast/README.md) under *Raycast → Extensions → Script Commands*.
 
@@ -189,7 +191,7 @@ myShot/
     ├── Overlay/                          # Capture canvas, toolbar, scrolling capture, recording, OCR window
     ├── Pin/                              # Pinned image windows, countdown and toast HUDs
     ├── Services/                         # ScreenCaptureKit, recorder, OCR, barcode, redaction, hotkeys, updates
-    └── Settings/                         # SwiftUI preferences and history
+    └── Settings/                         # SwiftUI settings and history
 ```
 
 Settings are stored in `~/Library/Application Support/io.myshot.myShot/config.json`.

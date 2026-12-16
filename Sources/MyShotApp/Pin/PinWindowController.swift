@@ -82,6 +82,8 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     /// Opens the pin's image and annotations in the full editor (image, annotations, pixels per point).
     var onEditInEditor: ((CGImage, [AnnotationItem], CGFloat) -> Void)?
     var onCloseAll: (() -> Void)?
+    /// Double-clicking the pin closes it (*Preferences → Pin*); Esc always does.
+    var doubleClickCloses: Bool = true
     let onNudge: (CGFloat, CGFloat) -> Void
     let onSyncAccessoryBar: () -> Void
 
@@ -672,7 +674,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             return
         }
 
-        if event.clickCount == 2 {
+        if event.clickCount == 2 && doubleClickCloses {
             onClose()
             return
         }
@@ -802,14 +804,14 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
         let annTitle = state.isAnnotating
             ? L10n.t("退出直接标注", "Exit Annotation Mode")
-            : L10n.t("直接标注贴图 (A)", "Annotate Pin Directly (A)")
+            : L10n.t("标注 (A)", "Annotate (A)")
         let annItem = NSMenuItem(title: annTitle, action: #selector(menuToggleAnnotate), keyEquivalent: "")
         annItem.target = self
         menu.addItem(annItem)
 
         let cmpTitle = state.isCompareMode
-            ? L10n.t("退出半透明对比模式", "Exit UI Compare Mode")
-            : L10n.t("半透明 UI 像素对比模式 (C)", "Translucent UI Compare Mode (C)")
+            ? L10n.t("退出对比", "Exit Compare")
+            : L10n.t("对比：半透明叠加 (C)", "Compare: Translucent Overlay (C)")
         let cmpItem = NSMenuItem(title: cmpTitle, action: #selector(menuToggleCompare), keyEquivalent: "")
         cmpItem.target = self
         menu.addItem(cmpItem)
@@ -848,7 +850,10 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
         menu.addItem(.separator())
 
-        let closeItem = NSMenuItem(title: L10n.t("关闭贴图 (双击 / Esc)", "Close Pin (Double-Click / Esc)"), action: #selector(closePin), keyEquivalent: "")
+        let closeTitle = doubleClickCloses
+            ? L10n.t("关闭贴图 (双击 / Esc)", "Close Pin (Double-Click / Esc)")
+            : L10n.t("关闭贴图 (Esc)", "Close Pin (Esc)")
+        let closeItem = NSMenuItem(title: closeTitle, action: #selector(closePin), keyEquivalent: "")
         closeItem.target = self
         menu.addItem(closeItem)
 
@@ -1101,6 +1106,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         onRecognizeText: ((CGImage) -> Void)? = nil,
         onEditInEditor: ((CGImage, [AnnotationItem], CGFloat) -> Void)? = nil,
         onCloseAll: (() -> Void)? = nil,
+        doubleClickCloses: Bool = true,
         onClose: @escaping (UUID) -> Void
     ) {
         let screen: NSScreen?
@@ -1199,6 +1205,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         cView.onRecognizeText = onRecognizeText
         cView.onEditInEditor = onEditInEditor
         cView.onCloseAll = onCloseAll
+        cView.doubleClickCloses = doubleClickCloses
         self.contentView = cView
         panel.contentView = cView
 
@@ -1264,5 +1271,23 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     func close() {
         accessoryPanel.orderOut(nil)
         panel.orderOut(nil)
+    }
+
+    /// What is needed to open this pin again after it closes: its image with the annotations
+    /// drawn in, and where it was (the display and the area in that display's top-left coordinates).
+    func reopenSnapshot() -> (image: CGImage, displayID: CGDirectDisplayID?, rectTopLeft: CGRect?) {
+        let image = contentView.renderCompositedImage()
+        let frame = panel.frame
+        let center = NSPoint(x: frame.midX, y: frame.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) else {
+            return (image, nil, nil)
+        }
+        let rect = CGRect(
+            x: frame.minX - screen.frame.minX,
+            y: screen.frame.maxY - frame.maxY,
+            width: frame.width,
+            height: frame.height
+        )
+        return (image, ScreenCaptureService.displayID(for: screen), rect)
     }
 }

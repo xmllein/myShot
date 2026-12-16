@@ -40,7 +40,7 @@ brew install --cask myshot
 - **預設保護隱私**：不需要帳號，沒有遙測，不上傳任何內容。截圖、錄影、文字辨識都在你的 Mac 上完成。唯一的網路請求是選用的檢查更新，預設關閉。[詳情](#隱私)
 - **原生、輕巧**：採用 SwiftUI、AppKit、ScreenCaptureKit、Vision 與 AVFoundation，沒有 Electron，啟動即用。
 - **鍵盤優先**：每種截圖模式、標註工具和輸出動作都有全域快速鍵或單鍵操作。
-- **三種語言**：English、简体中文、繁體中文。預設跟隨系統，也可以在偏好設定中隨時切換。
+- **三種語言**：English、简体中文、繁體中文。預設跟隨系統，也可以在設定中隨時切換。
 
 ---
 
@@ -70,7 +70,7 @@ brew install --cask myshot
 
 ### 全域快速鍵
 
-可在 *偏好設定 → 截圖* 中修改：點一下快速鍵，再按下新的組合。
+可在 *設定 → 快速鍵* 中修改：點一下快速鍵，再按下新的組合。
 
 | 功能 | 快速鍵 |
 | :--- | :--- |
@@ -82,6 +82,7 @@ brew install --cask myshot
 | 截圖 OCR | `⌥ O` |
 | 開始 / 停止錄影 | `⌥ W` |
 | 截圖歷史 | `⌥ H` |
+| 全螢幕截圖、長截圖、給剪貼簿圖片加外框 | 預設未設定，可在設定中設定 |
 
 ### 截圖時
 
@@ -109,7 +110,7 @@ brew install --cask myshot
 | 移動 1px / 10px | 方向鍵 / `⇧ + 方向鍵` |
 | 恢復大小 / 複製 | 按右鍵 |
 | 把圖片拖到其他 App | `⌥ + 拖移` |
-| 關閉 | 按兩下或 `Esc` |
+| 關閉 | 按兩下（可關閉）或 `Esc`；誤關可從選單列「重新打開關閉的貼圖」找回 |
 
 ### 截圖歷史
 
@@ -120,6 +121,7 @@ brew install --cask myshot
 | 選取 | 按一下、`⌘ + 按一下`、`⇧ + 按一下`、方向鍵、`⌘ A` |
 | 刪除 / 還原 | `⌫` / `⌘ Z`（幾秒內） |
 | 用到其他 App 裡 | 拖移縮圖 |
+| 匯出到檔案夾 | `⌘ E` 或「匯出…」（匯出選取的截圖） |
 
 ---
 
@@ -134,7 +136,7 @@ myShot **預設不連網**：
 - **只在你操作時讀取剪貼簿**（從剪貼簿貼圖或加外框），不會在背景監看。
 - **麥克風和攝影機**只在錄影並開啟對應選項時使用，錄影工具列會顯示它們是否開啟。
 
-「偏好設定 → 通用 → 隱私」中也有這份說明，並可以打開資料所在的資料夾。
+「設定 → 通用 → 隱私」中也有這份說明，並可以打開資料所在的資料夾。
 
 ---
 
@@ -142,7 +144,7 @@ myShot **預設不連網**：
 
 | 權限 | 用途 |
 | :--- | :--- |
-| **螢幕與系統錄音**（必要） | 截圖與錄影。在「系統設定 → 隱私權與安全性」中勾選 myShot 後重新開啟 App；「偏好設定 → 通用」可查看授權狀態。 |
+| **螢幕與系統錄音**（必要） | 截圖與錄影。在「系統設定 → 隱私權與安全性」中勾選 myShot 後重新開啟 App；「設定 → 通用」可查看授權狀態。 |
 | **輔助使用**（選用） | 長截圖的自動捲動、錄影的按鍵標示。手動捲動不需要。 |
 | **麥克風 / 攝影機**（選用） | 錄影時開啟麥克風或攝影機子母畫面。 |
 
@@ -150,7 +152,7 @@ myShot **預設不連網**：
 
 ## 自動化
 
-- **URL Scheme**：`myshot://capture`、`capture-last`、`capture-window`、`ocr`、`record`、`pin`、`delayed?seconds=3`、`beautify`、`history`、`preferences?tab=record`
+- **URL Scheme**：`myshot://capture`、`capture-last`、`capture-window`、`capture-fullscreen`、`ocr`、`record`、`pin`、`delayed?seconds=3`、`beautify`、`history`、`preferences?tab=record`
 - **捷徑**：在「捷徑」App 中搜尋 `myShot`。
 - **Raycast**：將 [integrations/raycast](./integrations/raycast/README.md) 加入「Raycast → Extensions → Script Commands」。
 
@@ -189,7 +191,7 @@ myShot/
     ├── Overlay/                          # 截圖畫布、工具列、長截圖、錄影、OCR 視窗
     ├── Pin/                              # 貼圖視窗、倒數與提示浮層
     ├── Services/                         # 截圖、錄影、OCR、QR Code、打碼、快速鍵、更新
-    └── Settings/                         # SwiftUI 偏好設定與截圖歷史
+    └── Settings/                         # SwiftUI 設定與截圖歷史
 ```
 
 設定檔位於 `~/Library/Application Support/io.myshot.myShot/config.json`。

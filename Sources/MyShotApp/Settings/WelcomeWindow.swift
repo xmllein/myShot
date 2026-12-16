@@ -57,7 +57,7 @@ struct WelcomeView: View {
                         Text(L10n.t("myShot 在菜单栏里", "myShot lives in the menu bar"))
                             .font(.system(size: 13, weight: .semibold))
                         Text(L10n.t(
-                            "它没有程序坞图标。点击菜单栏右上角的这个图标，可以找到所有功能和偏好设置。",
+                            "它没有程序坞图标。点击菜单栏右上角的这个图标，可以找到所有功能和设置。",
                             "It has no Dock icon. Click this icon at the top right of the menu bar for every action and for Settings."
                         ))
                         .font(.system(size: 12))
@@ -128,8 +128,8 @@ struct WelcomeView: View {
                         hotkeyRow(L10n.t("从剪贴板贴图", "Pin from Clipboard"), hotkeys.pin_from_clipboard)
                     }
                     Text(L10n.t(
-                        "框选后：Enter 复制，Space 保存，T 贴图，Esc 取消。快捷键可在偏好设置中修改。",
-                        "After selecting: Enter copies, Space saves, T pins, Esc cancels. Change hotkeys in Settings."
+                        "框选后：Enter 复制，Space 保存，T 贴图，Esc 取消；按 ? 查看全部快捷键。快捷键可在设置中修改。",
+                        "After selecting: Enter copies, Space saves, T pins, Esc cancels; press ? for every key. Change hotkeys in Settings."
                     ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)

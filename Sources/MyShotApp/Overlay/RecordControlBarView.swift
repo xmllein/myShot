@@ -38,7 +38,7 @@ final class RecordSessionState: ObservableObject {
         self.selectedMicDeviceUID = config.record_mic_device_uid
         self.cameraPipEnabled = config.record_camera_pip
         self.showInputHighlights = config.record_input_highlights
-        self.showCursor = config.capture_cursor
+        self.showCursor = config.record_show_cursor
         self.recordHotkey = HotkeyDisplay.symbols(config.hotkeys.capture_record)
         refreshMicDevices()
     }

@@ -129,6 +129,10 @@ struct RecordOptions {
     let showCursor: Bool
     let includedWindowIDs: [CGWindowID]
     let outputDirectory: String
+    let quality: RecordQuality
+    /// Full Retina resolution; false records 1 pixel per point.
+    let retina: Bool
+    let gifMaxWidth: Int
 
     init(
         displayID: CGDirectDisplayID,
@@ -141,7 +145,10 @@ struct RecordOptions {
         preferredMicDeviceUID: String? = nil,
         showCursor: Bool,
         includedWindowIDs: [CGWindowID] = [],
-        outputDirectory: String
+        outputDirectory: String,
+        quality: RecordQuality = .high,
+        retina: Bool = true,
+        gifMaxWidth: Int = 960
     ) {
         self.displayID = displayID
         self.selectionTopLeft = selectionTopLeft
@@ -154,6 +161,9 @@ struct RecordOptions {
         self.showCursor = showCursor
         self.includedWindowIDs = includedWindowIDs
         self.outputDirectory = outputDirectory
+        self.quality = quality
+        self.retina = retina
+        self.gifMaxWidth = max(160, gifMaxWidth)
     }
 }
 
@@ -812,14 +822,15 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         let filter = SCContentFilter(display: scDisplay, excludingApplications: ownApps, exceptingWindows: exceptedWindows)
 
         // Compute clean even pixel dimensions
-        let rawW = Int((options.selectionTopLeft.width * options.scaleFactor).rounded())
-        let rawH = Int((options.selectionTopLeft.height * options.scaleFactor).rounded())
+        let pixelScale = options.retina ? options.scaleFactor : 1
+        let rawW = Int((options.selectionTopLeft.width * pixelScale).rounded())
+        let rawH = Int((options.selectionTopLeft.height * pixelScale).rounded())
 
         let targetW: Int
         let targetH: Int
-        if options.format == .gif && rawW > 960 {
-            let ratio = 960.0 / Double(rawW)
-            targetW = 960
+        if options.format == .gif && rawW > options.gifMaxWidth {
+            let ratio = Double(options.gifMaxWidth) / Double(rawW)
+            targetW = max(2, options.gifMaxWidth & ~1)
             targetH = max(2, Int((Double(rawH) * ratio).rounded()) & ~1)
         } else {
             targetW = max(2, rawW & ~1)
@@ -859,7 +870,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             let fileType: AVFileType = (options.format == .mov) ? .mov : .mp4
             let writer = try AVAssetWriter(outputURL: fileURL, fileType: fileType)
 
-            let bitrate = max(4_000_000, targetW * targetH * 6)
+            let bitrate = options.quality.bitrate(width: targetW, height: targetH)
             let videoSettings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264,
                 AVVideoWidthKey: targetW,

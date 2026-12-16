@@ -4,6 +4,7 @@ enum AutomationAction: Equatable {
     case captureArea(delaySeconds: Int?, beautify: Bool, ocr: Bool)
     case captureLastArea
     case captureWindowUnderCursor
+    case captureFullScreen
     case delayedCapture(seconds: Int?)
     case captureOCR
     case toggleRecording
@@ -29,6 +30,7 @@ enum AutomationRouter {
         AutomationEndpointDoc(id: "capture", url: "myshot://capture", zhTitle: "截图", enTitle: "Capture"),
         AutomationEndpointDoc(id: "capture-last", url: "myshot://capture-last", zhTitle: "截取上次区域", enTitle: "Capture Last Area"),
         AutomationEndpointDoc(id: "capture-window", url: "myshot://capture-window", zhTitle: "截取光标下窗口", enTitle: "Capture Window Under Cursor"),
+        AutomationEndpointDoc(id: "capture-fullscreen", url: "myshot://capture-fullscreen", zhTitle: "全屏截图", enTitle: "Capture Full Screen"),
         AutomationEndpointDoc(id: "ocr", url: "myshot://ocr", zhTitle: "截图 OCR", enTitle: "Capture Text (OCR)"),
         AutomationEndpointDoc(id: "record", url: "myshot://record", zhTitle: "开始 / 停止录屏", enTitle: "Start / Stop Recording"),
         AutomationEndpointDoc(id: "pin", url: "myshot://pin", zhTitle: "从剪贴板贴图", enTitle: "Pin from Clipboard"),
@@ -72,6 +74,8 @@ enum AutomationRouter {
             return .captureLastArea
         case "capture-window", "window":
             return .captureWindowUnderCursor
+        case "capture-fullscreen", "capture-full-screen", "fullscreen", "full-screen", "screen":
+            return .captureFullScreen
         case "delayed", "delay":
             let secs = intQuery("seconds") ?? intQuery("delay")
             return .delayedCapture(seconds: secs)

@@ -64,6 +64,14 @@ struct FfiRgbaColor: Codable, Equatable {
         )
     }
 
+    /// An opaque sRGB color from any `NSColor` (the color panel, a SwiftUI `ColorPicker`);
+    /// nil when it has no RGB form, such as a pattern.
+    init?(opaque color: NSColor) {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+        func byte(_ v: CGFloat) -> UInt8 { UInt8((min(1, max(0, v)) * 255).rounded()) }
+        self.init(r: byte(rgb.redComponent), g: byte(rgb.greenComponent), b: byte(rgb.blueComponent), a: 255)
+    }
+
     func nsColor(opacity: Float) -> NSColor {
         let clamped = CGFloat(max(0.05, min(1.0, opacity)))
         return NSColor(
@@ -142,6 +150,8 @@ enum ImageExportEngine {
 
     /// Crop `source`, composite all vector annotations (including GPU CoreImage mosaic and crisp
     /// native CoreText), and optionally apply anti-aliased rounded corners and macOS drop shadow.
+    /// The drop shadow is for window captures only, as in macOS: an area capture keeps its exact
+    /// size instead of gaining a transparent margin.
     static func renderExport(
         source: CGImage,
         cropPx: CGRect,
@@ -149,7 +159,8 @@ enum ImageExportEngine {
         scale: Float,
         config: AppConfigModel,
         beautifyOverride: Bool? = nil,
-        watermarkOverride: Bool? = nil
+        watermarkOverride: Bool? = nil,
+        isWindowCapture: Bool = false
     ) -> CGImage? {
         let srcW = CGFloat(source.width)
         let srcH = CGFloat(source.height)
@@ -325,7 +336,7 @@ enum ImageExportEngine {
         }
 
         let roundEnabled = config.auto_round_corners && config.corner_radius_px > 0
-        let shadowEnabled = config.add_shadow && config.shadow_size_px > 0
+        let shadowEnabled = isWindowCapture && config.add_shadow && config.shadow_size_px > 0
 
         if roundEnabled || shadowEnabled {
             let radius = roundEnabled
