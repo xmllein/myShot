@@ -1733,7 +1733,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         bg.stroke()
 
         // Header label
-        let rawLabel = hoveredWindow.map { $0.title.isEmpty ? $0.appName : $0.title } ?? "桌面"
+        let rawLabel = hoveredWindow.map { $0.title.isEmpty ? $0.appName : $0.title } ?? L10n.t("桌面", "Desktop")
         let label = String(rawLabel.prefix(13))
         let hAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium),

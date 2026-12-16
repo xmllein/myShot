@@ -45,6 +45,8 @@ final class MyShotAppTests: XCTestCase {
     }
 
     func testLocalizationHelper() {
+        L10n.sync(language: .zhHans)
+        defer { L10n.sync(language: .system) }
         XCTAssertTrue(AppLanguage.en.resolvedIsEnglish)
         XCTAssertFalse(AppLanguage.zhHans.resolvedIsEnglish)
         XCTAssertEqual(L10n.t("中文", "English", isEnglish: true), "English")
@@ -54,6 +56,28 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(DeviceFrameStyle.macWindow.displayName(isEnglish: true), "macOS Window")
         XCTAssertEqual(SelectionDoubleClickAction.copy.displayName(isEnglish: false), "复制")
         XCTAssertEqual(SelectionDoubleClickAction.none.displayName(isEnglish: true), "None")
+    }
+
+    func testTraditionalChineseLanguage() {
+        XCTAssertEqual(AppLanguage.resolve(preferredLanguage: "zh-Hant-TW"), .traditionalChinese)
+        XCTAssertEqual(AppLanguage.resolve(preferredLanguage: "zh-HK"), .traditionalChinese)
+        XCTAssertEqual(AppLanguage.resolve(preferredLanguage: "zh-Hans-CN"), .simplifiedChinese)
+        XCTAssertEqual(AppLanguage.resolve(preferredLanguage: "zh-CN"), .simplifiedChinese)
+        XCTAssertEqual(AppLanguage.resolve(preferredLanguage: "en-US"), .english)
+        XCTAssertFalse(AppLanguage.zhHant.resolvedIsEnglish)
+        XCTAssertEqual(AppLanguage.zhHant.displayName(isEnglish: true), "繁體中文")
+
+        L10n.sync(language: .zhHant)
+        defer { L10n.sync(language: .system) }
+        XCTAssertTrue(L10n.isTraditionalChinese)
+        XCTAssertEqual(L10n.t("截图历史", "History"), "截圖歷史")
+        XCTAssertEqual(L10n.t("偏好设置…", "Settings…"), "偏好設定…")
+        XCTAssertEqual(L10n.t("从剪贴板贴图", "Pin from Clipboard"), "從剪貼簿貼圖")
+        XCTAssertEqual(L10n.t("保存后同时复制", "Also copy after saving"), "儲存後同時複製")
+        XCTAssertEqual(L10n.t("截取光标下窗口", "Capture Window Under Cursor"), "截取游標下視窗")
+        XCTAssertEqual(L10n.t("开始 / 停止录屏", "Start / Stop Recording"), "開始 / 停止錄影")
+        XCTAssertEqual(L10n.t("跟随系统", "Follow System", isEnglish: true), "Follow System")
+        XCTAssertEqual(AppLanguage.zhHans.displayName(isEnglish: false), "简体中文")
     }
 
     func testFormatExtensions() {

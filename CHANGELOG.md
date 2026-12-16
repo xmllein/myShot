@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Traditional Chinese (繁體中文)** interface language, chosen automatically for `zh-Hant`, `zh-TW`, `zh-HK`, and `zh-MO` systems, plus Traditional Chinese permission prompts and `README.zh-TW.md`.
+- **Privacy section** in *Preferences → General* summarizing what stays on the Mac, with buttons to manage history and open the data folder.
+- Recording bar now shows when the microphone, system audio, or camera is in use.
+
+### Changed
+- Shorter, consistent names across the menu bar, Preferences, status messages, history, OCR window, and automation. Recording settings moved to their own Preferences page, and capture modes are shown as an *Action | Hotkey | Options* table.
+- Menu items and hotkey hints follow the configured hotkeys instead of a hardcoded `⌥A`.
+- Permission prompts now say where captures, audio, and video go, and are localized in English, Simplified Chinese, and Traditional Chinese.
+- README rewritten: install first, shorter feature list, privacy details, and links to all three languages.
+
+### Fixed
+- The update-check description no longer claims there is no network access while it is off; a manual check also contacts GitHub.
+- Website and README no longer claim "zero network requests".
+
 ## [1.0.3] - 2026-12-16
 
 ### Fixed

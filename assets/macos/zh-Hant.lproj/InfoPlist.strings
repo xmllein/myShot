@@ -1,0 +1,4 @@
+/* 顯示在 macOS 權限提示中。 */
+"NSScreenCaptureUsageDescription" = "用於截圖和螢幕錄影。畫面只儲存在你的 Mac 上，不會上傳。";
+"NSMicrophoneUsageDescription" = "僅在錄影並開啟麥克風時使用，錄音只儲存在本機。";
+"NSCameraUsageDescription" = "僅在錄影並開啟子母畫面時使用，畫面只儲存在本機。";
