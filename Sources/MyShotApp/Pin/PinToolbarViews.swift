@@ -211,7 +211,7 @@ struct PinAccessoryBarView: View {
                 HStack(spacing: 3) {
                     Image(systemName: state.isClickThrough ? "cursorarrow.click.badge.clock" : "hand.tap")
                         .font(.system(size: 11))
-                    Text(state.isClickThrough ? L10n.t("穿透中", "Pass-Through") : L10n.t("鼠标穿透", "Click-Through"))
+                    Text(state.isClickThrough ? L10n.t("穿透中", "Click-Through On") : L10n.t("鼠标穿透", "Click-Through"))
                         .font(.system(size: 11, weight: .medium))
                 }
                 .padding(.horizontal, 7)

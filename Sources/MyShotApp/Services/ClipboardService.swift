@@ -87,22 +87,53 @@ enum ClipboardService {
             fileExtension: resolved.fileExtension
         )
 
+        return writeImage(cgImage, to: fileURL, format: resolved, lossyQuality: lossyQuality) ? fileURL : nil
+    }
+
+    /// The format a file name asks for by its extension, or nil when it names none myShot writes.
+    static func format(forFileURL url: URL) -> ImageFormatModel? {
+        let ext = url.pathExtension.lowercased()
+        let named: ImageFormatModel? = ext == "jpeg"
+            ? .Jpeg
+            : ImageFormatModel.allCases.first(where: { $0.fileExtension == ext })
+        return named?.effectiveFormat
+    }
+
+    /// Encodes `cgImage` as `format` into `fileURL`, replacing any file there.
+    @discardableResult
+    static func writeImage(_ cgImage: CGImage, to fileURL: URL, format: ImageFormatModel, lossyQuality: Double) -> Bool {
+        let resolved = format.effectiveFormat
         // JPEG has no alpha channel: transparent pixels (rounded corners, shadows, transparent
         // beautify backgrounds) would be written as black, so composite onto white first.
         let encodedImage = resolved == .Jpeg ? (flattenedOntoWhite(cgImage) ?? cgImage) : cgImage
 
         guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, resolved.utTypeIdentifier as CFString, 1, nil) else {
-            return nil
+            return false
         }
         // PNG is lossless; JPEG and WebP take the quality chosen in Preferences.
         let properties: CFDictionary? = resolved == .Png
             ? nil
             : [kCGImageDestinationLossyCompressionQuality: min(1, max(0.1, lossyQuality))] as CFDictionary
         CGImageDestinationAddImage(dest, encodedImage, properties)
-        guard CGImageDestinationFinalize(dest) else {
-            return nil
+        return CGImageDestinationFinalize(dest)
+    }
+
+    /// Writes to a file the user chose (Save As), in the format its extension names, or
+    /// `fallbackFormat` when it names none. `completion` runs on the main queue.
+    static func writeImageInBackground(
+        _ cgImage: CGImage,
+        to fileURL: URL,
+        fallbackFormat: ImageFormatModel,
+        lossyQuality: Double,
+        completion: @escaping (Bool) -> Void
+    ) {
+        saveQueue.async {
+            let format = self.format(forFileURL: fileURL) ?? fallbackFormat
+            let ok = writeImage(cgImage, to: fileURL, format: format, lossyQuality: lossyQuality)
+            DispatchQueue.main.async {
+                completion(ok)
+            }
         }
-        return fileURL
     }
 
     /// Same as `saveImage`, but encodes and writes on a background queue and calls `completion`

@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Save As** (`⌘⇧S`, or *Save As…* under *More* in the capture toolbar): choose the folder, name, and format for one capture. The name follows the file name template; cancelling goes back to the capture with its annotations.
+- **Selection size**: click the size shown above the selection (or *Size* under *More*) for a row of ratios (1:1, 4:3, 3:2, 16:9, 9:16), common sizes (1280×720, 1920×1080, 1080×1080), and *Enter Size…* for an exact width and height in pixels. The selection keeps its center and stays on the screen.
+- **Trim recordings**: the thumbnail after an MP4 or MOV recording has a *Trim* button that opens the system trimming controls. The trimmed video replaces the file and the original goes to the Trash.
+- **Beautify preview**: the top of *Settings → Beautify* shows a sample window as a window capture and in the chosen frame and backdrop, with the corners, shadow, and watermark, updated as the settings change.
+- **All permissions in Settings → General**: Accessibility, Microphone, and Camera are listed next to Screen Recording with what each is for, whether it is allowed, and a button to allow it. The status updates on its own when you come back from System Settings, so the Refresh button is gone.
 - **Search in Settings**: type in the sidebar to list only the pages that hold a setting, in English or Chinese whatever the interface language (for example “watermark”, “倒计时”, “dim”).
 - **Settings file**: *Settings → Advanced → Configuration* shows `config.json` in Finder, and exports or imports the settings for another Mac. An import keeps this Mac’s save folder when the imported one does not exist here, and a file that is not a myShot settings file is refused.
 - **Capture screen options** in *Settings → Capture*: how dark the area outside the selection is, leaving desktop icons out of captures (the wallpaper shows instead), and the system screenshot sound when a capture is copied, saved, or pinned. All off or unchanged by default.
@@ -59,6 +64,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI marks every compiler warning on its line and lists them in the job summary (`scripts/check-warnings.sh`); adding `.github/warning-budget` makes it fail when warnings go above that number.
 
 ### Changed
+- **Settings sidebar order**: General first, then Hotkeys, Capture, Annotate, Output, Beautify, Pin, Recording, Advanced, and About. The page header is one line, leaving more room for the settings.
+- **Fixed keys in one place**: the keys for before selecting (color picker, multi-window), after selecting, and pins moved to *Settings → Hotkeys*, instead of being repeated on the Capture, Annotate, and Pin pages.
+- **History settings moved to Output**, with the space history takes on disk and a *Manage…* button. *Capture mouse cursor* moved next to the other capture screen options.
+- **One “When done, show” choice** (a thumbnail, a one-line confirmation, or nothing) replaces two switches, so turning confirmations off no longer hides the thumbnail settings without a word.
+- Settings that the chosen format cannot use stay visible but disabled, with the reason (image quality for PNG, video quality for GIF, GIF width for video); settings that depend on a switch are hidden while it is off.
+- Messages under the capture toolbar look different for confirmations (green check), problems (orange warning, shown longer), and notes.
+- The pin’s right-click menu shows its keys on the right, as macOS menus do, instead of in the item names; *Reset to 100%* is now *Actual Size*. Click-through is called the same in both states.
+- Hiding the menu bar icon asks first and says how to get back to Settings.
 - **Settings regrouped.** A new *Advanced* page holds automation (URL scheme, Shortcuts, Raycast) and the settings file (show, import, export, restore defaults), so *General* keeps privacy, startup, language, permissions, and updates. *Output* now has *Saving* and *When Done* (copy, Finder, confirmation, thumbnail) sections, and the watermark moved to *Beautify*, which uses the same grouped layout as the other pages instead of its own cards and bottom bar. The bottom bar of the window only shows while Screen Recording is not allowed or to confirm something just done. *About* links to the source code, release notes, and issue reports instead of repeating the privacy summary. `myshot://preferences?tab=watermark` now opens *Beautify*.
 - **Preferences is now called Settings** everywhere (menus, window title, README), as in macOS 13 and later.
 - **Quick Start is no longer a Settings page**; its content was the welcome window’s. Settings opens on *General* the first time, where *Show…* brings the welcome window back, which now also mentions the `?` key sheet. `myshot://preferences?tab=start` opens *General*.
@@ -87,6 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Esc steps back one layer** in the capture overlay: it first deselects the selected annotation, then returns to the Select tool, and only then cancels the capture.
 
 ### Fixed
+- Failed settings exports and imports were confirmed with a green check mark in the Settings footer; they now show a warning and stay longer.
+- The device frame cards in *Settings → Beautify* were bright white in dark mode.
 - Pressing **S** or **W** (or their toolbar buttons) on a selection smaller than 20 × 20, or with several windows selected, now says why scrolling capture or recording cannot start instead of doing nothing.
 - If the capture image cannot be produced, the overlay stays open with a message and keeps the annotations, instead of closing as if cancelled.
 - **Fixed a possible crash in text recognition, auto-redaction, and QR code detection.** When Apple Vision failed on an image, myShot could resume the same task twice and quit. QR code detection runs on every selection, so any Vision error could end the capture.

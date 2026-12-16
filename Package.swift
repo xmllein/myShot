@@ -18,6 +18,7 @@ let package = Package(
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("AVFoundation"),
+                .linkedFramework("AVKit"),
                 .linkedFramework("CoreMedia"),
                 .linkedFramework("CoreImage"),
                 .linkedFramework("CoreGraphics"),

@@ -102,7 +102,19 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(PrefCategory.capture.matches(search: "dim"))
         XCTAssertTrue(PrefCategory.general.matches(search: "menu bar"))
         XCTAssertFalse(PrefCategory.pin.matches(search: "watermark"))
+        // The fixed keys for capturing, annotating, and pins are listed on the Hotkeys page.
+        XCTAssertTrue(PrefCategory.hotkeys.matches(search: "取色"))
+        XCTAssertTrue(PrefCategory.hotkeys.matches(search: "compare"))
+        XCTAssertFalse(PrefCategory.capture.matches(search: "color picker"))
+        // History settings live under Output.
+        XCTAssertTrue(PrefCategory.output.matches(search: "history"))
+        XCTAssertFalse(PrefCategory.capture.matches(search: "history"))
         XCTAssertTrue(PrefCategory.allCases.filter { $0.matches(search: "zzqx") }.isEmpty)
+    }
+
+    func testSettingsSidebarStartsWithGeneral() {
+        XCTAssertEqual(PrefCategory.allCases.first, .general)
+        XCTAssertEqual(PrefCategory.allCases.last, .about)
     }
 
     func testAnnotationStyleIsRememberedUntilADefaultChanges() {
@@ -393,6 +405,8 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(PrefCategory.fromAutomationTab("shadow"), .beautify)
         XCTAssertEqual(PrefCategory.fromAutomationTab("frames"), .beautify)
         XCTAssertEqual(PrefCategory.fromAutomationTab("privacy"), .general)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("color"), .hotkeys)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("history"), .output)
         XCTAssertNil(PrefCategory.fromAutomationTab("nope"))
         for category in PrefCategory.allCases {
             XCTAssertEqual(PrefCategory.fromAutomationTab(category.rawValue), category)
@@ -847,6 +861,27 @@ final class MyShotAppTests: XCTestCase {
             let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
             XCTAssertEqual(CGImageSourceGetType(source) as String?, expected.utTypeIdentifier)
         }
+    }
+
+    func testSaveAsPicksTheFormatFromTheExtension() throws {
+        XCTAssertEqual(ClipboardService.format(forFileURL: URL(fileURLWithPath: "/tmp/a.png")), .Png)
+        XCTAssertEqual(ClipboardService.format(forFileURL: URL(fileURLWithPath: "/tmp/a.JPG")), .Jpeg)
+        XCTAssertEqual(ClipboardService.format(forFileURL: URL(fileURLWithPath: "/tmp/a.jpeg")), .Jpeg)
+        XCTAssertNil(ClipboardService.format(forFileURL: URL(fileURLWithPath: "/tmp/a.tiff")))
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-saveas-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 64, height: 48, scrollOffset: 0))
+        let url = tempDir.appendingPathComponent("chosen.jpg")
+        let written = expectation(description: "written")
+        ClipboardService.writeImageInBackground(img, to: url, fallbackFormat: .Png, lossyQuality: 0.8) { ok in
+            XCTAssertTrue(ok)
+            written.fulfill()
+        }
+        wait(for: [written], timeout: 5)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetType(source) as String?, ImageFormatModel.Jpeg.utTypeIdentifier)
     }
 
     // MARK: - v0.3.0 Tests

@@ -36,6 +36,8 @@ private struct CaptureThumbnailView: View {
     let onPin: (() -> Void)?
     /// Opens the saved file in its default app; set for recordings, which are played rather than edited.
     let onOpen: (() -> Void)?
+    /// Opens the recording in the trimming window; set for MP4 and MOV recordings.
+    let onTrim: (() -> Void)?
     let onRevealOrSave: () -> Void
     let onClose: () -> Void
     let dragItem: () -> NSItemProvider
@@ -89,6 +91,9 @@ private struct CaptureThumbnailView: View {
                 Spacer(minLength: 6)
                 if let onOpen {
                     actionButton("play.fill", L10n.t("播放", "Play"), action: onOpen)
+                }
+                if let onTrim {
+                    actionButton("scissors", L10n.t("剪辑头尾", "Trim"), action: onTrim)
                 }
                 if let onEdit {
                     actionButton("pencil", L10n.t("编辑", "Edit"), action: onEdit)
@@ -183,6 +188,7 @@ final class CaptureThumbnailController {
         onEdit: (() -> Void)?,
         onPin: (() -> Void)?,
         onOpen: (() -> Void)? = nil,
+        onTrim: (() -> Void)? = nil,
         corner: ThumbnailCorner = .bottomRight,
         visibleDuration: TimeInterval = 6,
         onRevealOrSave: @escaping () -> Void
@@ -229,6 +235,12 @@ final class CaptureThumbnailController {
                 { [weak self] in
                     self?.close()
                     open()
+                }
+            },
+            onTrim: onTrim.map { trim -> () -> Void in
+                { [weak self] in
+                    self?.close()
+                    trim()
                 }
             },
             onRevealOrSave: { [weak self] in
