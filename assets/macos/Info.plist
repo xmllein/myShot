@@ -4,6 +4,11 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh-Hans</string>
+        <string>en</string>
+    </array>
     <key>CFBundleDisplayName</key>
     <string>myShot</string>
     <key>CFBundleExecutable</key>
@@ -42,10 +47,10 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>myShot 需要屏幕录制权限以进行区域截图、窗口识别与贴图。</string>
+    <string>用于截图和录屏。画面只保存在你的 Mac 上，不会上传。</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>myShot 需要麦克风权限以在录屏时进行人声解说与系统内音混音。</string>
+    <string>仅在录屏并开启麦克风时使用，录音只保存在本机。</string>
     <key>NSCameraUsageDescription</key>
-    <string>myShot 需要摄像头权限以在录屏时展示画中画人像窗口。</string>
+    <string>仅在录屏并开启画中画时使用，画面只保存在本机。</string>
 </dict>
 </plist>

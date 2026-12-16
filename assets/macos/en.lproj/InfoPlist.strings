@@ -1,0 +1,4 @@
+/* Shown in the macOS permission prompts. */
+"NSScreenCaptureUsageDescription" = "Used for screenshots and screen recording. Captures stay on your Mac and are never uploaded.";
+"NSMicrophoneUsageDescription" = "Used only while recording with the microphone turned on. Audio stays on your Mac.";
+"NSCameraUsageDescription" = "Used only while recording with picture-in-picture turned on. Video stays on your Mac.";

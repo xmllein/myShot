@@ -21,6 +21,7 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/myshot"
 cp "$ROOT_DIR/assets/macos/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$ROOT_DIR/assets/macos/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+cp -R "$ROOT_DIR/assets/macos/en.lproj" "$ROOT_DIR/assets/macos/zh-Hans.lproj" "$APP_BUNDLE/Contents/Resources/"
 
 SIGN_IDENTITY="${MYSHOT_CODESIGN_IDENTITY:--}"
 if [ "$SIGN_IDENTITY" = "-" ] && security find-identity -v -p codesigning 2>/dev/null | grep -q '"myShot Dev"'; then

@@ -52,8 +52,8 @@ struct OCRResultView: View {
                     Text(L10n.t("识别结果", "Recognized Text"))
                         .font(.system(size: 14, weight: .semibold))
                     Text(state.isLoading
-                         ? L10n.t("正在识别…", "Recognizing…")
-                         : L10n.t("\(state.text.count) 个字符，可直接修改", "\(state.text.count) characters, editable"))
+                         ? L10n.t("正在本机识别…", "Recognizing on this Mac…")
+                         : L10n.t("本机识别 · \(state.text.count) 个字符，可直接修改", "Recognized on this Mac · \(state.text.count) characters, editable"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -75,7 +75,7 @@ struct OCRResultView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                         .controlSize(.regular)
-                    Text(L10n.t("正在识别…", "Recognizing…"))
+                    Text(L10n.t("正在本机识别…", "Recognizing on this Mac…"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

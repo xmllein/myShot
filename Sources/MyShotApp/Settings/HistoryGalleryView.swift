@@ -149,6 +149,14 @@ struct HistoryGalleryView: View {
                     .foregroundStyle(.secondary)
                 }
 
+                Label(
+                    L10n.t("只保存在本机，打过码的截图不保留原图", "Stored only on this Mac. Redacted captures keep no original.", isEnglish: isEnglish),
+                    systemImage: "lock.fill"
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
                 Spacer()
 
                 Button(role: .destructive) {
