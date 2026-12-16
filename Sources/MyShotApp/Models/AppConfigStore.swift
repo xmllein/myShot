@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import SwiftUI
 
 enum ImageFormatModel: String, Codable, CaseIterable, Identifiable {
@@ -22,6 +23,35 @@ enum ImageFormatModel: String, Codable, CaseIterable, Identifiable {
         case .Webp: return "webp"
         }
     }
+
+    var utTypeIdentifier: String {
+        switch self {
+        case .Png: return "public.png"
+        case .Jpeg: return "public.jpeg"
+        case .Webp: return "org.webmproject.webp"
+        }
+    }
+
+    /// Whether this Mac's ImageIO can encode the format (WebP encoding is not available on every macOS).
+    var isEncodingSupported: Bool {
+        ImageFormatModel.encodableTypeIdentifiers.contains(utTypeIdentifier)
+    }
+
+    /// The format files are actually written in: an unsupported format falls back to PNG,
+    /// so the file extension always matches the encoded bytes.
+    var effectiveFormat: ImageFormatModel {
+        isEncodingSupported ? self : .Png
+    }
+
+    /// Formats offered in Preferences: only the ones this Mac can really encode.
+    static var selectableCases: [ImageFormatModel] {
+        allCases.filter(\.isEncodingSupported)
+    }
+
+    private static let encodableTypeIdentifiers: Set<String> = {
+        let ids = (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []
+        return Set(ids)
+    }()
 }
 
 struct HotkeyConfigModel: Codable, Equatable {

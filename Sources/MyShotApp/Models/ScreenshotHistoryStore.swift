@@ -156,8 +156,13 @@ final class ScreenshotHistoryStore: ObservableObject {
         let imgURL = directoryURL.appendingPathComponent(imgFile)
         guard writePNG(image, to: imgURL) else { return nil }
 
+        // A mosaic (manual or smart redaction) hides content on purpose: keeping the un-redacted raw
+        // image would leak it to disk. Store such captures flattened, without raw image or annotations.
+        let isRedacted = Self.containsRedaction(annotations)
+        let storedAnnotations = isRedacted ? [] : annotations
+
         var rawFile: String? = nil
-        if let raw = rawImage {
+        if !isRedacted, let raw = rawImage {
             let candidate = "\(id.uuidString)_raw.png"
             let rawURL = directoryURL.appendingPathComponent(candidate)
             if writePNG(raw, to: rawURL) {
@@ -177,7 +182,7 @@ final class ScreenshotHistoryStore: ObservableObject {
             savedFilePath: savedFilePath,
             imageFileName: imgFile,
             rawImageFileName: rawFile,
-            annotations: annotations,
+            annotations: storedAnnotations,
             note: ""
         )
 
@@ -273,10 +278,44 @@ final class ScreenshotHistoryStore: ObservableObject {
             return
         }
         let fm = FileManager.default
-        items = decoded.filter { item in
-            fm.fileExists(atPath: directoryURL.appendingPathComponent(item.imageFileName).path)
+        var needsPersist = false
+        items = decoded
+            .filter { item in
+                fm.fileExists(atPath: directoryURL.appendingPathComponent(item.imageFileName).path)
+            }
+            .map { item in
+                // Migrate entries recorded by older versions that kept the un-redacted raw image.
+                guard Self.containsRedaction(item.annotations) else { return item }
+                needsPersist = true
+                if let raw = item.rawImageFileName {
+                    try? fm.removeItem(at: directoryURL.appendingPathComponent(raw))
+                }
+                return ScreenshotHistoryItem(
+                    id: item.id,
+                    createdAt: item.createdAt,
+                    width: item.width,
+                    height: item.height,
+                    scaleFactor: item.scaleFactor,
+                    sourceAppName: item.sourceAppName,
+                    actionKind: item.actionKind,
+                    savedFilePath: item.savedFilePath,
+                    imageFileName: item.imageFileName,
+                    rawImageFileName: nil,
+                    annotations: [],
+                    note: item.note
+                )
+            }
+        if needsPersist {
+            persistIndex()
         }
         recomputeDiskUsage()
+    }
+
+    static func containsRedaction(_ annotations: [AnnotationItem]) -> Bool {
+        annotations.contains { item in
+            if case .mosaic = item { return true }
+            return false
+        }
     }
 
     private func persistIndex() {

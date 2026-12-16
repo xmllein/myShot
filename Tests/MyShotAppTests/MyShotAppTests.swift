@@ -3,6 +3,7 @@ import AVFoundation
 import CoreGraphics
 import CoreImage
 import Foundation
+import ImageIO
 import XCTest
 @testable import MyShotApp
 
@@ -261,6 +262,92 @@ final class MyShotAppTests: XCTestCase {
         store.clearAll()
         XCTAssertEqual(store.items.count, 0)
         XCTAssertEqual(store.totalBytes, 0)
+    }
+
+    func testHistoryNeverStoresUnredactedRawImage() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-history-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let img = try XCTUnwrap(makePatternImage(width: 160, height: 100, scrollOffset: 0))
+        let mosaic = AnnotationItem.mosaic(
+            rect: FfiRect(min: FfiPoint(x: 10, y: 10), max: FfiPoint(x: 80, y: 40)),
+            block_size: 12
+        )
+
+        let redacted = try XCTUnwrap(store.record(
+            image: img,
+            rawImage: img,
+            annotations: [mosaic],
+            actionKind: .copy
+        ))
+        XCTAssertNil(redacted.rawImageFileName)
+        XCTAssertTrue(redacted.annotations.isEmpty)
+        let files = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        XCTAssertFalse(files.contains { $0.hasSuffix("_raw.png") })
+        // Re-edit falls back to the flattened (already redacted) image.
+        XCTAssertNotNil(store.loadRawOrFinalImage(for: redacted))
+    }
+
+    func testHistoryMigrationRemovesLegacyUnredactedRawImage() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-history-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        // Simulate an entry written by an older version: final + raw PNG, mosaic annotation kept.
+        let seed = ScreenshotHistoryStore(directoryURL: tempDir.appendingPathComponent("seed", isDirectory: true))
+        let img = try XCTUnwrap(makePatternImage(width: 160, height: 100, scrollOffset: 0))
+        let plain = try XCTUnwrap(seed.record(image: img, rawImage: img, actionKind: .copy))
+        let seedDir = seed.directoryURL
+        let id = UUID()
+        let finalName = "\(id.uuidString).png"
+        let rawName = "\(id.uuidString)_raw.png"
+        try FileManager.default.copyItem(at: seedDir.appendingPathComponent(plain.imageFileName), to: tempDir.appendingPathComponent(finalName))
+        try FileManager.default.copyItem(at: seedDir.appendingPathComponent(try XCTUnwrap(plain.rawImageFileName)), to: tempDir.appendingPathComponent(rawName))
+
+        let legacy = ScreenshotHistoryItem(
+            id: id,
+            createdAt: Date(),
+            width: img.width,
+            height: img.height,
+            scaleFactor: 2.0,
+            sourceAppName: "Safari",
+            actionKind: .copy,
+            savedFilePath: nil,
+            imageFileName: finalName,
+            rawImageFileName: rawName,
+            annotations: [.mosaic(rect: FfiRect(min: FfiPoint(x: 0, y: 0), max: FfiPoint(x: 50, y: 50)), block_size: 10)],
+            note: "keep me"
+        )
+        try JSONEncoder().encode([legacy]).write(to: tempDir.appendingPathComponent("history.json"))
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let migrated = try XCTUnwrap(store.items.first)
+        XCTAssertEqual(migrated.id, id)
+        XCTAssertNil(migrated.rawImageFileName)
+        XCTAssertTrue(migrated.annotations.isEmpty)
+        XCTAssertEqual(migrated.note, "keep me")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent(rawName).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent(finalName).path))
+    }
+
+    func testImageFormatNeverWritesMismatchedExtension() throws {
+        XCTAssertTrue(ImageFormatModel.Png.isEncodingSupported)
+        XCTAssertTrue(ImageFormatModel.Jpeg.isEncodingSupported)
+        XCTAssertEqual(ImageFormatModel.Webp.effectiveFormat, ImageFormatModel.Webp.isEncodingSupported ? .Webp : .Png)
+        XCTAssertEqual(ImageFormatModel.selectableCases.contains(.Webp), ImageFormatModel.Webp.isEncodingSupported)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-format-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 64, height: 48, scrollOffset: 0))
+
+        for format in ImageFormatModel.allCases {
+            let url = try XCTUnwrap(ClipboardService.saveImage(img, directory: tempDir.path, format: format, filenameTemplate: "shot_{date}_{time}"))
+            let expected = format.effectiveFormat
+            XCTAssertEqual(url.pathExtension, expected.fileExtension)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            XCTAssertEqual(CGImageSourceGetType(source) as String?, expected.utTypeIdentifier)
+        }
     }
 
     // MARK: - v0.3.0 Tests

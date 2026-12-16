@@ -18,6 +18,10 @@ jobs:
   build-and-release:
     name: Build Apple Silicon & Universal macOS App & Publish Release
     runs-on: macos-15
+    env:
+      # The `secrets` context is not allowed in step-level `if:` conditions,
+      # so expose only whether the certificate is configured as a job-level flag.
+      HAS_DEVELOPER_ID_CERT: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,7 +39,7 @@ jobs:
         run: swift --version
 
       - name: Import Apple Developer ID Certificate (if configured)
-        if: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 != '' }}
+        if: env.HAS_DEVELOPER_ID_CERT == 'true'
         env:
           CERT_P12_BASE64: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 }}
           CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}

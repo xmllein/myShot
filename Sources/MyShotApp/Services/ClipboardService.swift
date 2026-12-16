@@ -58,23 +58,19 @@ enum ClipboardService {
         let dirURL = URL(fileURLWithPath: directory, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
+        // Extension and encoder come from the same resolved format, so a WebP choice on a Mac
+        // without a WebP encoder produces a real .png file instead of PNG bytes named .webp.
+        let resolved = format.effectiveFormat
         let fileURL = FilenameTemplateFormatter.uniqueFileURL(
             in: dirURL,
             template: filenameTemplate,
             width: cgImage.width,
             height: cgImage.height,
             appName: appName,
-            fileExtension: format.fileExtension
+            fileExtension: resolved.fileExtension
         )
 
-        let utType: UTType
-        switch format {
-        case .Png: utType = .png
-        case .Jpeg: utType = .jpeg
-        case .Webp: utType = .png // fallback PNG if WebP encoder unavailable
-        }
-
-        guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, utType.identifier as CFString, 1, nil) else {
+        guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, resolved.utTypeIdentifier as CFString, 1, nil) else {
             return nil
         }
         CGImageDestinationAddImage(dest, cgImage, nil)
