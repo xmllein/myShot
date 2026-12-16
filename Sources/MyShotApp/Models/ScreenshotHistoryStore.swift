@@ -399,13 +399,16 @@ final class ScreenshotHistoryStore: ObservableObject {
         persistIndex()
     }
 
-    /// Puts back what the last delete removed, at the positions it had. Returns how many entries came back.
+    /// Puts back what the last delete removed, in date order (newest first, as history lists
+    /// them). Captures taken while the undo was offered shifted the old positions, so those are
+    /// not used. Returns how many entries came back.
     @discardableResult
     func undoDelete() -> Int {
         guard !pendingDeletion.isEmpty else { return 0 }
         var updated = items
         for entry in pendingDeletion.sorted(by: { $0.index < $1.index }) {
-            updated.insert(entry.item, at: min(entry.index, updated.count))
+            let position = updated.firstIndex(where: { $0.createdAt <= entry.item.createdAt }) ?? updated.count
+            updated.insert(entry.item, at: position)
             fileSizes[entry.item.id] = entry.bytes
         }
         let restored = pendingDeletion.count

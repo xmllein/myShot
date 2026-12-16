@@ -750,6 +750,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var isStopping: Bool = false
     /// Set on `queue` when ScreenCaptureKit ended the stream on its own, so `stop()` skips `stopCapture()`.
     private var streamEndedBySystem = false
+    /// Set on `queue` once a failed file writer (a full disk, say) has been reported.
+    private var writerFailureReported = false
 
     var onMicrophoneLevel: ((Float) -> Void)?
     /// Called on the main queue when the stream ends without `stop()` being called.
@@ -769,6 +771,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.isPaused = false
         self.isStopping = false
         self.streamEndedBySystem = false
+        self.writerFailureReported = false
         self.sessionStarted = false
         self.sessionStartPTS = .invalid
         self.lastAppendedVideoPTS = .invalid
@@ -1159,7 +1162,13 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             return
         }
 
-        guard let writer = assetWriter, writer.status == .writing else { return }
+        guard let writer = assetWriter else { return }
+        guard writer.status == .writing else {
+            // Every later frame would be dropped while the timer kept counting; end the recording
+            // now and say why, as when the system ends the stream.
+            if writer.status == .failed { reportWriterFailure(writer.error) }
+            return
+        }
 
         if outputType == .screen {
             guard CMSampleBufferGetImageBuffer(sampleBuffer) != nil else { return }
@@ -1189,6 +1198,18 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             if let sysStereo = DualAudioMixer.extractInterleavedStereoFloat(from: sampleBuffer) {
                 audioMixer.enqueueSystemSamples(sysStereo)
             }
+        }
+    }
+
+    /// Runs on `queue`. The stream itself is still running, so `stop()` still stops it.
+    private func reportWriterFailure(_ error: Error?) {
+        guard !writerFailureReported, !isStopping else { return }
+        writerFailureReported = true
+        let reason = RecordStreamInterruption.other(
+            error?.localizedDescription ?? L10n.t("无法写入录屏文件", "The recording file could not be written")
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.onStreamInterrupted?(reason)
         }
     }
 
