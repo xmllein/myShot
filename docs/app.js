@@ -64,9 +64,9 @@ const I18N = {
     'feat.ocr.title': '离线 OCR 与二维码识别',
     'feat.ocr.desc':
       'Apple Vision 本地高精度中英文识字（可编辑校对窗、可逆合并换行），并在截图浮层内自动识别二维码 / 条形码，一键复制或打开链接。',
-    'feat.picker.title': '像素放大镜、精准取色与原生双语',
+    'feat.picker.title': '像素放大镜、精准取色与三语界面',
     'feat.picker.desc':
-      '十字准星配合像素级放大镜实时读取坐标、RGB 与 HEX；未框选时单键复制 #HEX、纯 HEX 或 rgb(...)。应用内置简体中文 / English 实时切换与快速上手引导。',
+      '十字准星配合像素级放大镜实时读取坐标、RGB 与 HEX；未框选时单键复制 #HEX、纯 HEX 或 rgb(...)。界面支持简体中文、繁體中文与 English，可跟随系统或随时切换，偏好设置内附快速上手指南。',
 
     'beautify.eyebrow': '一键出图',
     'beautify.title': '10 款高清矢量设备外壳，秒变产品级展示图',
@@ -192,9 +192,9 @@ const I18N = {
     'feat.ocr.title': 'Offline OCR & QR / Barcode',
     'feat.ocr.desc':
       'On-device Apple Vision Chinese & English OCR with editable results, plus instant QR / barcode scanning in the capture overlay with 1-click copy or URL launch.',
-    'feat.picker.title': 'Pixel Loupe, Color Picker & Bilingual UI',
+    'feat.picker.title': 'Pixel Loupe, Color Picker & Three Languages',
     'feat.picker.desc':
-      'Precision crosshair and zoomed loupe display live coordinates, RGB, and HEX; copy #HEX, raw HEX, or rgb(...) with a single key. Built-in English & Simplified Chinese UI.',
+      'Precision crosshair and zoomed loupe display live coordinates, RGB, and HEX; copy #HEX, raw HEX, or rgb(...) with a single key. Interface in English, Simplified Chinese, and Traditional Chinese, following your system or switched anytime, with a Quick Start guide in Preferences.',
 
     'beautify.eyebrow': 'One-Click Showcase',
     'beautify.title': '10 vector device frames for studio-grade mockups',

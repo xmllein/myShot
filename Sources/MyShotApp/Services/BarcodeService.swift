@@ -33,52 +33,46 @@ enum BarcodeService {
     static func detectBarcodes(in cgImage: CGImage) async -> [DetectedBarcode] {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let request = VNDetectBarcodesRequest { req, err in
-                    if let err {
-                        NSLog("[myShot] Vision Barcode error: \(err.localizedDescription)")
-                        continuation.resume(returning: [])
-                        return
-                    }
-                    guard let observations = req.results as? [VNBarcodeObservation] else {
-                        continuation.resume(returning: [])
-                        return
-                    }
-
-                    var seenPayloads = Set<String>()
-                    var results: [DetectedBarcode] = []
-
-                    for obs in observations {
-                        guard let rawPayload = obs.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-                              !rawPayload.isEmpty else { continue }
-                        let key = "\(obs.symbology.rawValue)|\(rawPayload)"
-                        guard seenPayloads.insert(key).inserted else { continue }
-
-                        // Vision boundingBox is bottom-left normalized; convert to top-left normalized.
-                        let bb = obs.boundingBox
-                        let topLeftRect = CGRect(
-                            x: max(0, min(1, bb.minX)),
-                            y: max(0, min(1, 1.0 - bb.maxY)),
-                            width: max(0, min(1, bb.width)),
-                            height: max(0, min(1, bb.height))
-                        )
-                        results.append(DetectedBarcode(
-                            payload: rawPayload,
-                            symbologyName: displayName(for: obs.symbology),
-                            boundingBoxTopLeft: topLeftRect
-                        ))
-                    }
-                    continuation.resume(returning: results)
-                }
-
-                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-                do {
-                    try handler.perform([request])
-                } catch {
-                    NSLog("[myShot] Barcode VNImageRequestHandler failed: \(error.localizedDescription)")
-                    continuation.resume(returning: [])
-                }
+                continuation.resume(returning: detectBarcodesSync(in: cgImage))
             }
         }
+    }
+
+    /// Results are read after `perform`, not in a completion handler: a failing request both calls
+    /// the handler and throws, which would resume the caller's continuation twice and crash.
+    private static func detectBarcodesSync(in cgImage: CGImage) -> [DetectedBarcode] {
+        let request = VNDetectBarcodesRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            NSLog("[myShot] Vision barcode detection failed: \(error.localizedDescription)")
+            return []
+        }
+
+        var seenPayloads = Set<String>()
+        var results: [DetectedBarcode] = []
+        for obs in request.results ?? [] {
+            guard let rawPayload = obs.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawPayload.isEmpty else { continue }
+            let key = "\(obs.symbology.rawValue)|\(rawPayload)"
+            guard seenPayloads.insert(key).inserted else { continue }
+
+            // Vision boundingBox is bottom-left normalized; convert to top-left normalized.
+            let bb = obs.boundingBox
+            let topLeftRect = CGRect(
+                x: max(0, min(1, bb.minX)),
+                y: max(0, min(1, 1.0 - bb.maxY)),
+                width: max(0, min(1, bb.width)),
+                height: max(0, min(1, bb.height))
+            )
+            results.append(DetectedBarcode(
+                payload: rawPayload,
+                symbologyName: displayName(for: obs.symbology),
+                boundingBoxTopLeft: topLeftRect
+            ))
+        }
+        return results
     }
 
     static func displayName(for symbology: VNBarcodeSymbology) -> String {

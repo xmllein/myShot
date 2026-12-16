@@ -14,6 +14,8 @@
 "Start or stop myShot screen recording (MP4 / MOV / GIF)." = "开始或停止 myShot 录屏（MP4 / MOV / GIF）。";
 "Pin Image from Clipboard" = "贴图剪贴板图片";
 "Float the current clipboard image above all windows." = "把剪贴板中的图片置顶显示在所有窗口之上。";
+"Frame Clipboard Image" = "给剪贴板图片加壳";
+"Put the clipboard image in a device frame, as set in myShot Preferences." = "按 myShot 偏好设置，给剪贴板中的图片加上设备外壳。";
 "Open Screenshot History" = "打开截图历史";
 "Open myShot screenshot history." = "打开 myShot 截图历史。";
 "Capture Area" = "截取区域";

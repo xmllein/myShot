@@ -105,8 +105,18 @@ final class HotkeyManager {
         "y": UInt32(kVK_ANSI_Y), "z": UInt32(kVK_ANSI_Z),
         "0": UInt32(kVK_ANSI_0), "1": UInt32(kVK_ANSI_1), "2": UInt32(kVK_ANSI_2), "3": UInt32(kVK_ANSI_3),
         "4": UInt32(kVK_ANSI_4), "5": UInt32(kVK_ANSI_5), "6": UInt32(kVK_ANSI_6), "7": UInt32(kVK_ANSI_7),
-        "8": UInt32(kVK_ANSI_8), "9": UInt32(kVK_ANSI_9)
+        "8": UInt32(kVK_ANSI_8), "9": UInt32(kVK_ANSI_9),
+        "f1": UInt32(kVK_F1), "f2": UInt32(kVK_F2), "f3": UInt32(kVK_F3), "f4": UInt32(kVK_F4),
+        "f5": UInt32(kVK_F5), "f6": UInt32(kVK_F6), "f7": UInt32(kVK_F7), "f8": UInt32(kVK_F8),
+        "f9": UInt32(kVK_F9), "f10": UInt32(kVK_F10), "f11": UInt32(kVK_F11), "f12": UInt32(kVK_F12)
     ]
+
+    /// F1–F12 never type text, so they may be used on their own, without ⌘, ⌥ or ⌃.
+    static func isFunctionKeyToken(_ token: String) -> Bool {
+        let lower = token.lowercased()
+        guard lower.hasPrefix("f"), let number = Int(lower.dropFirst()) else { return false }
+        return (1...12).contains(number)
+    }
 
     static func parse(_ spec: String) -> (UInt32, UInt32)? {
         var mods: UInt32 = 0
@@ -129,11 +139,12 @@ final class HotkeyManager {
         return (code, mods)
     }
 
-    /// Spec ("Ctrl + Opt + Shift + Cmd + A") for a key press, or nil when the key is not a letter
-    /// or digit, or when no ⌘, ⌥ or ⌃ is held (⇧ alone would steal ordinary typing).
+    /// Spec ("Ctrl + Opt + Shift + Cmd + A", "F5") for a key press, or nil when the key is not a
+    /// letter, digit, or F1–F12, or when a letter or digit comes without ⌘, ⌥ or ⌃ (⇧ alone would
+    /// steal ordinary typing).
     static func spec(keyCode: UInt16, control: Bool, option: Bool, shift: Bool, command: Bool) -> String? {
-        guard control || option || command,
-              let token = keyCodesByToken.first(where: { $0.value == UInt32(keyCode) })?.key else {
+        guard let token = keyCodesByToken.first(where: { $0.value == UInt32(keyCode) })?.key,
+              control || option || command || isFunctionKeyToken(token) else {
             return nil
         }
         var parts: [String] = []

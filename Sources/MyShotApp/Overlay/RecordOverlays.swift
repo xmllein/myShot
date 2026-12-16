@@ -1,5 +1,7 @@
 import AppKit
-import AVFoundation
+// AVCaptureSession is not marked Sendable, but Apple documents starting and stopping it on a
+// background queue, which is what the camera picture-in-picture does.
+@preconcurrency import AVFoundation
 import CoreGraphics
 import Foundation
 

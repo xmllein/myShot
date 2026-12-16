@@ -785,6 +785,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         let dirURL = URL(fileURLWithPath: options.outputDirectory, isDirectory: true)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         let formatter = DateFormatter()
+        // POSIX locale keeps the digits ASCII and the clock 24-hour whatever the user's region.
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let stamp = formatter.string(from: Date())
         let ext = options.format.fileExtension
@@ -797,8 +799,10 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.outputURL = fileURL
 
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let scDisplay = content.displays.first(where: { $0.displayID == options.displayID }) ?? content.displays.first else {
-            throw NSError(domain: "myShot", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.t("未找到可录制的显示器", "No display available for recording")])
+        // The selection rectangle is in this display's coordinates. Recording another display
+        // in its place would capture an unrelated region, so fail instead.
+        guard let scDisplay = content.displays.first(where: { $0.displayID == options.displayID }) else {
+            throw NSError(domain: "myShot", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.t("所选区域所在的显示器已断开，请重新选择录制区域", "The display with the selected area is no longer connected. Select the area again.")])
         }
 
         let myPID = ProcessInfo.processInfo.processIdentifier

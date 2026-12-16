@@ -200,7 +200,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             beautifyClipboardImage()
         case .openHistory:
             openHistoryGallery()
-        case .openPreferences:
+        case let .openPreferences(tab):
+            if let tab, let category = PrefCategory.fromAutomationTab(tab) {
+                configStore.requestedPreferencesCategory = category
+            }
             openPreferences()
         case .openSaveDir:
             openSaveDir()
@@ -542,8 +545,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
     }
 
+    /// The history image, or nil after telling the user its file is gone (deleted or damaged
+    /// outside myShot), so a history action never silently does nothing.
+    private func loadHistoryImage(_ item: ScreenshotHistoryItem, preferRaw: Bool = false) -> CGImage? {
+        let image = preferRaw ? historyStore.loadRawOrFinalImage(for: item) : historyStore.loadImage(for: item)
+        if image == nil {
+            showFeedback(L10n.t(
+                "找不到这张截图的图片文件，可能已被删除",
+                "This capture's image file is missing; it may have been deleted"
+            ), isError: true)
+        }
+        return image
+    }
+
     private func copyHistoryItem(_ item: ScreenshotHistoryItem) {
-        guard let cg = historyStore.loadImage(for: item) else { return }
+        guard let cg = loadHistoryImage(item) else { return }
         ClipboardService.copyImage(cg, scaleFactor: CGFloat(item.scaleFactor))
         showFeedback(L10n.t(
             "已从历史记录复制截图 (\(item.dimensionText))",
@@ -552,7 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func rePinHistoryItem(_ item: ScreenshotHistoryItem) {
-        guard let cg = historyStore.loadImage(for: item) else { return }
+        guard let cg = loadHistoryImage(item) else { return }
         spawnPin(cgImage: cg, targetDisplayID: nil)
         configStore.statusMessage = L10n.t(
             "已从历史记录重新贴图 (\(item.dimensionText))",
@@ -565,9 +581,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             return
         }
-        guard let cg = historyStore.loadImage(for: item) else { return }
+        guard let cg = loadHistoryImage(item) else { return }
         saveImageToConfiguredFolder(cg, appName: item.sourceAppName) { [weak self] url in
-            guard let self, let url else { return }
+            guard let self else { return }
+            guard let url else {
+                showFeedback(saveFailedMessage(), isError: true)
+                return
+            }
             configStore.statusMessage = L10n.t(
                 "已导出到 \(url.lastPathComponent)",
                 "Exported to \(url.lastPathComponent)"
@@ -576,7 +596,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// Encodes and writes on a background queue; `completion` runs on the main queue.
     /// Every save ends the same way: a confirmation, plus Finder when the user turned that on.
     private func confirmSaved(_ url: URL, message: String) {
         showFeedback(message)
@@ -585,6 +604,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Names the save folder, which is usually why saving fails (removed drive, no write access).
+    private func saveFailedMessage(copiedInstead: Bool = false) -> String {
+        let folder = URL(fileURLWithPath: configStore.config.save_dir).lastPathComponent
+        if copiedInstead {
+            return L10n.t(
+                "无法保存到「\(folder)」，已改为复制到剪贴板",
+                "Couldn't save to “\(folder)”, so it was copied to the clipboard instead"
+            )
+        }
+        return L10n.t("无法保存到「\(folder)」", "Couldn't save to “\(folder)”")
+    }
+
+    /// Encodes and writes on a background queue; `completion` runs on the main queue.
     private func saveImageToConfiguredFolder(_ image: CGImage, appName: String?, completion: @escaping (URL?) -> Void) {
         let config = configStore.config
         ClipboardService.saveImageInBackground(
@@ -598,7 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func reEditHistoryItem(_ item: ScreenshotHistoryItem) {
-        guard let rawImg = historyStore.loadRawOrFinalImage(for: item) else { return }
+        guard let rawImg = loadHistoryImage(item, preferRaw: true) else { return }
         activeReEditWindow?.close()
         historyWindow?.orderOut(nil)
         preferencesWindow?.orderOut(nil)
@@ -670,7 +702,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func openSaveDir() {
         let url = URL(fileURLWithPath: configStore.config.save_dir, isDirectory: true)
-        NSWorkspace.shared.open(url)
+        // A folder that was deleted (or never written to) is created, as the next save would.
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        if !NSWorkspace.shared.open(url) {
+            showFeedback(L10n.t(
+                "无法打开保存目录「\(url.lastPathComponent)」",
+                "Couldn't open the save folder “\(url.lastPathComponent)”"
+            ), isError: true)
+        }
     }
 
     @objc private func openScreenPermissionSettings() {
@@ -890,7 +929,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             saveImageToConfiguredFolder(payload.image, appName: payload.sourceAppName) { [weak self] url in
                 guard let self else { return }
                 guard let url else {
-                    showFeedback(L10n.t("保存文件失败", "Failed to save file"), isError: true)
+                    // The overlay is already closed, so copy the capture rather than lose it.
+                    ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
+                    recordToHistoryIfEnabled(
+                        image: payload.image,
+                        rawImage: payload.rawCroppedImage,
+                        annotations: payload.annotationsLocal,
+                        scaleFactor: payload.scaleFactor,
+                        actionKind: .copy,
+                        sourceAppName: payload.sourceAppName
+                    )
+                    showFeedback(saveFailedMessage(copiedInstead: true), isError: true)
                     return
                 }
                 if configStore.config.copy_to_clipboard_after_save {
@@ -1033,7 +1082,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.saveImageToConfiguredFolder(img, appName: "ScrollCapture") { [weak self] url in
                     guard let self else { return }
                     guard let url else {
-                        self.showFeedback(L10n.t("保存长截图失败", "Failed to save scrolling capture"), isError: true)
+                        // Stitching cannot be repeated, so copy the result rather than lose it.
+                        ClipboardService.copyImage(img, scaleFactor: sf)
+                        self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
+                        self.showFeedback(self.saveFailedMessage(copiedInstead: true), isError: true)
                         return
                     }
                     if self.configStore.config.copy_to_clipboard_after_save {
@@ -1107,6 +1159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     "已复制「\(name)」（\(exported.width)×\(exported.height)）",
                     "Copied \"\(name)\" (\(exported.width)×\(exported.height))"
                 ), force: confirmVisibly)
+            } else {
+                self.showFeedback(L10n.t("截取窗口失败", "Failed to capture window"), isError: true)
             }
         }
     }
@@ -1131,7 +1185,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             saveImageToConfiguredFolder(img, appName: sourceAppName) { [weak self] url in
                 guard let self else { return }
                 guard let url else {
-                    showFeedback(L10n.t("保存带壳截图失败", "Failed to save framed capture"), isError: true)
+                    ClipboardService.copyImage(img, scaleFactor: scaleFactor)
+                    recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
+                    showFeedback(saveFailedMessage(copiedInstead: true), isError: true)
                     return
                 }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
@@ -1146,10 +1202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard let self else { return }
                 guard let url else {
                     recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
-                    showFeedback(L10n.t(
-                        "已复制带壳截图，但保存失败",
-                        "Copied framed capture, but saving failed"
-                    ), isError: true)
+                    showFeedback(saveFailedMessage(copiedInstead: true), isError: true)
                     return
                 }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
@@ -1200,7 +1253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.saveImageToConfiguredFolder(image, appName: "Pin") { [weak self] url in
                     guard let self else { return }
                     guard let url else {
-                        self.showFeedback(L10n.t("保存贴图失败", "Failed to save pin"), isError: true)
+                        // The pin stays open, so nothing is lost; say where saving failed.
+                        self.showFeedback(self.saveFailedMessage(), isError: true)
                         return
                     }
                     self.confirmSaved(url, message: L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"))

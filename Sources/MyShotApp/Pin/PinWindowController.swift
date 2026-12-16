@@ -878,11 +878,22 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         savePanel.nameFieldStringValue = "myShot_Pin_\(formatter.string(from: Date())).png"
         savePanel.level = .floating
-        if savePanel.runModal() == .OK, let url = savePanel.url {
-            if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
-                CGImageDestinationAddImage(dest, finalImg, nil)
-                CGImageDestinationFinalize(dest)
-            }
+        guard savePanel.runModal() == .OK, let url = savePanel.url else { return }
+        var saved = false
+        if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, finalImg, nil)
+            saved = CGImageDestinationFinalize(dest)
+        }
+        if !saved {
+            // The pin is still open, so the user can pick another place and try again.
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L10n.t("无法保存到「\(url.lastPathComponent)」", "Couldn't save “\(url.lastPathComponent)”")
+            alert.informativeText = L10n.t(
+                "请检查该位置是否可写，或换一个位置再试。",
+                "Check that the location can be written to, or choose another one."
+            )
+            alert.runModal()
         }
     }
 
