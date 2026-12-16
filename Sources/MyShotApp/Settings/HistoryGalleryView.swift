@@ -20,6 +20,9 @@ struct HistoryGalleryView: View {
     @State private var scrollTarget: UUID?
     /// Changes with every delete, restarting the countdown after which it can no longer be undone.
     @State private var deleteToken = UUID()
+    /// The entry whose note is being edited, and the text typed so far.
+    @State private var noteEditingID: UUID?
+    @State private var noteDraft = ""
 
     private static let gridMinimum: CGFloat = 220
     private static let gridSpacing: CGFloat = 14
@@ -160,6 +163,10 @@ struct HistoryGalleryView: View {
                                     onReEdit: { onReEdit(item) },
                                     onRePin: { onRePin(item) },
                                     onSaveOrReveal: { onSaveOrReveal(item) },
+                                    onEditNote: {
+                                        noteDraft = item.note
+                                        noteEditingID = item.id
+                                    },
                                     onDelete: { deleteItems([item.id]) }
                                 )
                                 .id(item.id)
@@ -181,6 +188,27 @@ struct HistoryGalleryView: View {
                             proxy.scrollTo(target)
                         }
                     }
+                }
+                // Here rather than next to the Clear All alert: one view keeps only one `.alert`.
+                .alert(
+                    L10n.t("备注", "Note", isEnglish: isEnglish),
+                    isPresented: Binding(
+                        get: { noteEditingID != nil },
+                        set: { if !$0 { noteEditingID = nil } }
+                    )
+                ) {
+                    TextField(
+                        L10n.t("例如：报销单、设计稿 v2", "For example: receipt, design v2", isEnglish: isEnglish),
+                        text: $noteDraft
+                    )
+                    Button(L10n.t("取消", "Cancel", isEnglish: isEnglish), role: .cancel) {}
+                    Button(L10n.t("保存", "Save", isEnglish: isEnglish)) {
+                        if let id = noteEditingID {
+                            historyStore.updateNote(id: id, note: noteDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                        }
+                    }
+                } message: {
+                    Text(L10n.t("搜索时也会查找备注。", "Notes are included when you search.", isEnglish: isEnglish))
                 }
             }
 
@@ -450,6 +478,7 @@ private struct HistoryItemCard: View {
     let onReEdit: () -> Void
     let onRePin: () -> Void
     let onSaveOrReveal: () -> Void
+    let onEditNote: () -> Void
     let onDelete: () -> Void
 
     @State private var isHovered = false
@@ -539,6 +568,15 @@ private struct HistoryItemCard: View {
                     .foregroundStyle(.secondary)
             }
 
+            if !item.note.isEmpty {
+                Label(item.note, systemImage: "note.text")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(item.note)
+            }
+
             // Quick Action Row
             HStack(spacing: 6) {
                 Button(action: onCopy) {
@@ -592,6 +630,22 @@ private struct HistoryItemCard: View {
         .onTapGesture(count: 2, perform: onOpen)
         .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
+        .contextMenu {
+            Button(L10n.t("复制", "Copy", isEnglish: isEnglish), action: onCopy)
+            Button(L10n.t("编辑", "Edit", isEnglish: isEnglish), action: onReEdit)
+            Button(L10n.t("重新贴图", "Pin Again", isEnglish: isEnglish), action: onRePin)
+            Button(item.savedFilePath != nil
+                   ? L10n.t("在访达中显示", "Reveal in Finder", isEnglish: isEnglish)
+                   : L10n.t("保存到文件", "Save to File", isEnglish: isEnglish),
+                   action: onSaveOrReveal)
+            Divider()
+            Button(item.note.isEmpty
+                   ? L10n.t("添加备注…", "Add Note…", isEnglish: isEnglish)
+                   : L10n.t("编辑备注…", "Edit Note…", isEnglish: isEnglish),
+                   action: onEditNote)
+            Divider()
+            Button(L10n.t("删除", "Delete", isEnglish: isEnglish), role: .destructive, action: onDelete)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

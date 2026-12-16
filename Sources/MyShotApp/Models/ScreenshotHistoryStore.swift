@@ -75,6 +75,15 @@ struct ScreenshotHistoryItem: Codable, Identifiable {
         !annotations.isEmpty
     }
 
+    /// Shared: search runs `matches` on every entry for each keystroke, and creating a
+    /// DateFormatter per call made typing lag with a long history.
+    private static let searchDateFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd HH:mm"
+        return fmt
+    }()
+
     func matches(query: String, filter: HistoryFilter) -> Bool {
         switch filter {
         case .all: break
@@ -89,10 +98,7 @@ struct ScreenshotHistoryItem: Codable, Identifiable {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return true }
 
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.dateFormat = "yyyy-MM-dd HH:mm"
-        let dateStr = fmt.string(from: createdAt).lowercased()
+        let dateStr = Self.searchDateFormatter.string(from: createdAt).lowercased()
 
         let fileName = savedFilePath.map { URL(fileURLWithPath: $0).lastPathComponent.lowercased() } ?? ""
         let haystacks = [

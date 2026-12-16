@@ -34,6 +34,18 @@ enum ClipboardService {
 
     static func readImage() -> CGImage? {
         let pb = NSPasteboard.general
+        // An image file copied in Finder: use the file itself. Finder also puts the file's icon
+        // on the pasteboard as an image, which the checks below would otherwise pick up.
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true,
+            .urlReadingContentsConformToTypes: [UTType.image.identifier]
+        ]) as? [URL],
+           let url = urls.first,
+           // NSImage applies the EXIF orientation of photos; a raw CGImageSource would not.
+           let img = NSImage(contentsOf: url),
+           let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return cg
+        }
         if let data = pb.data(forType: .png), let img = NSImage(data: data),
            let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             return cg

@@ -17,6 +17,8 @@ final class ScrollCaptureState: ObservableObject {
     @Published var frameCount: Int = 0
     @Published var isAutoScrolling: Bool = false
     @Published var needsAccessibilityHint: Bool = false
+    /// The stitched image reached its maximum length; scrolling further adds nothing.
+    @Published var reachedMaxLength: Bool = false
     @Published var previewImage: NSImage?
 }
 
@@ -53,11 +55,17 @@ struct ScrollControlBarView: View {
                         .frame(width: 7, height: 7)
                     Text(L10n.t("长截图", "Scroll"))
                         .font(.system(size: 12, weight: .semibold))
-                    Text(state.frameCount <= 1
-                         ? L10n.t("向下滚动页面，或点击自动滚动", "Scroll down, or click Auto-Scroll")
-                         : L10n.t("\(state.widthPx)×\(state.heightPx) • \(state.frameCount)帧", "\(state.widthPx)×\(state.heightPx) • \(state.frameCount) frames"))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    if state.reachedMaxLength {
+                        Text(L10n.t("已达最大长度，按 Enter 完成", "Maximum length reached — press Enter to finish"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text(state.frameCount <= 1
+                             ? L10n.t("向下滚动页面，或点击自动滚动", "Scroll down, or click Auto-Scroll")
+                             : L10n.t("\(state.widthPx)×\(state.heightPx) • \(state.frameCount)帧", "\(state.widthPx)×\(state.heightPx) • \(state.frameCount) frames"))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Divider().frame(height: 16)
@@ -366,11 +374,17 @@ final class ScrollCaptureController {
             state.widthPx = engine.widthPx
             state.heightPx = engine.totalHeightPx
             state.frameCount = engine.frameCount
-            if let comp = engine.compositeImage() {
+            // The strip shows the image about 120 pt wide, so a small copy is enough.
+            if let comp = engine.compositeImage(maxWidth: 240) {
                 state.previewImage = NSImage(
                     cgImage: comp,
                     size: NSSize(width: CGFloat(comp.width) / scaleFactor, height: CGFloat(comp.height) / scaleFactor)
                 )
+            }
+        } else if engine.isAtHeightLimit {
+            if !state.reachedMaxLength {
+                state.reachedMaxLength = true
+                stopAutoScroll()
             }
         } else if state.isAutoScrolling {
             unchangedTicks += 1

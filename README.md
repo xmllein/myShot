@@ -150,7 +150,7 @@ The same summary is in *Preferences → General → Privacy*, with a button to o
 
 ## Automation
 
-- **URL scheme**: `myshot://capture`, `capture-last`, `capture-window`, `ocr`, `record`, `pin`, `delayed?seconds=3`, `beautify`, `history`
+- **URL scheme**: `myshot://capture`, `capture-last`, `capture-window`, `ocr`, `record`, `pin`, `delayed?seconds=3`, `beautify`, `history`, `preferences?tab=record`
 - **macOS Shortcuts**: search for `myShot` in the Shortcuts app.
 - **Raycast**: add [integrations/raycast](./integrations/raycast/README.md) under *Raycast → Extensions → Script Commands*.
 

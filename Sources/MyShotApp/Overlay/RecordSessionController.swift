@@ -31,6 +31,16 @@ enum RecordSessionOutcome {
     case interrupted(RecordStreamInterruption, savedURL: URL?)
 }
 
+/// Weak reference the elapsed-time timer can hold in its @Sendable block. The timer is scheduled
+/// and fires on the main run loop, which is the only place the controller is used.
+private final class WeakTimerOwner: @unchecked Sendable {
+    weak var controller: RecordSessionController?
+
+    init(_ controller: RecordSessionController) {
+        self.controller = controller
+    }
+}
+
 final class RecordSessionController {
     let displayID: CGDirectDisplayID
     /// The display's CoreGraphics bounds when the session began, to notice it being resized or removed.
@@ -337,10 +347,11 @@ final class RecordSessionController {
                 self.controlPanel.orderFrontRegardless()
 
                 // Scheduled from the main actor, so the timer fires on the main run loop and can
-                // update state directly. Wrapping this in `Task { @MainActor }` would capture the
-                // non-Sendable controller in a @Sendable closure (#SendableClosureCaptures).
-                self.timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                    self?.updateElapsed()
+                // update state directly. Timer's block is @Sendable, so the controller is reached
+                // through a weak box instead of being captured (#SendableClosureCaptures).
+                let owner = WeakTimerOwner(self)
+                self.timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+                    owner.controller?.updateElapsed()
                 }
             } catch {
                 self.inputHighlightController?.close()

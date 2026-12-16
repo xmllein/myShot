@@ -12,9 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Privacy section** in *Preferences → General* summarizing what stays on the Mac, with buttons to manage history and open the data folder.
 - Recording bar now shows when the microphone, system audio, or camera is in use.
 - **Confirmation HUD** after copy, save, color pick, QR copy, history copy, and scrolling capture, plus visible errors when saving fails, the clipboard holds no image, or Screen Recording permission is missing. Confirmations can be turned off in *Preferences → Capture* (“Show a confirmation when done”); errors always show.
-- **Editable hotkeys** in *Preferences → Capture*: click a hotkey and press a new combination (it needs ⌘, ⌥, or ⌃). Changes apply at once without relaunching, duplicates and combinations taken by macOS or another app are flagged, and *Restore Default Hotkeys* resets them.
+- **Editable hotkeys** in *Preferences → Capture*: click a hotkey and press a new combination (letters and digits need ⌘, ⌥, or ⌃; F1–F12 also work on their own). Changes apply at once without relaunching, duplicates and combinations taken by macOS or another app are flagged, and *Restore Default Hotkeys* resets them.
 - **Open at login** toggle in *Preferences → General*, using the system's Login Items.
 - **Capture overlay keyboard and modifier controls**: arrow keys move the selected annotation, or the selection, by 1 px (10 px with ⇧); ⌥ + arrow resizes the selection; ⇧ while dragging makes squares and circles and snaps arrows to 45°; ⌘C copies like Enter.
+- Raycast script commands for *Capture Last Area*, *Delayed Capture* (with an optional number of seconds), and *Frame Clipboard Image*, and a *Frame Clipboard Image* action in the Shortcuts app (with Simplified and Traditional Chinese names).
+- **Notes on history entries**: right-click an entry and choose *Add Note…*; the note shows on the card and is found by search. The right-click menu also has Copy, Edit, Pin Again, Reveal in Finder / Save to File, and Delete.
+- `myshot://preferences?tab=…` opens Preferences on that page (`capture`, `record`, `beautify`, `annotation`, `pin`, `general`, `about`, or aliases such as `hotkeys` and `privacy`); the parameter used to be ignored.
 - **Black and gray** in the annotation palette (now 2 × 5), with color names as tooltips and for VoiceOver. Pins get black too.
 - The annotation color and sizes you last used carry over to the next capture in the same session.
 - **Recording in the menu bar**: while recording, the menu bar icon turns into a red dot with the elapsed time, and the menu item reads *Stop Recording*.
@@ -45,6 +48,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Esc steps back one layer** in the capture overlay: it first deselects the selected annotation, then returns to the Select tool, and only then cancels the capture.
 
 ### Fixed
+- **Fixed a possible crash in text recognition, auto-redaction, and QR code detection.** When Apple Vision failed on an image, myShot could resume the same task twice and quit. QR code detection runs on every selection, so any Vision error could end the capture.
+- *Merge Lines* in the OCR window joins Chinese and Japanese lines without inserting spaces, rejoins English words hyphenated across lines, and keeps your edits: edits made before merging come back with *Restore Lines*, and editing the merged text keeps it.
+- Scrolling capture no longer rebuilds the full-size image about seven times a second just for the preview, which used hundreds of MB on long pages; the preview is drawn from a small copy. When the image reaches its maximum length, the bar says so and Auto-Scroll stops, instead of scrolling on with nothing added.
+- Searching history no longer creates a date formatter for every entry on each keystroke, which made typing lag with a long history.
+- Exported images keep the display's color space (for example Display P3) that the capture was taken in, instead of being converted to a generic device RGB on every export, annotation, frame, watermark, and scrolling capture. Saturated colors no longer shift or clip.
+- *Edit* on a history entry keeps the image's full resolution. A capture larger than the editing window used to come back downscaled, and small or very long captures were stretched out of shape and shifted away from their annotations.
+- If the display a recording area was chosen on is disconnected before recording starts, myShot says so instead of recording the same area of another display. Recording file names always use ASCII digits, whatever the region setting.
+- The *Delayed Screenshot* Shortcuts action keeps its delay between 1 and 60 seconds, like `myshot://delayed`, instead of accepting any number.
+- *Pin from Clipboard* and *Frame Clipboard Image* use the image file when one was copied in Finder, instead of the file icon Finder also puts on the clipboard.
+- **A save that fails no longer loses the capture.** If a capture, scrolling capture, or framed capture cannot be written (removed drive, folder without write access), it is copied to the clipboard and kept in history, and the message names the folder that failed. Saving a pin names the folder too, and *Save As…* on a pin warns when the file could not be written.
+- History actions (copy, pin again, edit again, export) on a capture whose image file was deleted outside myShot now say so instead of doing nothing, and a failed export is reported.
+- *Open Save Folder* creates the folder if it was deleted, and reports when it cannot be opened.
+- Capturing the window under the cursor reports a failure instead of ending silently when the image cannot be produced.
+- The last compiler warnings (camera picture-in-picture and the recording timer) are fixed, and CI now fails on any new warning (`.github/warning-budget` is 0).
+- The website lists Traditional Chinese among the interface languages.
 - **Interrupted recordings are saved and explained.** When macOS ends a recording on its own (stopped from the screen-sharing indicator in the menu bar, the recorded display is unplugged or sleeps, or Screen Recording permission is revoked), myShot now saves what was recorded and shows why, instead of leaving the recording bar and menu bar timer counting on an empty stream. A recording that stops but cannot be written now reports a failure instead of “Recording cancelled”.
 - The history window no longer stalls while scrolling: thumbnails are decoded in the background, a few at a time, instead of on the main thread as each card appears.
 - History problems are no longer silent: if a capture cannot be added or the history index cannot be saved (full disk, folder permissions), an error is shown once. A damaged history index is kept as `history.damaged-<date>.json` instead of being overwritten by the next capture.

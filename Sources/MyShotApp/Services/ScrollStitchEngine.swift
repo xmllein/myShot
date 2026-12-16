@@ -22,7 +22,14 @@ final class ScrollStitchEngine {
     private(set) var frameCount: Int = 0
 
     private let coarseDiv: Int = 4
-    private let maxTotalHeightPx: Int = 26_000
+    let maxTotalHeightPx: Int
+
+    /// The stitched image reached `maxTotalHeightPx`; further frames are ignored.
+    var isAtHeightLimit: Bool { frameCount > 0 && totalHeightPx >= maxTotalHeightPx }
+
+    init(maxTotalHeightPx: Int = 26_000) {
+        self.maxTotalHeightPx = maxTotalHeightPx
+    }
 
     /// Feed a new cropped frame. Returns `true` if downward scroll was detected and stitched.
     @discardableResult
@@ -142,9 +149,12 @@ final class ScrollStitchEngine {
     }
 
     /// Composite all stitched body slices + the bottom tail of the last frame into one crisp CGImage.
-    func compositeImage() -> CGImage? {
+    /// With `maxWidth`, the result is scaled down to that width: the live preview is drawn about
+    /// 120 pt wide, and composing it at full size would allocate the whole image on every frame.
+    func compositeImage(maxWidth: Int? = nil) -> CGImage? {
         guard let last = lastFrame, !bodySlices.isEmpty, widthPx > 0 else { return nil }
         if bodySlices.count == 1 { return last }
+        let scale = maxWidth.map { min(1, CGFloat(max(1, $0)) / CGFloat(widthPx)) } ?? 1
 
         let tailH = max(0, last.height - cutY)
         let tailSlice = tailH > 0 ? last.cropping(to: CGRect(x: 0, y: cutY, width: last.width, height: tailH)) : nil
@@ -155,25 +165,36 @@ final class ScrollStitchEngine {
         }
         let finalH = allSlices.reduce(0) { $0 + $1.height }
         guard finalH > 0 else { return last }
+        let outW = max(1, Int((CGFloat(widthPx) * scale).rounded()))
+        let outH = max(1, Int((CGFloat(finalH) * scale).rounded()))
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = ImageExportEngine.renderingColorSpace(for: last)
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         guard let ctx = CGContext(
             data: nil,
-            width: widthPx,
-            height: finalH,
+            width: outW,
+            height: outH,
             bitsPerComponent: 8,
-            bytesPerRow: widthPx * 4,
+            bytesPerRow: outW * 4,
             space: colorSpace,
             bitmapInfo: bitmapInfo
         ) else {
             return last
         }
 
+        if scale < 1 {
+            ctx.interpolationQuality = .medium
+        }
         var cursorTop = 0
         for slice in allSlices {
-            let y = finalH - cursorTop - slice.height
-            ctx.draw(slice, in: CGRect(x: 0, y: y, width: slice.width, height: slice.height))
+            // Positions are computed in full-size pixels and then scaled, so slices meet exactly.
+            let y = CGFloat(finalH - cursorTop - slice.height) * scale
+            ctx.draw(slice, in: CGRect(
+                x: 0,
+                y: y,
+                width: CGFloat(slice.width) * scale,
+                height: CGFloat(slice.height) * scale
+            ))
             cursorTop += slice.height
         }
         return ctx.makeImage()

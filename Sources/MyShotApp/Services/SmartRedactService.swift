@@ -167,64 +167,68 @@ enum SmartRedactService {
     ) async -> [SmartRedactMatch] {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let request = VNRecognizeTextRequest { req, err in
-                    if let err {
-                        NSLog("[myShot] SmartRedact Vision error: \(err.localizedDescription)")
-                        continuation.resume(returning: [])
-                        return
-                    }
-                    guard let observations = req.results as? [VNRecognizedTextObservation] else {
-                        continuation.resume(returning: [])
-                        return
-                    }
-
-                    var results: [SmartRedactMatch] = []
-                    for obs in observations {
-                        guard let candidate = obs.topCandidates(1).first else { continue }
-                        let line = candidate.string
-                        let matches = SensitiveTextMatcher.findMatches(in: line)
-                        guard !matches.isEmpty else { continue }
-
-                        for m in matches {
-                            let boxNorm: CGRect
-                            if let subBox = try? candidate.boundingBox(for: m.range)?.boundingBox {
-                                boxNorm = subBox
-                            } else {
-                                boxNorm = obs.boundingBox
-                            }
-
-                            // Vision boundingBox is normalized bottom-left; map into top-left canvas selection rect.
-                            let rawRect = CGRect(
-                                x: selectionRectInCanvas.minX + boxNorm.minX * selectionRectInCanvas.width,
-                                y: selectionRectInCanvas.minY + (1.0 - boxNorm.maxY) * selectionRectInCanvas.height,
-                                width: boxNorm.width * selectionRectInCanvas.width,
-                                height: boxNorm.height * selectionRectInCanvas.height
-                            )
-                            let padded = rawRect
-                                .insetBy(dx: -paddingPt, dy: -max(2.0, paddingPt * 0.65))
-                                .intersection(selectionRectInCanvas)
-                            guard !padded.isNull, padded.width >= 6, padded.height >= 6 else { continue }
-                            results.append(SmartRedactMatch(
-                                category: m.category,
-                                matchedText: m.matchedText,
-                                rectInCanvas: padded
-                            ))
-                        }
-                    }
-                    continuation.resume(returning: results)
-                }
-                request.recognitionLevel = .accurate
-                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-                request.usesLanguageCorrection = false
-
-                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-                do {
-                    try handler.perform([request])
-                } catch {
-                    NSLog("[myShot] SmartRedact handler failed: \(error.localizedDescription)")
-                    continuation.resume(returning: [])
-                }
+                continuation.resume(returning: detectSensitiveRegionsSync(
+                    in: cgImage,
+                    selectionRectInCanvas: selectionRectInCanvas,
+                    paddingPt: paddingPt
+                ))
             }
         }
+    }
+
+    /// Results are read after `perform`, not in a completion handler: a failing request both calls
+    /// the handler and throws, which would resume the caller's continuation twice and crash.
+    private static func detectSensitiveRegionsSync(
+        in cgImage: CGImage,
+        selectionRectInCanvas: CGRect,
+        paddingPt: CGFloat
+    ) -> [SmartRedactMatch] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+        request.usesLanguageCorrection = false
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            NSLog("[myShot] SmartRedact Vision failed: \(error.localizedDescription)")
+            return []
+        }
+
+        var results: [SmartRedactMatch] = []
+        for obs in request.results ?? [] {
+            guard let candidate = obs.topCandidates(1).first else { continue }
+            let line = candidate.string
+            let matches = SensitiveTextMatcher.findMatches(in: line)
+            guard !matches.isEmpty else { continue }
+
+            for m in matches {
+                let boxNorm: CGRect
+                if let subBox = try? candidate.boundingBox(for: m.range)?.boundingBox {
+                    boxNorm = subBox
+                } else {
+                    boxNorm = obs.boundingBox
+                }
+
+                // Vision boundingBox is normalized bottom-left; map into top-left canvas selection rect.
+                let rawRect = CGRect(
+                    x: selectionRectInCanvas.minX + boxNorm.minX * selectionRectInCanvas.width,
+                    y: selectionRectInCanvas.minY + (1.0 - boxNorm.maxY) * selectionRectInCanvas.height,
+                    width: boxNorm.width * selectionRectInCanvas.width,
+                    height: boxNorm.height * selectionRectInCanvas.height
+                )
+                let padded = rawRect
+                    .insetBy(dx: -paddingPt, dy: -max(2.0, paddingPt * 0.65))
+                    .intersection(selectionRectInCanvas)
+                guard !padded.isNull, padded.width >= 6, padded.height >= 6 else { continue }
+                results.append(SmartRedactMatch(
+                    category: m.category,
+                    matchedText: m.matchedText,
+                    rectInCanvas: padded
+                ))
+            }
+        }
+        return results
     }
 }

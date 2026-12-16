@@ -150,7 +150,7 @@ myShot **預設不連網**：
 
 ## 自動化
 
-- **URL Scheme**：`myshot://capture`、`capture-last`、`capture-window`、`ocr`、`record`、`pin`、`delayed?seconds=3`、`beautify`、`history`
+- **URL Scheme**：`myshot://capture`、`capture-last`、`capture-window`、`ocr`、`record`、`pin`、`delayed?seconds=3`、`beautify`、`history`、`preferences?tab=record`
 - **捷徑**：在「捷徑」App 中搜尋 `myShot`。
 - **Raycast**：將 [integrations/raycast](./integrations/raycast/README.md) 加入「Raycast → Extensions → Script Commands」。
 

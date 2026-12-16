@@ -502,6 +502,8 @@ final class AppConfigStore: ObservableObject {
         }
     }
     @Published var statusMessage: String = ""
+    /// A Preferences page to show, set by `myshot://preferences?tab=…`; Preferences clears it.
+    @Published var requestedPreferencesCategory: PrefCategory?
     @Published var hasScreenPermission: Bool = false
     /// Hotkeys the system refused to register (taken by another app, or shared by two actions).
     @Published var failedHotkeys: Set<HotkeyAction> = []

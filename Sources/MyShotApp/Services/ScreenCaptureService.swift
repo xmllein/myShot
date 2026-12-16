@@ -38,7 +38,6 @@ enum ScreenCaptureService {
         return CGMainDisplayID()
     }
 
-    /// Return the NSScreen currently containing the mouse cursor (falls back to main/first screen).
     /// CoreGraphics bounds (global, top-left origin) of every display that is active right now.
     static func activeDisplayBounds() -> [CGDirectDisplayID: CGRect] {
         var count: UInt32 = 0
@@ -53,6 +52,7 @@ enum ScreenCaptureService {
         return result
     }
 
+    /// Return the NSScreen currently containing the mouse cursor (falls back to main/first screen).
     static func screenUnderCursor() -> NSScreen? {
         let loc = NSEvent.mouseLocation
         return NSScreen.screens.first(where: { $0.frame.contains(loc) })

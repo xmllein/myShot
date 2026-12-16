@@ -120,6 +120,26 @@ enum AnnotationItem: Codable {
 enum ImageExportEngine {
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
+    /// Color space to render `image` into without converting its colors: the image's own RGB
+    /// space (for example Display P3 from the capture) when an 8-bit RGBA bitmap can use it,
+    /// otherwise sRGB.
+    static func renderingColorSpace(for image: CGImage?) -> CGColorSpace {
+        let fallback = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let space = image?.colorSpace, space.model == .rgb, space.supportsOutput else {
+            return fallback
+        }
+        let probe = CGContext(
+            data: nil,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        )
+        return probe == nil ? fallback : space
+    }
+
     /// Crop `source`, composite all vector annotations (including GPU CoreImage mosaic and crisp
     /// native CoreText), and optionally apply anti-aliased rounded corners and macOS drop shadow.
     static func renderExport(
@@ -146,7 +166,7 @@ enum ImageExportEngine {
         let s = CGFloat(max(1.0, scale))
 
         // 1. Render base cropped image + annotations into an RGBA bitmap context (top-left flipped)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = renderingColorSpace(for: source)
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         guard let ctx = CGContext(
             data: nil,
@@ -381,7 +401,7 @@ enum ImageExportEngine {
         let shadowPad = config.add_shadow ? Int((CGFloat(config.shadow_size_px) * s * 1.5).ceilToInt()) : 0
         let outW = Int(unionRect.width.rounded()) + shadowPad * 2
         let outH = Int(unionRect.height.rounded()) + shadowPad * 2
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = renderingColorSpace(for: source)
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
 
         guard let ctx = CGContext(
@@ -437,7 +457,7 @@ enum ImageExportEngine {
         let imgW = CGFloat(image.width)
         let imgH = CGFloat(image.height)
         let pad = max(16.0, paddingLogical) * scale
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = renderingColorSpace(for: image)
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
 
         // Compute hardware geometry dimensions relative to the screenshot size
@@ -1185,7 +1205,7 @@ enum ImageExportEngine {
         let h = image.height
         guard w >= 16, h >= 16 else { return image }
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = renderingColorSpace(for: image)
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         guard let ctx = CGContext(
             data: nil,

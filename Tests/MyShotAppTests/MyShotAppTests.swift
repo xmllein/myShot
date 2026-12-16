@@ -136,6 +136,158 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(stitched?.height, height + scrollDelta)
     }
 
+    func testScrollStitchEngineScaledPreviewKeepsAspect() {
+        let engine = ScrollStitchEngine()
+        guard let frame1 = makePatternImage(width: 200, height: 300, scrollOffset: 0),
+              let frame2 = makePatternImage(width: 200, height: 300, scrollOffset: 48) else {
+            return XCTFail("Failed to create synthetic test frames")
+        }
+        XCTAssertTrue(engine.appendFrame(frame1))
+        XCTAssertTrue(engine.appendFrame(frame2))
+
+        let preview = engine.compositeImage(maxWidth: 100)
+        XCTAssertEqual(preview?.width, 100)
+        XCTAssertEqual(preview?.height, 174)
+
+        // A limit wider than the image never scales up.
+        let full = engine.compositeImage(maxWidth: 1000)
+        XCTAssertEqual(full?.width, 200)
+        XCTAssertEqual(full?.height, 348)
+    }
+
+    func testScrollStitchEngineStopsAtHeightLimit() {
+        let engine = ScrollStitchEngine(maxTotalHeightPx: 320)
+        guard let frame1 = makePatternImage(width: 200, height: 300, scrollOffset: 0),
+              let frame2 = makePatternImage(width: 200, height: 300, scrollOffset: 48),
+              let frame3 = makePatternImage(width: 200, height: 300, scrollOffset: 96) else {
+            return XCTFail("Failed to create synthetic test frames")
+        }
+        XCTAssertFalse(engine.isAtHeightLimit)
+        XCTAssertTrue(engine.appendFrame(frame1))
+        XCTAssertFalse(engine.isAtHeightLimit)
+        XCTAssertTrue(engine.appendFrame(frame2))
+        XCTAssertTrue(engine.isAtHeightLimit)
+        XCTAssertFalse(engine.appendFrame(frame3))
+        XCTAssertEqual(engine.frameCount, 2)
+    }
+
+    func testReEditCanvasKeepsNativeResolutionWithinBudget() {
+        // A 2x capture shown at 75%: the canvas is dense enough to keep every image pixel.
+        let fitted = HistoryReEditWindowController.canvasScale(
+            imageScale: 2, fitScale: 0.75, canvasLogicalSize: CGSize(width: 1200, height: 900)
+        )
+        XCTAssertEqual(fitted, 2 / 0.75, accuracy: 0.0001)
+
+        // Shown at full size: the image's own scale.
+        let full = HistoryReEditWindowController.canvasScale(
+            imageScale: 2, fitScale: 1, canvasLogicalSize: CGSize(width: 620, height: 300)
+        )
+        XCTAssertEqual(full, 2, accuracy: 0.0001)
+
+        // A very long capture shown at 5%: capped by the pixel budget, never below the image scale.
+        let size = CGSize(width: 620, height: 900)
+        let long = HistoryReEditWindowController.canvasScale(imageScale: 2, fitScale: 0.05, canvasLogicalSize: size)
+        XCTAssertLessThan(long, 40)
+        XCTAssertGreaterThanOrEqual(long, 2)
+        XCTAssertLessThanOrEqual(size.width * long * size.height * long, HistoryReEditWindowController.maxCanvasPixels + 1)
+    }
+
+    func testReEditAnnotationScalingRoundTrips() {
+        let style = FfiAnnotationStyle(color: .red, stroke_width: 4, font_size: 20)
+        let rect = AnnotationItem.rect(
+            rect: FfiRect(min: FfiPoint(x: 40, y: 20), max: FfiPoint(x: 140, y: 80)),
+            style: style,
+            corner_radius: 0
+        )
+        let arrow = AnnotationItem.arrow(start: FfiPoint(x: 10, y: 10), end: FfiPoint(x: 90, y: 50), style: style)
+
+        let shrunk = HistoryReEditWindowController.scaledAnnotation(rect, by: 0.5)
+        XCTAssertEqual(shrunk.boundingBox.minX, 20, accuracy: 0.01)
+        XCTAssertEqual(shrunk.boundingBox.width, 50, accuracy: 0.01)
+        let restored = HistoryReEditWindowController.scaledAnnotation(shrunk, by: 2)
+        XCTAssertEqual(restored.boundingBox.minX, rect.boundingBox.minX, accuracy: 0.01)
+        XCTAssertEqual(restored.boundingBox.maxY, rect.boundingBox.maxY, accuracy: 0.01)
+
+        guard case let .arrow(start, end, _) = HistoryReEditWindowController.scaledAnnotation(arrow, by: 0.5) else {
+            return XCTFail("Arrow should stay an arrow")
+        }
+        XCTAssertEqual(start.x, 5, accuracy: 0.01)
+        XCTAssertEqual(end.y, 25, accuracy: 0.01)
+    }
+
+    func testOCRMergeLinesJoinsChineseWithoutSpaces() {
+        XCTAssertEqual(OCRTextMerger.merge("截图工具\n本机识别文字\n"), "截图工具本机识别文字")
+        XCTAssertEqual(OCRTextMerger.merge("第一行，\n第二行。"), "第一行，第二行。")
+        XCTAssertEqual(OCRTextMerger.merge("使用\nSwift 编写"), "使用Swift 编写")
+    }
+
+    func testOCRMergeLinesJoinsEnglishWithSpacesAndRejoinsHyphenatedWords() {
+        XCTAssertEqual(OCRTextMerger.merge("A fast and\n  private tool"), "A fast and private tool")
+        XCTAssertEqual(OCRTextMerger.merge("on-device recog-\nnition"), "on-device recognition")
+        XCTAssertEqual(OCRTextMerger.merge("\n\n"), "")
+    }
+
+    func testOCRResultStateMergeRestoreAndEdits() {
+        let state = OCRResultState()
+        state.finish(with: "第一行\n第二行")
+
+        state.toggleMergeLines()
+        XCTAssertTrue(state.mergeLines)
+        XCTAssertEqual(state.text, "第一行第二行")
+        state.toggleMergeLines()
+        XCTAssertFalse(state.mergeLines)
+        XCTAssertEqual(state.text, "第一行\n第二行")
+
+        // Edits made before merging come back when restoring.
+        state.text = "第一行\n第二行！"
+        state.toggleMergeLines()
+        state.toggleMergeLines()
+        XCTAssertEqual(state.text, "第一行\n第二行！")
+
+        // Editing the merged text keeps the edit instead of offering to restore the old lines.
+        state.toggleMergeLines()
+        state.text = "改过的文字"
+        XCTAssertFalse(state.mergeLines)
+        XCTAssertEqual(state.text, "改过的文字")
+    }
+
+    func testPreferencesTabFromAutomationURL() throws {
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://preferences?tab=record"))),
+            .openPreferences(tab: "record")
+        )
+        XCTAssertEqual(PrefCategory.fromAutomationTab("record"), .record)
+        XCTAssertEqual(PrefCategory.fromAutomationTab(" Quick-Start "), .quickStart)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("hotkeys"), .capture)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("frames"), .beautify)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("privacy"), .general)
+        XCTAssertNil(PrefCategory.fromAutomationTab("nope"))
+        for category in PrefCategory.allCases {
+            XCTAssertEqual(PrefCategory.fromAutomationTab(category.rawValue), category)
+        }
+    }
+
+    func testHistorySearchFindsNotes() {
+        var item = ScreenshotHistoryItem(
+            id: UUID(),
+            createdAt: Date(),
+            width: 120,
+            height: 80,
+            scaleFactor: 2.0,
+            sourceAppName: "Safari",
+            actionKind: .copy,
+            savedFilePath: nil,
+            imageFileName: "a.png",
+            rawImageFileName: nil,
+            annotations: [],
+            note: ""
+        )
+        XCTAssertFalse(item.matches(query: "报销", filter: .all))
+        item.note = "三月报销单"
+        XCTAssertTrue(item.matches(query: "报销", filter: .all))
+        XCTAssertTrue(item.matches(query: "safari", filter: .all))
+    }
+
     func testFilenameTemplateFormattingAndSanitization() throws {
         var comps = DateComponents()
         comps.year = 2026
@@ -183,6 +335,38 @@ final class MyShotAppTests: XCTestCase {
             date: date
         )
         XCTAssertEqual(secondURL.lastPathComponent, "shot_800x600_1.png")
+    }
+
+    func testExportKeepsTheCaptureColorSpace() throws {
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 120,
+            height: 80,
+            bitsPerComponent: 8,
+            bytesPerRow: 120 * 4,
+            space: p3,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.setFillColor(CGColor(colorSpace: p3, components: [1, 0, 0, 1])!)
+        ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
+        let source = try XCTUnwrap(ctx.makeImage())
+
+        var config = AppConfigModel.defaultConfig()
+        config.watermark_enabled = true
+        config.watermark_text = "myShot"
+        let exported = try XCTUnwrap(ImageExportEngine.renderExport(
+            source: source,
+            cropPx: CGRect(x: 10, y: 10, width: 80, height: 50),
+            annotations: [],
+            scale: 2,
+            config: config,
+            beautifyOverride: false
+        ))
+        XCTAssertEqual(exported.colorSpace?.name as String?, CGColorSpace.displayP3 as String)
+
+        // An image without a usable RGB space renders as sRGB.
+        XCTAssertEqual(ImageExportEngine.renderingColorSpace(for: nil).name as String?, CGColorSpace.sRGB as String)
     }
 
     func testWatermarkRenderingAndConfigRoundTrip() throws {
@@ -943,6 +1127,19 @@ final class MyShotAppTests: XCTestCase {
         // ⇧ alone would steal typing; non-letter/digit keys are not supported.
         XCTAssertNil(HotkeyManager.spec(keyCode: 0x00, control: false, option: false, shift: true, command: false))
         XCTAssertNil(HotkeyManager.spec(keyCode: 0x7B, control: false, option: true, shift: false, command: false))
+    }
+
+    func testFunctionKeyHotkeysWorkWithoutModifiers() {
+        // kVK_F5 = 0x60, kVK_F12 = 0x6F.
+        XCTAssertEqual(HotkeyManager.spec(keyCode: 0x60, control: false, option: false, shift: false, command: false), "F5")
+        XCTAssertEqual(HotkeyManager.spec(keyCode: 0x6F, control: false, option: false, shift: true, command: false), "Shift + F12")
+        XCTAssertEqual(HotkeyManager.parse("F5")?.0, 0x60)
+        XCTAssertEqual(HotkeyManager.parse("F5")?.1, 0)
+        XCTAssertEqual(HotkeyDisplay.symbols("F5"), "F5")
+        XCTAssertEqual(HotkeyDisplay.symbols("Shift + F12"), "⇧F12")
+        XCTAssertEqual(HotkeyDisplay.menuKeyEquivalent("F5")?.key, String(Character(UnicodeScalar(UInt32(NSF5FunctionKey))!)))
+        XCTAssertFalse(HotkeyManager.isFunctionKeyToken("F13"))
+        XCTAssertFalse(HotkeyManager.isFunctionKeyToken("f"))
     }
 
     func testHotkeyConfigSubscriptAndDuplicates() {

@@ -51,7 +51,8 @@ struct DelayedCaptureAppIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AutomationBridge.shared.dispatch(.delayedCapture(seconds: seconds))
+        // Same range as myshot://delayed: at least 1 second, at most 60.
+        AutomationBridge.shared.dispatch(.delayedCapture(seconds: seconds.map { min(60, max(1, $0)) }))
         return .result()
     }
 }
@@ -91,6 +92,19 @@ struct PinFromClipboardAppIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         AutomationBridge.shared.dispatch(.pinFromClipboard)
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
+struct FrameClipboardImageAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Frame Clipboard Image"
+    static var description = IntentDescription("Put the clipboard image in a device frame, as set in myShot Preferences.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.beautifyClipboard)
         return .result()
     }
 }

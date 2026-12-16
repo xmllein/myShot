@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 enum PrefCategory: String, CaseIterable, Identifiable {
@@ -12,6 +13,26 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     case about
 
     var id: String { rawValue }
+
+    /// The page named by `myshot://preferences?tab=…`: a case name or a common alias, any case.
+    static func fromAutomationTab(_ raw: String) -> PrefCategory? {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "-", with: "")
+            .replacingOccurrences(of: "_", with: "")
+        if let match = allCases.first(where: { $0.rawValue.lowercased() == key }) {
+            return match
+        }
+        switch key {
+        case "start", "help": return .quickStart
+        case "hotkeys", "shortcuts", "save": return .capture
+        case "recording", "video": return .record
+        case "frames", "frame", "mockup": return .beautify
+        case "annotate", "annotations": return .annotation
+        case "pins": return .pin
+        case "privacy", "language", "permissions", "updates": return .general
+        default: return nil
+        }
+    }
 
     func title(isEnglish: Bool) -> String {
         switch self {
@@ -171,6 +192,12 @@ struct PreferencesView: View {
             }
         }
         .frame(minWidth: 780, minHeight: 540)
+        // `myshot://preferences?tab=…` asks for a page; it is shown and the request cleared.
+        .onReceive(store.$requestedPreferencesCategory) { requested in
+            guard let requested else { return }
+            selectedCategory = requested
+            store.requestedPreferencesCategory = nil
+        }
         .alert(
             L10n.t("恢复默认设置？", "Restore Default Settings?", isEnglish: en),
             isPresented: $showResetConfirm
@@ -437,8 +464,8 @@ struct PreferencesView: View {
             } footer: {
                 HStack(alignment: .firstTextBaseline) {
                     Text(L10n.t(
-                        "快捷键在任何应用中都能用。点击快捷键后按下新的组合即可修改，需包含 ⌘、⌥ 或 ⌃；按 Esc 取消。",
-                        "Hotkeys work in any app. Click one and press a new combination with ⌘, ⌥, or ⌃ to change it; Esc cancels.",
+                        "快捷键在任何应用中都能用。点击快捷键后按下新的组合即可修改：字母和数字需配合 ⌘、⌥ 或 ⌃，F1–F12 可单独使用；按 Esc 取消。",
+                        "Hotkeys work in any app. Click one and press a new combination to change it: letters and digits need ⌘, ⌥, or ⌃, and F1–F12 work on their own. Esc cancels.",
                         isEnglish: en
                     ))
                     Spacer()
@@ -1635,7 +1662,7 @@ struct PreferencesView: View {
 }
 
 /// Shows a hotkey as a key cap; click it, then press a new combination to change it.
-/// Esc cancels. Keys without ⌘, ⌥ or ⌃, and keys other than letters and digits, are refused.
+/// Esc cancels. Letters and digits need ⌘, ⌥ or ⌃; F1–F12 may be used alone; other keys are refused.
 private struct HotkeyRecorderField: View {
     let spec: String
     let problem: String?

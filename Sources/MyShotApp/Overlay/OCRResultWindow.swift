@@ -2,35 +2,43 @@ import AppKit
 import SwiftUI
 
 final class OCRResultState: ObservableObject {
-    @Published var text: String
+    @Published var text: String {
+        didSet {
+            // Editing the merged text keeps the edit: it becomes the text to work from, and the
+            // lines it was merged from are no longer offered back (restoring them would drop it).
+            if mergeLines, text != mergedText {
+                mergeLines = false
+            }
+        }
+    }
     @Published var isLoading: Bool
-    @Published var mergeLines: Bool = false
+    @Published private(set) var mergeLines: Bool = false
     @Published var copiedToast: Bool = false
 
-    private var rawText: String
+    /// The text as it was when lines were merged, including edits made before merging.
+    private var textBeforeMerge = ""
+    private var mergedText = ""
 
     init(initialText: String = "", isLoading: Bool = true) {
-        self.rawText = initialText
         self.text = initialText
         self.isLoading = isLoading
     }
 
     func finish(with recognized: String) {
-        self.rawText = recognized
-        self.text = recognized
-        self.isLoading = false
+        mergeLines = false
+        text = recognized
+        isLoading = false
     }
 
     func toggleMergeLines() {
-        mergeLines.toggle()
         if mergeLines {
-            text = rawText
-                .components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
+            mergeLines = false
+            text = textBeforeMerge
         } else {
-            text = rawText
+            textBeforeMerge = text
+            mergedText = OCRTextMerger.merge(text)
+            mergeLines = true
+            text = mergedText
         }
     }
 }

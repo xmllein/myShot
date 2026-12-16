@@ -23,6 +23,8 @@ enum HotkeyDisplay {
             default:
                 if token.count == 1, let ch = token.first, ch.isLetter || ch.isNumber {
                     parsed.key = token.lowercased()
+                } else if HotkeyManager.isFunctionKeyToken(token) {
+                    parsed.key = token.lowercased()
                 }
             }
         }
@@ -42,9 +44,14 @@ enum HotkeyDisplay {
     }
 
     /// Key equivalent and modifier mask for an NSMenuItem, or nil when the spec cannot be parsed.
+    /// F1–F12 use AppKit's function-key characters, which the menu shows as "F5".
     static func menuKeyEquivalent(_ spec: String) -> (key: String, modifiers: NSEvent.ModifierFlags)? {
         let p = parse(spec)
-        guard let key = p.key else { return nil }
+        guard var key = p.key else { return nil }
+        if HotkeyManager.isFunctionKeyToken(key), let number = Int(key.dropFirst()),
+           let scalar = UnicodeScalar(UInt32(NSF1FunctionKey + number - 1)) {
+            key = String(Character(scalar))
+        }
         var mods: NSEvent.ModifierFlags = []
         if p.control { mods.insert(.control) }
         if p.option { mods.insert(.option) }
