@@ -163,13 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updateChecker.startAutomaticChecks(
             config: { [weak self] in self?.configStore.config },
             onUpdateFound: { [weak self] release in
-                guard let self else { return }
-                // A background check must not pop a modal alert over a capture or a recording.
-                guard self.activeOverlays.isEmpty, self.activeRecordSession == nil, self.activeScrollCapture == nil else {
-                    NSLog("[myShot] Update \(release.tagName) available; alert skipped while a capture is active.")
-                    return
-                }
-                self.presentUpdateAvailableAlert(release)
+                self?.presentUpdateWhenIdle(release)
             }
         )
         if !configStore.config.onboarding_completed {
@@ -1165,6 +1159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         beautifyMode: Bool = false
     ) {
         guard ensurePermissionOrPrompt() else { return }
+        // A delayed capture still counting down would otherwise end this one when it reaches 0.
+        activeCountdown?.cancel()
+        activeCountdown = nil
         closeAllOverlays()
         activeThumbnail?.close()
         activeThumbnail = nil
@@ -1803,6 +1800,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 break
             }
         }
+    }
+
+    /// A background check must not pop a modal alert over a capture or a recording. The check
+    /// is not repeated for a day, so the alert waits until nothing is being captured instead of
+    /// being dropped.
+    private func presentUpdateWhenIdle(_ release: GitHubReleaseInfo) {
+        guard activeOverlays.isEmpty, activeRecordSession == nil, activeScrollCapture == nil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                self?.presentUpdateWhenIdle(release)
+            }
+            return
+        }
+        presentUpdateAvailableAlert(release)
     }
 
     private func presentUpdateAvailableAlert(_ info: GitHubReleaseInfo) {

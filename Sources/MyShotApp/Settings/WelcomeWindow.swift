@@ -314,6 +314,16 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
         } catch {
             state.launchAtLoginError = error.localizedDescription
         }
-        state.launchAtLogin = LaunchAtLoginService.isEnabled
+        // Turned off earlier in Login Items, myShot is registered but waits for the user's OK
+        // there: keep the switch on and say where, as Settings does, instead of flipping it back.
+        let needsApproval = LaunchAtLoginService.needsApproval
+        state.launchAtLogin = LaunchAtLoginService.isEnabled || needsApproval
+        if enabled, needsApproval {
+            state.launchAtLoginError = L10n.t(
+                "需要在系统设置的“登录项”中允许 myShot。",
+                "Allow myShot in System Settings → Login Items."
+            )
+            LaunchAtLoginService.openLoginItemsSettings()
+        }
     }
 }
