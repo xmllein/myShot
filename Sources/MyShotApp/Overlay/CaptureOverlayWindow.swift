@@ -144,11 +144,13 @@ enum OverlayHint {
 
     /// Counts one capture session (each display's overlay asks, so calls close together count once).
     static func shouldShow(defaults: UserDefaults = .standard, now: Date = Date()) -> Bool {
-        let count = defaults.integer(forKey: countKey)
-        guard count < maxSessions else { return false }
+        // Another display's overlay in a session already counted shows the hint too,
+        // even when that session was the last one counted.
         if let last = lastCountedAt, abs(now.timeIntervalSince(last)) < 2 {
             return true
         }
+        let count = defaults.integer(forKey: countKey)
+        guard count < maxSessions else { return false }
         lastCountedAt = now
         defaults.set(count + 1, forKey: countKey)
         return true
