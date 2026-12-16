@@ -52,8 +52,8 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(BeautifyPreset.transparent.displayName(isEnglish: true), "Transparent")
         XCTAssertEqual(BeautifyPreset.transparent.displayName(isEnglish: false), "透明背景")
         XCTAssertEqual(DeviceFrameStyle.macWindow.displayName(isEnglish: true), "macOS Window")
-        XCTAssertEqual(SelectionDoubleClickAction.copy.displayName(isEnglish: false), "复制到剪贴板")
-        XCTAssertEqual(SelectionDoubleClickAction.none.displayName(isEnglish: true), "Do Nothing (Disabled)")
+        XCTAssertEqual(SelectionDoubleClickAction.copy.displayName(isEnglish: false), "复制")
+        XCTAssertEqual(SelectionDoubleClickAction.none.displayName(isEnglish: true), "None")
     }
 
     func testFormatExtensions() {
