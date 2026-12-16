@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Annotation tool buttons show their shortcut letter in the corner.
 - Hidden main menu so ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z work in text fields (OCR result, annotation text, Preferences, history search) and ⌘W closes windows. It has no Quit item, so ⌘Q cannot end a capture or recording by accident.
 
+- CI marks every compiler warning on its line and lists them in the job summary (`scripts/check-warnings.sh`); adding `.github/warning-budget` makes it fail when warnings go above that number.
+
 ### Changed
 - Shorter, consistent names across the menu bar, Preferences, status messages, history, OCR window, and automation. Recording settings moved to their own Preferences page, and capture modes are shown as an *Action | Hotkey | Options* table.
 - Menu items and hotkey hints follow the configured hotkeys instead of a hardcoded `⌥A`.

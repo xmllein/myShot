@@ -13,6 +13,10 @@ Thank you for your interest in contributing to **myShot**! We welcome bug report
 # Run unit tests
 swift test
 
+# List compiler warnings, once each (CI runs the same check)
+swift build --build-tests 2>&1 | tee build.log
+./scripts/check-warnings.sh build.log
+
 # Build, bundle, sign, and launch myShot.app
 ./scripts/dev-app.sh
 
@@ -34,7 +38,7 @@ MYSHOT_BUILD_CONFIG=release ./scripts/dev-app.sh
 1. Fork the repository and create a topic branch from `main` (e.g., `feat/custom-filename` or `fix/scroll-stitch-offset`).
 2. Keep changes focused and well-scoped.
 3. Add or update unit tests in `Tests/MyShotAppTests/` when changing models, configuration, stitching, or export logic.
-4. Run `swift test` and `./scripts/dev-app.sh` locally before opening a PR.
+4. Run `swift test` and `./scripts/dev-app.sh` locally before opening a PR, and do not add compiler warnings: CI marks each one on its line.
 5. Fill out the pull request template clearly, including screenshots or recordings for UI changes.
 
 ## Reporting Issues
