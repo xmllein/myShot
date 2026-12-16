@@ -16,7 +16,7 @@ permissions:
 jobs:
   build-and-release:
     name: Build Apple Silicon & Universal macOS App & Publish Release
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       # The `secrets` context is not allowed in step-level `if:` conditions,
       # so expose only whether the certificate is configured as a job-level flag.
