@@ -731,7 +731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         guard let cg = loadHistoryImage(item) else { return }
-        saveImageToConfiguredFolder(cg, appName: item.sourceAppName) { [weak self] url in
+        saveImageToConfiguredFolder(cg, appName: item.sourceAppName, scaleFactor: CGFloat(item.scaleFactor)) { [weak self] url in
             guard let self else { return }
             guard let url else {
                 showFeedback(saveFailedMessage(), isError: true)
@@ -811,7 +811,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Encodes and writes on a background queue; `completion` runs on the main queue.
-    private func saveImageToConfiguredFolder(_ image: CGImage, appName: String?, completion: @escaping (URL?) -> Void) {
+    /// - Parameter scaleFactor: pixels per point, written into the file as its resolution.
+    private func saveImageToConfiguredFolder(
+        _ image: CGImage,
+        appName: String?,
+        scaleFactor: CGFloat = 1,
+        completion: @escaping (URL?) -> Void
+    ) {
         let config = configStore.config
         ClipboardService.saveImageInBackground(
             image,
@@ -820,6 +826,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             filenameTemplate: config.filename_template,
             appName: appName,
             lossyQuality: config.lossy_quality,
+            scaleFactor: scaleFactor,
             completion: completion
         )
     }
@@ -874,7 +881,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     NSWorkspace.shared.activateFileViewerSelecting([savedURL])
                     return
                 }
-                self.saveImageToConfiguredFolder(image, appName: sourceAppName) { [weak self] url in
+                self.saveImageToConfiguredFolder(image, appName: sourceAppName, scaleFactor: scaleFactor) { [weak self] url in
                     guard let self else { return }
                     guard let url else {
                         self.showFeedback(self.saveFailedMessage(), isError: true)
@@ -1305,7 +1312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             )
         case let .save(payload):
             lastSelection = (payload.displayID, payload.selection)
-            saveImageToConfiguredFolder(payload.image, appName: payload.sourceAppName) { [weak self] url in
+            saveImageToConfiguredFolder(payload.image, appName: payload.sourceAppName, scaleFactor: payload.scaleFactor) { [weak self] url in
                 self?.finishSavedCapture(payload, savedURL: url, failedFolder: nil)
             }
         case let .saveAs(payload, url):
@@ -1314,7 +1321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 payload.image,
                 to: url,
                 fallbackFormat: configStore.config.default_format,
-                lossyQuality: configStore.config.lossy_quality
+                lossyQuality: configStore.config.lossy_quality,
+                scaleFactor: payload.scaleFactor
             ) { [weak self] ok in
                 self?.finishSavedCapture(payload, savedURL: ok ? url : nil, failedFolder: url.deletingLastPathComponent())
             }
@@ -1602,7 +1610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 "Copied framed capture (\(img.width)×\(img.height))"
             ))
         case .localFile:
-            saveImageToConfiguredFolder(img, appName: sourceAppName) { [weak self] url in
+            saveImageToConfiguredFolder(img, appName: sourceAppName, scaleFactor: scaleFactor) { [weak self] url in
                 guard let self else { return }
                 guard let url else {
                     ClipboardService.copyImage(img, scaleFactor: scaleFactor)
@@ -1618,7 +1626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         case .both:
             ClipboardService.copyImage(img, scaleFactor: scaleFactor)
-            saveImageToConfiguredFolder(img, appName: sourceAppName) { [weak self] url in
+            saveImageToConfiguredFolder(img, appName: sourceAppName, scaleFactor: scaleFactor) { [weak self] url in
                 guard let self else { return }
                 guard let url else {
                     recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)

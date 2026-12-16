@@ -889,6 +889,26 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(CGImageSourceGetType(source) as String?, ImageFormatModel.Jpeg.utTypeIdentifier)
     }
 
+    func testSavedRetinaCaptureRecordsItsResolution() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-dpi-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 64, height: 48, scrollOffset: 0))
+
+        func dpi(of url: URL) throws -> Double? {
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            return (props?[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue
+        }
+
+        for format in [ImageFormatModel.Png, .Jpeg] {
+            let retina = try XCTUnwrap(ClipboardService.saveImage(img, directory: tempDir.path, format: format, filenameTemplate: "retina", scaleFactor: 2))
+            XCTAssertEqual(try XCTUnwrap(dpi(of: retina)), 144, accuracy: 0.5)
+            // 1× captures keep the default resolution.
+            let plain = try XCTUnwrap(ClipboardService.saveImage(img, directory: tempDir.path, format: format, filenameTemplate: "plain"))
+            XCTAssertEqual(try dpi(of: plain) ?? 72, 72, accuracy: 0.5)
+        }
+    }
+
     // MARK: - v0.3.0 Tests
 
     func testV030RecordingConfigRoundTrip() throws {

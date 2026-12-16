@@ -1025,6 +1025,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.png]
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         savePanel.nameFieldStringValue = "myShot_Pin_\(formatter.string(from: Date())).png"
         savePanel.level = .floating
@@ -1059,6 +1060,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("myShot-drag", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let url = dir.appendingPathComponent("myShot_Pin_\(formatter.string(from: Date())).png")
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
