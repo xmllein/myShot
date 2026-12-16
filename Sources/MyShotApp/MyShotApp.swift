@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var terminationPendingOnRecording = false
     private var activeToast: ToastHUDController?
     private var activeThumbnail: CaptureThumbnailController?
+    /// The window trimming a finished recording, while it is open.
+    private var activeTrimWindow: RecordingTrimWindowController?
     private var welcomeWindow: WelcomeWindowController?
 
     /// Distributed notification a newly launched instance posts to ask older instances to quit gracefully.
@@ -752,8 +754,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Names the save folder, which is usually why saving fails (removed drive, no write access).
-    private func saveFailedMessage(copiedInstead: Bool = false) -> String {
-        let folder = URL(fileURLWithPath: configStore.config.save_dir).lastPathComponent
+    /// - Parameter folderURL: the folder that could not be written; the save folder when nil.
+    private func saveFailedMessage(copiedInstead: Bool = false, folderURL: URL? = nil) -> String {
+        let folder = (folderURL ?? URL(fileURLWithPath: configStore.config.save_dir)).lastPathComponent
         if copiedInstead {
             return L10n.t(
                 "无法保存到「\(folder)」，已改为复制到剪贴板",
@@ -761,6 +764,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             )
         }
         return L10n.t("无法保存到「\(folder)」", "Couldn't save to “\(folder)”")
+    }
+
+    /// What follows a capture being saved (to the save folder, or with Save As): copy it if asked,
+    /// keep it in history, and confirm. A failed save copies the capture instead, since the
+    /// overlay is already closed and it would otherwise be lost.
+    /// - Parameter failedFolder: the folder named if the save failed; the save folder when nil.
+    private func finishSavedCapture(_ payload: CaptureExportPayload, savedURL url: URL?, failedFolder: URL?) {
+        guard let url else {
+            ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
+            recordToHistoryIfEnabled(
+                image: payload.image,
+                rawImage: payload.rawCroppedImage,
+                annotations: payload.annotationsLocal,
+                scaleFactor: payload.scaleFactor,
+                actionKind: .copy,
+                sourceAppName: payload.sourceAppName
+            )
+            showFeedback(saveFailedMessage(copiedInstead: true, folderURL: failedFolder), isError: true)
+            return
+        }
+        if configStore.config.copy_to_clipboard_after_save {
+            ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
+        }
+        recordToHistoryIfEnabled(
+            image: payload.image,
+            rawImage: payload.rawCroppedImage,
+            annotations: payload.annotationsLocal,
+            scaleFactor: payload.scaleFactor,
+            actionKind: .save,
+            sourceAppName: payload.sourceAppName,
+            savedFilePath: url.path
+        )
+        showCaptureThumbnail(
+            payload.image,
+            scaleFactor: payload.scaleFactor,
+            message: L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"),
+            savedURL: url,
+            editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
+            pinAnchor: (displayID: payload.displayID, rect: payload.selection),
+            sourceAppName: payload.sourceAppName
+        )
+        if configStore.config.reveal_after_save {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
     }
 
     /// Encodes and writes on a background queue; `completion` runs on the main queue.
@@ -858,10 +905,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             onEdit: nil,
             onPin: nil,
             onOpen: { _ = NSWorkspace.shared.open(url) },
+            onTrim: RecordingTrimWindowController.canTrim(url)
+                ? { [weak self] in self?.trimRecording(at: url) }
+                : nil,
             corner: configStore.config.thumbnail_corner,
             visibleDuration: TimeInterval(configStore.config.thumbnail_duration_seconds),
             onRevealOrSave: { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         )
+    }
+
+    /// Opens the trimming window for a finished recording; a trimmed recording gets a new thumbnail.
+    private func trimRecording(at url: URL) {
+        if let open = activeTrimWindow {
+            open.bringToFront()
+            return
+        }
+        let controller = RecordingTrimWindowController(url: url) { [weak self] outcome in
+            guard let self else { return }
+            self.activeTrimWindow = nil
+            switch outcome {
+            case let .trimmed(trimmedURL, originalInTrash):
+                let message = originalInTrash
+                    ? L10n.t(
+                        "已剪辑 \(trimmedURL.lastPathComponent)，原文件在废纸篓",
+                        "Trimmed \(trimmedURL.lastPathComponent); the original is in the Trash"
+                    )
+                    : L10n.t("已剪辑 \(trimmedURL.lastPathComponent)", "Trimmed \(trimmedURL.lastPathComponent)")
+                Task { @MainActor [weak self] in
+                    let poster = await RecordingPoster.image(for: trimmedURL)
+                    guard let self else { return }
+                    if let poster {
+                        self.showRecordingThumbnail(poster, url: trimmedURL, message: message)
+                    } else {
+                        self.showFeedback(message)
+                    }
+                }
+            case .cancelled:
+                break
+            case let .failed(reason):
+                self.showFeedback(reason, isError: true)
+            }
+        }
+        activeTrimWindow = controller
+        controller.show()
     }
 
     private func openEditor(rawImage: CGImage, annotations: [AnnotationItem], scaleFactor: CGFloat) {
@@ -1152,7 +1238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func handleOverlayResult(_ result: CaptureOverlayResult) {
         closeAllOverlays()
         switch result {
-        case .copy, .pin, .save:
+        case .copy, .pin, .save, .saveAs:
             playCaptureSoundIfEnabled()
         default:
             break
@@ -1213,45 +1299,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case let .save(payload):
             lastSelection = (payload.displayID, payload.selection)
             saveImageToConfiguredFolder(payload.image, appName: payload.sourceAppName) { [weak self] url in
-                guard let self else { return }
-                guard let url else {
-                    // The overlay is already closed, so copy the capture rather than lose it.
-                    ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
-                    recordToHistoryIfEnabled(
-                        image: payload.image,
-                        rawImage: payload.rawCroppedImage,
-                        annotations: payload.annotationsLocal,
-                        scaleFactor: payload.scaleFactor,
-                        actionKind: .copy,
-                        sourceAppName: payload.sourceAppName
-                    )
-                    showFeedback(saveFailedMessage(copiedInstead: true), isError: true)
-                    return
-                }
-                if configStore.config.copy_to_clipboard_after_save {
-                    ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
-                }
-                recordToHistoryIfEnabled(
-                    image: payload.image,
-                    rawImage: payload.rawCroppedImage,
-                    annotations: payload.annotationsLocal,
-                    scaleFactor: payload.scaleFactor,
-                    actionKind: .save,
-                    sourceAppName: payload.sourceAppName,
-                    savedFilePath: url.path
-                )
-                showCaptureThumbnail(
-                    payload.image,
-                    scaleFactor: payload.scaleFactor,
-                    message: L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"),
-                    savedURL: url,
-                    editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
-                    pinAnchor: (displayID: payload.displayID, rect: payload.selection),
-                    sourceAppName: payload.sourceAppName
-                )
-                if configStore.config.reveal_after_save {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
+                self?.finishSavedCapture(payload, savedURL: url, failedFolder: nil)
+            }
+        case let .saveAs(payload, url):
+            lastSelection = (payload.displayID, payload.selection)
+            ClipboardService.writeImageInBackground(
+                payload.image,
+                to: url,
+                fallbackFormat: configStore.config.default_format,
+                lossyQuality: configStore.config.lossy_quality
+            ) { [weak self] ok in
+                self?.finishSavedCapture(payload, savedURL: ok ? url : nil, failedFolder: url.deletingLastPathComponent())
             }
         case let .ocr(img):
             presentOCR(for: img)

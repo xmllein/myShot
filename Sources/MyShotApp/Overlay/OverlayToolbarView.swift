@@ -66,6 +66,29 @@ struct AnnotationStyleMemory: Codable, Equatable {
     static let roundedRectRadius: Float = 10
 }
 
+/// The kind of message shown under the capture toolbar.
+enum OverlayToastKind: Equatable {
+    case info
+    case success
+    case warning
+
+    var symbol: String {
+        switch self {
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .info: return .cyan
+        case .success: return .green
+        case .warning: return .orange
+        }
+    }
+}
+
 final class OverlayToolbarState: ObservableObject {
     var isSyncingSelection: Bool = false
 
@@ -177,9 +200,22 @@ final class OverlayToolbarState: ObservableObject {
             }
         }
     }
+    /// The row for setting the selection's size: an exact size, a ratio, or a common size.
+    /// Opened from "More" or by clicking the size shown above the selection.
+    @Published var showsSizeBar: Bool = false {
+        didSet {
+            if oldValue != showsSizeBar {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
     @Published var editOnlyMode: Bool = false
     @Published var isSmartRedacting: Bool = false
     @Published var isDraggingToolbar: Bool = false
+    /// How `statusToast` looks: a confirmation, a reason something could not be done, or a note.
+    @Published var statusToastKind: OverlayToastKind = .info
     @Published var statusToast: String? = nil {
         didSet {
             if oldValue != statusToast {
@@ -307,8 +343,15 @@ struct OverlayToolbarView: View {
     let onOCR: () -> Void
     let onPin: () -> Void
     let onSave: () -> Void
+    let onSaveAs: () -> Void
     let onCancel: () -> Void
     let onCopy: () -> Void
+    /// Reshapes the selection to a width-to-height ratio, keeping its center.
+    let onApplyAspectRatio: (CGFloat) -> Void
+    /// Resizes the selection to a size in pixels, keeping its center.
+    let onApplyPixelSize: (Int, Int) -> Void
+    /// Asks for an exact width and height.
+    let onEnterSize: () -> Void
 
     @State private var isCopyHovered = false
 
@@ -338,12 +381,13 @@ struct OverlayToolbarView: View {
             primaryBar
 
             if let toast = state.statusToast, !toast.isEmpty {
+                // Every overlay message comes through here: what was done, why an action could not
+                // start, or a note. The icon and outline tell them apart at a glance.
+                let kind = state.statusToastKind
                 HStack(spacing: 6) {
-                    // Every overlay message comes through here (redaction results, why an action
-                    // could not start), so the icon is a neutral one rather than the redaction wand.
-                    Image(systemName: "info.circle.fill")
+                    Image(systemName: kind.symbol)
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color.cyan)
+                        .foregroundStyle(kind.tint)
                     Text(toast)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.white)
@@ -351,13 +395,18 @@ struct OverlayToolbarView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: Capsule())
-                .overlay(Capsule().stroke(Color.cyan.opacity(0.45), lineWidth: 1))
+                .overlay(Capsule().stroke(kind.tint.opacity(0.45), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
                 .transition(.opacity)
             }
 
             if state.showsMoreActions {
                 moreActionsBar
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if state.showsSizeBar && !state.editOnlyMode {
+                sizeBar
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
@@ -385,6 +434,7 @@ struct OverlayToolbarView: View {
         .animation(.easeOut(duration: 0.14), value: state.showsSubPanel)
         .animation(.easeOut(duration: 0.14), value: state.beautifyEnabled)
         .animation(.easeOut(duration: 0.14), value: state.showsMoreActions)
+        .animation(.easeOut(duration: 0.14), value: state.showsSizeBar)
         .animation(.easeOut(duration: 0.14), value: state.detectedBarcodes)
         .animation(.easeOut(duration: 0.14), value: state.barcodeBarExpanded)
         .animation(.easeOut(duration: 0.14), value: state.statusToast)
@@ -408,6 +458,17 @@ struct OverlayToolbarView: View {
                     disabled: false,
                     action: onStartRecord
                 )
+                MoreActionButton(
+                    symbol: "aspectratio",
+                    title: L10n.t("尺寸", "Size"),
+                    key: "",
+                    disabled: false,
+                    help: L10n.t("输入宽高，或选比例、常用尺寸（也可点击选区上方的尺寸）", "Enter a size, or pick a ratio or a common size (or click the size above the selection)"),
+                    action: {
+                        state.showsSizeBar.toggle()
+                        state.showsMoreActions = false
+                    }
+                )
             }
             MoreActionButton(
                 symbol: "text.viewfinder",
@@ -423,6 +484,13 @@ struct OverlayToolbarView: View {
                 disabled: state.isSmartRedacting,
                 help: L10n.t("在本机识别并打码邮箱、手机号和 Token", "Find and blur emails, phone numbers, and tokens, on this Mac"),
                 action: onSmartRedact
+            )
+            MoreActionButton(
+                symbol: "square.and.arrow.down.on.square",
+                title: L10n.t("另存为…", "Save As…"),
+                key: "⌘⇧S",
+                disabled: false,
+                action: onSaveAs
             )
         }
         .padding(.horizontal, 6)
@@ -948,6 +1016,81 @@ struct OverlayToolbarView: View {
         .shadow(color: Color.black.opacity(0.34), radius: 12, y: 5)
     }
 
+    // MARK: - Size Bar (exact size, ratios, common sizes)
+
+    private static let aspectRatios: [(label: String, ratio: CGFloat)] = [
+        ("1:1", 1), ("4:3", 4.0 / 3.0), ("3:2", 3.0 / 2.0), ("16:9", 16.0 / 9.0), ("9:16", 9.0 / 16.0)
+    ]
+    private static let commonSizes: [(width: Int, height: Int)] = [
+        (1280, 720), (1920, 1080), (1080, 1080)
+    ]
+
+    private var sizeBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "aspectratio")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.75))
+                .accessibilityHidden(true)
+
+            HStack(spacing: 4) {
+                ForEach(Self.aspectRatios, id: \.label) { item in
+                    sizeChip(item.label, help: L10n.t("改成 \(item.label)，保持中心", "Make it \(item.label), keeping the center")) {
+                        onApplyAspectRatio(item.ratio)
+                    }
+                }
+            }
+
+            barDivider
+
+            HStack(spacing: 4) {
+                ForEach(Self.commonSizes, id: \.width) { size in
+                    let label = "\(size.width)×\(size.height)"
+                    sizeChip(label, help: L10n.t("改成 \(label) 像素，保持中心", "Make it \(label) pixels, keeping the center")) {
+                        onApplyPixelSize(size.width, size.height)
+                    }
+                }
+            }
+
+            barDivider
+
+            sizeChip(L10n.t("输入尺寸…", "Enter Size…"), help: L10n.t("输入宽和高（像素）", "Type a width and height in pixels"), action: onEnterSize)
+
+            Button {
+                state.showsSizeBar = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .frame(width: 18, height: 20)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white.opacity(0.7))
+            .iconHelp(L10n.t("收起", "Close"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
+    }
+
+    private func sizeChip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.12))
+                .foregroundStyle(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
     // MARK: - Beautify Bar (frame and backdrop, shown while Beautify is on)
 
     private var beautifyBar: some View {
@@ -1131,13 +1274,15 @@ private struct MoreActionButton: View {
                     .frame(width: 16)
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
-                Text(key)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .accessibilityHidden(true)
+                if !key.isEmpty {
+                    Text(key)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 9)
             .frame(height: 28)
@@ -1149,7 +1294,7 @@ private struct MoreActionButton: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .onHover { isHovered = $0 }
-        .help(help.map { "\($0) (\(key))" } ?? "\(title) (\(key))")
+        .help(key.isEmpty ? (help ?? title) : (help.map { "\($0) (\(key))" } ?? "\(title) (\(key))"))
         .accessibilityLabel(title)
     }
 }

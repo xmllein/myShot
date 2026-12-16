@@ -802,37 +802,34 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     override func rightMouseDown(with event: NSEvent) {
         let menu = NSMenu()
 
-        let annTitle = state.isAnnotating
-            ? L10n.t("退出直接标注", "Exit Annotation Mode")
-            : L10n.t("标注 (A)", "Annotate (A)")
-        let annItem = NSMenuItem(title: annTitle, action: #selector(menuToggleAnnotate), keyEquivalent: "")
-        annItem.target = self
-        menu.addItem(annItem)
+        /// Adds an item whose shortcut shows on the right, the way macOS menus show keys, instead
+        /// of being written into the title.
+        @discardableResult
+        func addItem(_ title: String, _ action: Selector, key: String = "", modifiers: NSEvent.ModifierFlags = []) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = self
+            menu.addItem(item)
+            return item
+        }
 
-        let cmpTitle = state.isCompareMode
-            ? L10n.t("退出对比", "Exit Compare")
-            : L10n.t("对比：半透明叠加 (C)", "Compare: Translucent Overlay (C)")
-        let cmpItem = NSMenuItem(title: cmpTitle, action: #selector(menuToggleCompare), keyEquivalent: "")
-        cmpItem.target = self
-        menu.addItem(cmpItem)
+        addItem(
+            state.isAnnotating ? L10n.t("退出标注", "Exit Annotation Mode") : L10n.t("标注", "Annotate"),
+            #selector(menuToggleAnnotate),
+            key: "a"
+        )
+        addItem(
+            state.isCompareMode ? L10n.t("退出对比", "Exit Compare") : L10n.t("对比：半透明叠加", "Compare: Translucent Overlay"),
+            #selector(menuToggleCompare),
+            key: "c"
+        )
 
         menu.addItem(.separator())
 
-        let resetItem = NSMenuItem(title: L10n.t("重置 1:1 大小", "Reset to 100%"), action: #selector(resetSize), keyEquivalent: "")
-        resetItem.target = self
-        menu.addItem(resetItem)
-
-        let copyItem = NSMenuItem(title: L10n.t("复制图片（含标注）", "Copy Image (with Annotations)"), action: #selector(copyImage), keyEquivalent: "")
-        copyItem.target = self
-        menu.addItem(copyItem)
-
-        let saveItem = NSMenuItem(title: L10n.t("保存图片（含标注）(⌘S)", "Save Image (with Annotations) (⌘S)"), action: #selector(saveImage), keyEquivalent: "")
-        saveItem.target = self
-        menu.addItem(saveItem)
-
-        let saveAsItem = NSMenuItem(title: L10n.t("另存为…", "Save As…"), action: #selector(saveImageAs), keyEquivalent: "")
-        saveAsItem.target = self
-        menu.addItem(saveAsItem)
+        addItem(L10n.t("恢复原始大小", "Actual Size"), #selector(resetSize))
+        addItem(L10n.t("复制图片（含标注）", "Copy Image (with Annotations)"), #selector(copyImage), key: "c", modifiers: .command)
+        addItem(L10n.t("保存图片（含标注）", "Save Image (with Annotations)"), #selector(saveImage), key: "s", modifiers: .command)
+        addItem(L10n.t("另存为…", "Save As…"), #selector(saveImageAs))
 
         if onRecognizeText != nil || onEditInEditor != nil {
             menu.addItem(.separator())
@@ -850,12 +847,10 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
         menu.addItem(.separator())
 
-        let closeTitle = doubleClickCloses
-            ? L10n.t("关闭贴图 (双击 / Esc)", "Close Pin (Double-Click / Esc)")
-            : L10n.t("关闭贴图 (Esc)", "Close Pin (Esc)")
-        let closeItem = NSMenuItem(title: closeTitle, action: #selector(closePin), keyEquivalent: "")
-        closeItem.target = self
-        menu.addItem(closeItem)
+        let closeItem = addItem(L10n.t("关闭贴图", "Close Pin"), #selector(closePin), key: "\u{1b}")
+        if doubleClickCloses {
+            closeItem.toolTip = L10n.t("也可以双击贴图关闭", "Double-clicking the pin also closes it")
+        }
 
         if onCloseAll != nil {
             let closeAllItem = NSMenuItem(title: L10n.t("关闭全部贴图", "Close All Pins"), action: #selector(menuCloseAll), keyEquivalent: "")

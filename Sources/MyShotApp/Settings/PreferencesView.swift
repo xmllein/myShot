@@ -1,17 +1,21 @@
 import AppKit
+import ApplicationServices
+import AVFoundation
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Settings pages, in sidebar order: General first as in macOS, then the hotkeys and the pages
+/// that follow a capture from start to finish, then recording, and the rarely needed pages last.
 enum PrefCategory: String, CaseIterable, Identifiable {
+    case general
     case hotkeys
     case capture
-    case output
-    case record
-    case beautify
     case annotation
+    case output
+    case beautify
     case pin
-    case general
+    case record
     case advanced
     case about
 
@@ -37,8 +41,9 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         // Quick Start became the welcome window, shown from General.
         case "start", "help", "quickstart", "welcome": return .general
         case "hotkey", "shortcuts", "keys": return .hotkeys
-        case "selection", "colorpicker", "color", "history": return .capture
-        case "save", "saving", "export", "format", "filename", "thumbnail", "aftersaving": return .output
+        case "selection", "cursor", "dim": return .capture
+        case "colorpicker", "color": return .hotkeys
+        case "save", "saving", "export", "format", "filename", "thumbnail", "aftersaving", "history": return .output
         case "recording", "video": return .record
         case "frames", "frame", "mockup", "shadow", "corners", "watermark": return .beautify
         case "annotate", "annotations": return .annotation
@@ -68,11 +73,11 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     func subtitle(isEnglish: Bool) -> String {
         switch self {
         case .hotkeys:
-            return L10n.t("在任何应用中都能用的全局快捷键", "Global hotkeys that work in any app", isEnglish: isEnglish)
+            return L10n.t("全局快捷键，以及截图、标注和贴图时的按键", "Global hotkeys, and the keys for capturing, annotating, and pins", isEnglish: isEnglish)
         case .capture:
-            return L10n.t("选区、遮罩、取色和截图历史", "Selection, dimming, color picker, and history", isEnglish: isEnglish)
+            return L10n.t("选区、遮罩、光标和截图声音", "Selection, dimming, cursor, and sound", isEnglish: isEnglish)
         case .output:
-            return L10n.t("保存位置、格式、文件名，以及完成后做什么", "Save location, format, file name, and what happens when done", isEnglish: isEnglish)
+            return L10n.t("保存位置、格式、文件名、完成后做什么和截图历史", "Save location, format, file name, what happens when done, and history", isEnglish: isEnglish)
         case .record:
             return L10n.t("录屏的默认参数", "Default recording settings", isEnglish: isEnglish)
         case .beautify:
@@ -125,13 +130,14 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     private var searchKeywords: (zh: String, en: String) {
         switch self {
         case .hotkeys:
-            return ("快捷键 热键 按键 键盘 全屏 长截图 延时 贴图 历史", "hotkey shortcut key keyboard full screen scrolling delayed pin history")
+            return ("快捷键 热键 按键 键盘 全屏 长截图 延时 贴图 历史 取色 颜色 多窗口 标注 缩放 对比 网格",
+                    "hotkey shortcut key keyboard full screen scrolling delayed pin history color picker hex rgb multi-window annotate zoom compare grid")
         case .capture:
-            return ("选区 十字线 放大镜 光标 鼠标 双击 多窗口 取色 颜色 遮罩 暗度 桌面图标 声音 快门 历史",
-                    "selection crosshair magnifier loupe cursor pointer double-click multi-window color picker hex dim overlay desktop icons sound shutter history")
+            return ("选区 十字线 放大镜 光标 鼠标 双击 遮罩 暗度 桌面图标 声音 快门",
+                    "selection crosshair magnifier loupe cursor pointer double-click dim overlay desktop icons sound shutter")
         case .output:
-            return ("保存 位置 文件夹 格式 质量 文件名 复制 缩略图 提示 访达 完成后",
-                    "save location folder format png jpeg jpg webp quality file name copy thumbnail confirmation finder when done")
+            return ("保存 位置 文件夹 格式 质量 文件名 复制 缩略图 提示 访达 完成后 历史 空间",
+                    "save location folder format png jpeg jpg webp quality file name copy thumbnail confirmation finder when done history space")
         case .record:
             return ("录屏 视频 帧率 麦克风 音频 系统声音 画质 分辨率 倒计时 光标",
                     "record recording video gif mp4 mov fps frame rate microphone audio quality resolution retina countdown cursor")
@@ -140,7 +146,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .annotation:
             return ("标注 颜色 线宽 粗细 字号 文字 马赛克 毛玻璃 打码 样式 记住", "annotate annotation color stroke width font text size mosaic blur pixelate frosted style remember")
         case .pin:
-            return ("贴图 置顶 透明度 缩放 双击 对比 网格", "pin float on top opacity zoom double-click compare grid")
+            return ("贴图 置顶 透明度 双击 关闭", "pin float on top opacity double-click close")
         case .general:
             return ("通用 隐私 启动 登录 语言 权限 更新 菜单栏 图标 欢迎 入门 数据",
                     "general privacy startup login language permission update menu bar icon welcome data folder")
@@ -191,12 +197,20 @@ struct PreferencesView: View {
     @State private var searchText = ""
     /// A short confirmation of something done on these pages ("Applied preset …"); clears itself.
     @State private var notice: String?
+    /// Whether `notice` reports a failure (an export or import that did not work).
+    @State private var noticeIsError = false
     @State private var noticeToken = UUID()
     @State private var showResetConfirm: Bool = false
     @State private var newWatermarkPresetName: String = ""
     @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
     @State private var launchAtLoginNeedsApproval: Bool = LaunchAtLoginService.needsApproval
     @State private var launchAtLoginError: String?
+    /// Accessibility, microphone, and camera, read again whenever myShot becomes active, since they
+    /// are changed in System Settings.
+    @State private var optionalPermissions = OptionalPermissions.current()
+    @State private var showHideMenuBarIconConfirm = false
+    /// How much the history folder takes on disk, measured when the Output page opens.
+    @State private var historyDiskUsage: String?
 
     private var en: Bool { store.isEnglish }
     private var visibleCategories: [PrefCategory] {
@@ -204,8 +218,9 @@ struct PreferencesView: View {
     }
     private var captureKey: String { HotkeyDisplay.symbols(store.config.hotkeys.capture_area) }
 
-    private func showNotice(_ text: String) {
+    private func showNotice(_ text: String, isError: Bool = false) {
         notice = text
+        noticeIsError = isError
         noticeToken = UUID()
     }
 
@@ -278,9 +293,15 @@ struct PreferencesView: View {
         }
         .frame(minWidth: 780, minHeight: 540)
         .onChange(of: selectedCategory) { PrefCategory.lastViewed = $0 }
+        // Permissions and Login Items are changed in System Settings; coming back shows the change
+        // without a Refresh button.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshSystemState()
+        }
         .task(id: noticeToken) {
             guard notice != nil else { return }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            // A failure stays long enough to read the reason.
+            try? await Task.sleep(nanoseconds: noticeIsError ? 6_000_000_000 : 3_000_000_000)
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.2)) { notice = nil }
         }
@@ -313,9 +334,14 @@ struct PreferencesView: View {
     private var statusBar: some View {
         HStack(spacing: 10) {
             if let notice {
-                Label(notice, systemImage: "checkmark.circle.fill")
+                Label {
+                    Text(notice)
+                        .foregroundStyle(noticeIsError ? Color.primary : Color.secondary)
+                } icon: {
+                    Image(systemName: noticeIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(noticeIsError ? Color.orange : Color.green)
+                }
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .transition(.opacity)
@@ -344,25 +370,20 @@ struct PreferencesView: View {
     // MARK: - Shared Header
 
     private func pageHeader(for category: PrefCategory) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: category.symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(category.badgeColor.gradient, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(category.title(isEnglish: en))
-                    .font(.system(size: 16, weight: .semibold))
-                Text(category.subtitle(isEnglish: en))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer()
+        // One line: the sidebar already shows the page's icon, so the header only names the page
+        // and what is on it, and leaves the height to the settings.
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(category.title(isEnglish: en))
+                .font(.system(size: 15, weight: .semibold))
+            Text(category.subtitle(isEnglish: en))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 13)
+        .padding(.vertical, 10)
         .background(.bar)
     }
 
@@ -434,7 +455,7 @@ struct PreferencesView: View {
                     }
                 }
             } header: {
-                Text(L10n.t("截图模式", "Capture Modes", isEnglish: en))
+                Text(L10n.t("全局快捷键", "Global Hotkeys", isEnglish: en))
             } footer: {
                 HStack(alignment: .firstTextBaseline) {
                     Text(L10n.t(
@@ -450,6 +471,49 @@ struct PreferencesView: View {
                     .disabled(store.config.hotkeys == HotkeyConfigModel())
                 }
             }
+
+            // The keys used inside a capture or a pin are fixed; they are listed once, here, rather
+            // than on each page.
+            colorPickerSection
+
+            Section {
+                shortcutRow(title: L10n.t("选择 / 删除标注", "Select / Delete Annotation", isEnglish: en), subtitle: L10n.t("点击标注可拖动、缩放、改样式；双击文字可修改", "Click to move, resize, or restyle; double-click text to edit", isEnglish: en), key: "V / Delete")
+                shortcutRow(title: L10n.t("矩形 / 椭圆 / 箭头", "Rectangle / Ellipse / Arrow", isEnglish: en), key: "R / E / A")
+                shortcutRow(title: L10n.t("画笔 / 马赛克 / 高亮", "Pen / Mosaic / Highlight", isEnglish: en), key: "P / M / H")
+                shortcutRow(title: L10n.t("文字 / 序号", "Text / Step Number", isEnglish: en), key: "X / N")
+                shortcutRow(title: L10n.t("撤销 / 重做", "Undo / Redo", isEnglish: en), key: "⌘Z / ⌘⇧Z")
+                shortcutRow(title: L10n.t("复制 / 保存 / 另存为", "Copy / Save / Save As", isEnglish: en), key: "Enter / Space / ⌘⇧S")
+                shortcutRow(title: L10n.t("贴图 / 取消", "Pin / Cancel", isEnglish: en), key: "T / Esc")
+                shortcutRow(title: L10n.t("全部按键", "All Keys", isEnglish: en), subtitle: L10n.t("截图时按 ? 显示", "Press ? while capturing", isEnglish: en), key: "?")
+            } header: {
+                Text(L10n.t("框选后", "After Selecting", isEnglish: en))
+            } footer: {
+                Text(L10n.t("标注时滚动滚轮，可调粗细、字号和马赛克大小。", "While annotating, scroll to adjust width, font size, or mosaic size.", isEnglish: en))
+            }
+
+            Section {
+                shortcutRow(title: L10n.t("缩放", "Zoom", isEnglish: en), subtitle: "25% – 400%", key: L10n.t("滚轮 / 双指滑动", "Scroll", isEnglish: en))
+                shortcutRow(title: L10n.t("调节不透明度", "Adjust Opacity", isEnglish: en), subtitle: L10n.t("也可拖动贴图顶部的滑条", "Or drag the slider at the top of the pin", isEnglish: en), key: L10n.t("⌘ + 滚轮", "⌘ + Scroll", isEnglish: en))
+                shortcutRow(title: L10n.t("标注", "Annotate", isEnglish: en), subtitle: L10n.t("⌘Z / ⌘⇧Z 撤销、重做", "⌘Z / ⌘⇧Z undo and redo", isEnglish: en), key: "A")
+                shortcutRow(title: L10n.t("对比：半透明叠加 / 网格", "Compare: Overlay / Grid", isEnglish: en), subtitle: L10n.t("对照设计稿检查像素", "Check pixels against a design", isEnglish: en), key: "C / G")
+                shortcutRow(title: L10n.t("移动 1 px / 10 px", "Move 1 px / 10 px", isEnglish: en), key: L10n.t("方向键 / ⇧ + 方向键", "Arrows / ⇧ + Arrows", isEnglish: en))
+                shortcutRow(title: L10n.t("把图片拖到其他应用", "Drag the image into another app", isEnglish: en), key: L10n.t("⌥ + 拖动", "⌥ + Drag", isEnglish: en))
+                shortcutRow(title: L10n.t("复制 / 保存", "Copy / Save", isEnglish: en), subtitle: L10n.t("含标注", "With annotations", isEnglish: en), key: "⌘C / ⌘S")
+                shortcutRow(
+                    title: L10n.t("关闭", "Close", isEnglish: en),
+                    key: store.config.pin_double_click_closes
+                        ? L10n.t("双击 / Esc", "Double-Click / Esc", isEnglish: en)
+                        : "Esc"
+                )
+            } header: {
+                Text(L10n.t("贴图", "Pins", isEnglish: en))
+            } footer: {
+                Text(L10n.t(
+                    "右键贴图还可以：恢复原始大小、另存为、识别文字、在编辑器中打开、关闭全部贴图。",
+                    "Right-click a pin for more: actual size, Save As, recognize text, open in the editor, and close all pins.",
+                    isEnglish: en
+                ))
+            }
         }
         .formStyle(.grouped)
     }
@@ -461,35 +525,27 @@ struct PreferencesView: View {
             Section {
                 Toggle(L10n.t("显示十字线", "Show crosshair", isEnglish: en), isOn: $store.config.show_crosshair)
                 Toggle(L10n.t("显示放大镜", "Show magnifier", isEnglish: en), isOn: $store.config.show_magnifier)
-                Toggle(L10n.t("截取鼠标光标", "Capture mouse cursor", isEnglish: en), isOn: $store.config.capture_cursor)
 
                 Picker(L10n.t("选区内双击", "Double-click in selection", isEnglish: en), selection: $store.config.double_click_action) {
                     ForEach(SelectionDoubleClickAction.allCases) { action in
                         Text(action.displayName(isEnglish: en)).tag(action)
                     }
                 }
-
-                // Not a global hotkey, so it is listed here rather than on the Hotkeys page.
-                shortcutRow(
-                    title: L10n.t("多窗口截图", "Multi-Window Capture", isEnglish: en),
-                    subtitle: L10n.t("框选前按住 ⇧ 依次点击窗口", "Before selecting, hold ⇧ and click each window", isEnglish: en),
-                    key: L10n.t("⇧ + 点击", "⇧ + Click", isEnglish: en)
-                )
             } header: {
                 Text(L10n.t("选区", "Selection", isEnglish: en))
             }
 
             Section {
-                HStack(spacing: 10) {
-                    Text(L10n.t("选区外变暗", "Dim outside the selection", isEnglish: en))
-                    Spacer()
-                    Slider(value: $store.config.overlay_dim_opacity, in: 0.1...0.8, step: 0.05)
-                        .frame(width: 180)
-                    Text("\(Int((store.config.overlay_dim_opacity * 100).rounded()))%")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 38, alignment: .trailing)
-                }
+                sliderRow(
+                    title: L10n.t("选区外变暗", "Dim outside the selection", isEnglish: en),
+                    value: Binding(
+                        get: { store.config.overlay_dim_opacity },
+                        set: { store.config.overlay_dim_opacity = ($0 * 20).rounded() / 20 }
+                    ),
+                    range: 0.1...0.8,
+                    readout: "\(Int((store.config.overlay_dim_opacity * 100).rounded()))%"
+                )
+                Toggle(L10n.t("截取鼠标光标", "Capture mouse cursor", isEnglish: en), isOn: $store.config.capture_cursor)
                 Toggle(isOn: $store.config.hide_desktop_icons) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("截图时隐藏桌面图标", "Hide desktop icons in captures", isEnglish: en))
@@ -501,28 +557,6 @@ struct PreferencesView: View {
                 Toggle(L10n.t("播放截图声音", "Play capture sound", isEnglish: en), isOn: $store.config.play_capture_sound)
             } header: {
                 Text(L10n.t("截图画面", "Capture Screen", isEnglish: en))
-            }
-
-            colorPickerSection
-
-            Section {
-                Toggle(L10n.t("保存到截图历史", "Keep in history", isEnglish: en), isOn: $store.config.history_enabled)
-                if store.config.history_enabled {
-                    Picker(L10n.t("最多保留", "Keep up to", isEnglish: en), selection: $store.config.history_max_items) {
-                        Text("50").tag(50)
-                        Text("100").tag(100)
-                        Text("200").tag(200)
-                        Text("500").tag(500)
-                    }
-                }
-            } header: {
-                Text(L10n.t("截图历史", "History", isEnglish: en))
-            } footer: {
-                HStack {
-                    Spacer()
-                    Button(L10n.t("打开截图历史", "Open History", isEnglish: en)) { onOpenHistory() }
-                        .controlSize(.small)
-                }
             }
         }
         .formStyle(.grouped)
@@ -559,7 +593,11 @@ struct PreferencesView: View {
                     }
                 }
 
-                if store.config.default_format.effectiveFormat != .Png {
+                // Rule on these pages: a setting that only matters when a switch is on is hidden
+                // while it is off; one that the chosen format cannot use stays visible, disabled,
+                // with the reason.
+                let isPng = store.config.default_format.effectiveFormat == .Png
+                VStack(alignment: .leading, spacing: 3) {
                     sliderRow(
                         title: L10n.t("图片质量", "Quality", isEnglish: en),
                         value: Binding(
@@ -567,8 +605,14 @@ struct PreferencesView: View {
                             set: { store.config.lossy_quality = ($0 / 5).rounded() * 5 / 100 }
                         ),
                         range: 30...100,
-                        readout: "\(Int((store.config.lossy_quality * 100).rounded()))%"
+                        readout: isPng ? "—" : "\(Int((store.config.lossy_quality * 100).rounded()))%"
                     )
+                    .disabled(isPng)
+                    if isPng {
+                        Text(L10n.t("PNG 是无损格式，不需要设置质量。", "PNG is lossless, so it has no quality setting.", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -639,35 +683,92 @@ struct PreferencesView: View {
                 Toggle(L10n.t("保存后同时复制", "Also copy after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
                 Toggle(L10n.t("保存后在访达中显示", "Show in Finder after saving", isEnglish: en), isOn: $store.config.reveal_after_save)
                     .help(L10n.t("对截图、长截图、带壳、录屏和贴图的保存都有效", "Applies to captures, scrolling captures, frames, recordings, and pins", isEnglish: en))
-                Toggle(L10n.t("完成后显示提示", "Show a confirmation when done", isEnglish: en), isOn: $store.config.show_action_feedback)
-                if store.config.show_action_feedback {
-                    Toggle(isOn: $store.config.show_capture_thumbnail) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("显示缩略图", "Show a thumbnail", isEnglish: en))
-                            Text(L10n.t("可拖到其他应用、再次编辑或贴图；关闭后只显示一行提示。", "Drag it into another app, edit again, or pin it. Off shows a one-line confirmation instead.", isEnglish: en))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                // One choice instead of two switches, so turning confirmations off no longer hides
+                // the thumbnail settings without saying why.
+                Picker(L10n.t("完成后显示", "When done, show", isEnglish: en), selection: doneFeedbackBinding) {
+                    Text(L10n.t("缩略图", "A thumbnail", isEnglish: en)).tag(DoneFeedbackStyle.thumbnail)
+                    Text(L10n.t("一行提示", "A one-line confirmation", isEnglish: en)).tag(DoneFeedbackStyle.message)
+                    Text(L10n.t("不显示", "Nothing", isEnglish: en)).tag(DoneFeedbackStyle.nothing)
+                }
+                if doneFeedbackBinding.wrappedValue == .thumbnail {
+                    Picker(L10n.t("缩略图位置", "Thumbnail position", isEnglish: en), selection: $store.config.thumbnail_corner) {
+                        ForEach(ThumbnailCorner.allCases) { corner in
+                            Text(corner.displayName(isEnglish: en)).tag(corner)
                         }
                     }
-                    if store.config.show_capture_thumbnail {
-                        Picker(L10n.t("缩略图位置", "Thumbnail position", isEnglish: en), selection: $store.config.thumbnail_corner) {
-                            ForEach(ThumbnailCorner.allCases) { corner in
-                                Text(corner.displayName(isEnglish: en)).tag(corner)
-                            }
-                        }
-                        Picker(L10n.t("缩略图停留", "Thumbnail stays for", isEnglish: en), selection: $store.config.thumbnail_duration_seconds) {
-                            Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
-                            Text(L10n.t("6 秒", "6 sec", isEnglish: en)).tag(6)
-                            Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(10)
-                            Text(L10n.t("30 秒", "30 sec", isEnglish: en)).tag(30)
-                        }
+                    Picker(L10n.t("缩略图停留", "Thumbnail stays for", isEnglish: en), selection: $store.config.thumbnail_duration_seconds) {
+                        Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
+                        Text(L10n.t("6 秒", "6 sec", isEnglish: en)).tag(6)
+                        Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(10)
+                        Text(L10n.t("30 秒", "30 sec", isEnglish: en)).tag(30)
                     }
                 }
             } header: {
                 Text(L10n.t("完成后", "When Done", isEnglish: en))
+            } footer: {
+                Text(doneFeedbackBinding.wrappedValue == .thumbnail
+                    ? L10n.t("缩略图可拖到其他应用、再次编辑或贴图。出错时总会提示。", "Drag the thumbnail into another app, edit again, or pin it. Errors always show.", isEnglish: en)
+                    : L10n.t("出错时总会提示。", "Errors always show.", isEnglish: en))
+            }
+
+            Section {
+                Toggle(L10n.t("保存到截图历史", "Keep in history", isEnglish: en), isOn: $store.config.history_enabled)
+                if store.config.history_enabled {
+                    Picker(L10n.t("最多保留", "Keep up to", isEnglish: en), selection: $store.config.history_max_items) {
+                        Text("50").tag(50)
+                        Text("100").tag(100)
+                        Text("200").tag(200)
+                        Text("500").tag(500)
+                    }
+                }
+                HStack {
+                    Text(L10n.t("已占用空间", "Space used", isEnglish: en))
+                    Spacer()
+                    Text(historyDiskUsage ?? "…")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Button(L10n.t("管理…", "Manage…", isEnglish: en)) { onOpenHistory() }
+                        .controlSize(.small)
+                }
+            } header: {
+                Text(L10n.t("截图历史", "History", isEnglish: en))
+            } footer: {
+                Text(L10n.t("只保存在本机。清空或删除单张截图在截图历史窗口里。", "Stored only on this Mac. Clear it or delete single captures in the History window.", isEnglish: en))
             }
         }
         .formStyle(.grouped)
+        .onAppear { refreshHistoryDiskUsage() }
+    }
+
+    /// The two settings behind "When done, show", as one choice.
+    private var doneFeedbackBinding: Binding<DoneFeedbackStyle> {
+        Binding(
+            get: {
+                guard store.config.show_action_feedback else { return .nothing }
+                return store.config.show_capture_thumbnail ? .thumbnail : .message
+            },
+            set: { style in
+                switch style {
+                case .thumbnail:
+                    store.config.show_action_feedback = true
+                    store.config.show_capture_thumbnail = true
+                case .message:
+                    store.config.show_action_feedback = true
+                    store.config.show_capture_thumbnail = false
+                case .nothing:
+                    store.config.show_action_feedback = false
+                }
+            }
+        )
+    }
+
+    /// Measures the history folder off the main thread.
+    private func refreshHistoryDiskUsage() {
+        let dir = ScreenshotHistoryStore.defaultDirectoryURL()
+        Task { @MainActor in
+            let bytes = await Task.detached(priority: .utility) { allocatedSize(ofDirectory: dir) }.value
+            historyDiskUsage = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
     }
 
     // MARK: - Watermark (part of the Beautify page)
@@ -883,11 +984,16 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("画质", "Quality", isEnglish: en))
             } footer: {
-                Text(L10n.t(
-                    "“标准（1 倍）”和“小文件”能明显减小文件体积，适合发给别人；画面里的小字会没那么清晰。",
-                    "Standard (1×) and Small file make much smaller files, good for sharing; small text looks less sharp.",
-                    isEnglish: en
-                ))
+                Text(
+                    (store.config.record_format == .gif
+                        ? L10n.t("视频画质只用于 MP4 和 MOV。", "Video quality applies to MP4 and MOV only. ", isEnglish: en)
+                        : L10n.t("GIF 最大宽度只用于 GIF。", "GIF maximum width applies to GIF only. ", isEnglish: en))
+                    + L10n.t(
+                        "“标准（1 倍）”和“小文件”能明显减小文件体积，适合发给别人；画面里的小字会没那么清晰。",
+                        "Standard (1×) and Small file make much smaller files, good for sharing; small text looks less sharp.",
+                        isEnglish: en
+                    )
+                )
             }
 
             Section {
@@ -924,6 +1030,14 @@ struct PreferencesView: View {
 
     private var beautifyPage: some View {
         Form {
+            Section {
+                BeautifyPreviewView(config: store.config, isEnglish: en)
+            } header: {
+                Text(L10n.t("预览", "Preview", isEnglish: en))
+            } footer: {
+                Text(L10n.t("用示例窗口实时显示下面的设置效果。", "A sample window, showing the settings below as you change them.", isEnglish: en))
+            }
+
             // Rounded corners and window shadow: the beautifying applied to every capture that is
             // not put in a device frame.
             Section {
@@ -1040,6 +1154,14 @@ struct PreferencesView: View {
         .formStyle(.grouped)
     }
 
+    /// White in light mode. In dark mode a mid gray: light enough for the near-black bezels of the
+    /// thumbnails to stand out, without a row of bright white cards in a dark window.
+    private static let mockupCardBackground = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(white: 0.34, alpha: 1)
+            : NSColor.white
+    })
+
     private func deviceMockupCard(style: DeviceFrameStyle) -> some View {
         let selected = store.config.beautify_frame_style == style
         return Button {
@@ -1050,7 +1172,7 @@ struct PreferencesView: View {
             VStack(spacing: 8) {
                 ZStack(alignment: .topTrailing) {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color.white)
+                        .fill(Self.mockupCardBackground)
                         .frame(height: 92)
                         .overlay(
                             DeviceMockupThumbnail(style: style)
@@ -1183,7 +1305,7 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("默认样式", "Default Style", isEnglish: en))
             } footer: {
-                Text(L10n.t("标注时滚动滚轮，可调粗细、字号和马赛克大小。", "While annotating, scroll to adjust width, font size, or mosaic size.", isEnglish: en))
+                Text(L10n.t("标注时滚动滚轮，可调粗细、字号和马赛克大小。标注按键在“快捷键”页。", "While annotating, scroll to adjust width, font size, or mosaic size. The annotation keys are on the Hotkeys page.", isEnglish: en))
             }
 
             Section {
@@ -1202,16 +1324,6 @@ struct PreferencesView: View {
                 }
             }
 
-            Section {
-                shortcutRow(title: L10n.t("选择 / 删除标注", "Select / Delete Annotation", isEnglish: en), subtitle: L10n.t("点击标注可拖动、缩放、改样式；双击文字可修改", "Click to move, resize, or restyle; double-click text to edit", isEnglish: en), key: "V / Delete")
-                shortcutRow(title: L10n.t("矩形 / 椭圆 / 箭头", "Rectangle / Ellipse / Arrow", isEnglish: en), key: "R / E / A")
-                shortcutRow(title: L10n.t("画笔 / 马赛克 / 高亮", "Pen / Mosaic / Highlight", isEnglish: en), key: "P / M / H")
-                shortcutRow(title: L10n.t("文字 / 序号", "Text / Step Number", isEnglish: en), key: "X / N")
-                shortcutRow(title: L10n.t("撤销 / 重做", "Undo / Redo", isEnglish: en), key: "⌘Z / ⌘⇧Z")
-                shortcutRow(title: L10n.t("复制 / 保存 / 贴图 / 取消", "Copy / Save / Pin / Cancel", isEnglish: en), key: "Enter / Space / T / Esc")
-            } header: {
-                Text(L10n.t("快捷键（框选后按）", "Shortcuts (after selecting)", isEnglish: en))
-            }
         }
         .formStyle(.grouped)
     }
@@ -1299,40 +1411,17 @@ struct PreferencesView: View {
                 Text(L10n.t("默认参数", "Defaults", isEnglish: en))
             } footer: {
                 Text(L10n.t(
-                    "贴图在所有桌面和全屏应用中置顶。误关的贴图可以从菜单栏的“重新打开关闭的贴图”找回。",
-                    "Pins stay on top in every Space and full-screen app. A pin closed by mistake comes back with Reopen Closed Pin in the menu bar menu.",
+                    "贴图在所有桌面和全屏应用中置顶。误关的贴图可以从菜单栏的“重新打开关闭的贴图”找回。贴图的按键在“快捷键”页。",
+                    "Pins stay on top in every Space and full-screen app. A pin closed by mistake comes back with Reopen Closed Pin in the menu bar menu. The pin keys are on the Hotkeys page.",
                     isEnglish: en
                 ))
             }
 
-            Section {
-                shortcutRow(title: L10n.t("缩放", "Zoom", isEnglish: en), subtitle: "25% – 400%", key: L10n.t("滚轮 / 双指滑动", "Scroll", isEnglish: en))
-                shortcutRow(title: L10n.t("调节不透明度", "Adjust Opacity", isEnglish: en), subtitle: L10n.t("也可拖动贴图顶部的滑条", "Or drag the slider at the top of the pin", isEnglish: en), key: L10n.t("⌘ + 滚轮", "⌘ + Scroll", isEnglish: en))
-                shortcutRow(title: L10n.t("标注", "Annotate", isEnglish: en), subtitle: L10n.t("⌘Z / ⌘⇧Z 撤销、重做", "⌘Z / ⌘⇧Z undo and redo", isEnglish: en), key: "A")
-                shortcutRow(title: L10n.t("对比：半透明叠加 / 网格", "Compare: Overlay / Grid", isEnglish: en), subtitle: L10n.t("对照设计稿检查像素", "Check pixels against a design", isEnglish: en), key: "C / G")
-                shortcutRow(title: L10n.t("移动 1 px / 10 px", "Move 1 px / 10 px", isEnglish: en), key: L10n.t("方向键 / ⇧ + 方向键", "Arrows / ⇧ + Arrows", isEnglish: en))
-                shortcutRow(title: L10n.t("把图片拖到其他应用", "Drag the image into another app", isEnglish: en), key: L10n.t("⌥ + 拖动", "⌥ + Drag", isEnglish: en))
-                shortcutRow(title: L10n.t("复制 / 保存", "Copy / Save", isEnglish: en), subtitle: L10n.t("含标注", "With annotations", isEnglish: en), key: "⌘C / ⌘S")
-                shortcutRow(
-                    title: L10n.t("关闭", "Close", isEnglish: en),
-                    key: store.config.pin_double_click_closes
-                        ? L10n.t("双击 / Esc", "Double-Click / Esc", isEnglish: en)
-                        : "Esc"
-                )
-            } header: {
-                Text(L10n.t("操作", "Controls", isEnglish: en))
-            } footer: {
-                Text(L10n.t(
-                    "右键贴图还可以：恢复原始大小、另存为、识别文字、在编辑器中打开、点击穿透、关闭全部贴图。",
-                    "Right-click a pin for more: reset size, Save As, recognize text, open in the editor, click-through, and close all pins.",
-                    isEnglish: en
-                ))
-            }
         }
         .formStyle(.grouped)
     }
 
-    // MARK: - Color Picker (part of the Capture page)
+    // MARK: - Before Selecting (part of the Hotkeys page): color picker and multi-window keys
 
     private var colorPickerSection: some View {
         Section {
@@ -1354,8 +1443,13 @@ struct PreferencesView: View {
                 swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
                 key: "R"
             )
+            shortcutRow(
+                title: L10n.t("多窗口截图", "Multi-Window Capture", isEnglish: en),
+                subtitle: L10n.t("按住 ⇧ 依次点击窗口", "Hold ⇧ and click each window", isEnglish: en),
+                key: L10n.t("⇧ + 点击", "⇧ + Click", isEnglish: en)
+            )
         } header: {
-            Text(L10n.t("取色（截图时、框选前）", "Color Picker (while capturing, before selecting)", isEnglish: en))
+            Text(L10n.t("框选前", "Before Selecting", isEnglish: en))
         } footer: {
             Text(L10n.t("按 \(captureKey) 后对准像素，按 H、⇧H 或 R 复制颜色并退出。", "Press \(captureKey), point at a pixel, then press H, ⇧H, or R to copy its color and exit.", isEnglish: en))
         }
@@ -1408,13 +1502,38 @@ struct PreferencesView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
-                Toggle(isOn: $store.config.hide_menu_bar_icon) {
+                Toggle(isOn: Binding(
+                    get: { store.config.hide_menu_bar_icon },
+                    set: { hide in
+                        // Hiding takes away the usual way back here, so it is confirmed first.
+                        if hide {
+                            showHideMenuBarIconConfirm = true
+                        } else {
+                            store.config.hide_menu_bar_icon = false
+                        }
+                    }
+                )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("隐藏菜单栏图标", "Hide menu bar icon", isEnglish: en))
                         Text(L10n.t("快捷键照常可用。要回到设置，从访达或聚焦搜索再次打开 myShot。", "Hotkeys keep working. To get back to Settings, open myShot again from Finder or Spotlight.", isEnglish: en))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                }
+                .alert(
+                    L10n.t("隐藏菜单栏图标？", "Hide the Menu Bar Icon?", isEnglish: en),
+                    isPresented: $showHideMenuBarIconConfirm
+                ) {
+                    Button(L10n.t("取消", "Cancel", isEnglish: en), role: .cancel) {}
+                    Button(L10n.t("隐藏", "Hide", isEnglish: en)) {
+                        store.config.hide_menu_bar_icon = true
+                    }
+                } message: {
+                    Text(L10n.t(
+                        "快捷键照常可用，录屏时图标会临时出现。之后要回到设置，请在访达或聚焦搜索中再次打开 myShot。",
+                        "Hotkeys keep working, and the icon shows while recording. To get back to Settings later, open myShot again from Finder or Spotlight.",
+                        isEnglish: en
+                    ))
                 }
                 HStack {
                     Text(L10n.t("欢迎窗口", "Welcome window", isEnglish: en))
@@ -1425,7 +1544,7 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("启动", "Startup", isEnglish: en))
             }
-            .onAppear { refreshLaunchAtLogin() }
+            .onAppear { refreshSystemState() }
 
             Section {
                 Picker(L10n.t("语言", "Language", isEnglish: en), selection: $store.config.language) {
@@ -1440,29 +1559,42 @@ struct PreferencesView: View {
             }
 
             Section {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("录屏权限", "Screen Recording", isEnglish: en))
-                        Text(L10n.t("截图、长截图和录屏都需要", "Needed for capturing and recording", isEnglish: en))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    statusPill(
-                        text: store.hasScreenPermission
-                            ? L10n.t("已授权", "Granted", isEnglish: en)
-                            : L10n.t("未授权", "Not Granted", isEnglish: en),
-                        color: store.hasScreenPermission ? .green : .orange
-                    )
-                    Button(L10n.t("刷新", "Refresh", isEnglish: en)) {
-                        store.refreshPermission()
-                    }
-                    .controlSize(.small)
-                    Button(L10n.t("系统设置", "Settings", isEnglish: en), action: onOpenScreenPermission)
-                        .controlSize(.small)
-                }
+                permissionRow(
+                    title: L10n.t("屏幕录制", "Screen Recording", isEnglish: en),
+                    detail: L10n.t("必需：截图、长截图和录屏", "Required for capturing and recording", isEnglish: en),
+                    state: store.hasScreenPermission ? .granted : .denied,
+                    openSettings: onOpenScreenPermission
+                )
+                permissionRow(
+                    title: L10n.t("辅助功能", "Accessibility", isEnglish: en),
+                    detail: L10n.t("可选：长截图自动滚动、录屏时显示按键", "Optional: Auto-Scroll and keystroke highlights", isEnglish: en),
+                    state: optionalPermissions.accessibility ? .granted : .denied,
+                    openSettings: { openPrivacyPane("Privacy_Accessibility") }
+                )
+                permissionRow(
+                    title: L10n.t("麦克风", "Microphone", isEnglish: en),
+                    detail: L10n.t("可选：录屏时录制麦克风", "Optional: recording with the microphone", isEnglish: en),
+                    state: PermissionState(optionalPermissions.microphone),
+                    request: { requestCaptureAccess(for: .audio) },
+                    openSettings: { openPrivacyPane("Privacy_Microphone") }
+                )
+                permissionRow(
+                    title: L10n.t("摄像头", "Camera", isEnglish: en),
+                    detail: L10n.t("可选：录屏时的摄像头画中画", "Optional: camera picture-in-picture", isEnglish: en),
+                    state: PermissionState(optionalPermissions.camera),
+                    request: { requestCaptureAccess(for: .video) },
+                    openSettings: { openPrivacyPane("Privacy_Camera") }
+                )
             } header: {
                 Text(L10n.t("权限", "Permissions", isEnglish: en))
+            } footer: {
+                if !store.hasScreenPermission {
+                    Text(L10n.t(
+                        "在系统设置中允许屏幕录制后，需要退出并重新打开 myShot 才会生效。",
+                        "After allowing Screen Recording in System Settings, quit and reopen myShot for it to take effect.",
+                        isEnglish: en
+                    ))
+                }
             }
 
             Section {
@@ -1702,6 +1834,58 @@ struct PreferencesView: View {
             .background(color.opacity(0.13), in: Capsule())
     }
 
+    /// One permission: what it is for, whether it is allowed, and the way to allow it.
+    private func permissionRow(
+        title: String,
+        detail: String,
+        state: PermissionState,
+        request: (() -> Void)? = nil,
+        openSettings: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            switch state {
+            case .granted:
+                statusPill(text: L10n.t("已允许", "Allowed", isEnglish: en), color: .green)
+            case .notAsked:
+                statusPill(text: L10n.t("未询问", "Not Asked", isEnglish: en), color: .secondary)
+                Button(L10n.t("允许…", "Allow…", isEnglish: en)) { (request ?? openSettings)() }
+                    .controlSize(.small)
+            case .denied:
+                statusPill(text: L10n.t("未允许", "Not Allowed", isEnglish: en), color: .orange)
+                Button(L10n.t("打开系统设置…", "Open System Settings…", isEnglish: en), action: openSettings)
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    private func openPrivacyPane(_ anchor: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Asks macOS for the microphone or camera; the answer shows in the row at once.
+    private func requestCaptureAccess(for mediaType: AVMediaType) {
+        Task { @MainActor in
+            _ = await AVCaptureDevice.requestAccess(for: mediaType)
+            optionalPermissions = OptionalPermissions.current()
+        }
+    }
+
+    /// Re-reads what may have been changed in System Settings while myShot was in the background.
+    private func refreshSystemState() {
+        store.refreshPermission()
+        optionalPermissions = OptionalPermissions.current()
+        refreshLaunchAtLogin()
+    }
+
     private func sliderRow(
         title: String,
         value: Binding<Double>,
@@ -1900,7 +2084,7 @@ struct PreferencesView: View {
             try store.exportSettings(to: url)
             showNotice(L10n.t("已导出设置", "Settings exported", isEnglish: en))
         } catch {
-            showNotice(L10n.t("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)", isEnglish: en))
+            showNotice(L10n.t("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)", isEnglish: en), isError: true)
         }
     }
 
@@ -1914,7 +2098,7 @@ struct PreferencesView: View {
             try store.importSettings(from: url)
             showNotice(L10n.t("已导入设置", "Settings imported", isEnglish: store.isEnglish))
         } catch {
-            showNotice(L10n.t("无法导入：这不是 myShot 的设置文件", "Couldn’t import: this isn’t a myShot settings file", isEnglish: en))
+            showNotice(L10n.t("无法导入：这不是 myShot 的设置文件", "Couldn’t import: this isn’t a myShot settings file", isEnglish: en), isError: true)
         }
     }
 
@@ -2023,4 +2207,53 @@ private struct HotkeyRecorderField: View {
             onRecordingChange(false)
         }
     }
+}
+
+/// Whether a permission is allowed, refused, or not asked for yet.
+enum PermissionState: Equatable {
+    case granted
+    case denied
+    case notAsked
+
+    init(_ status: AVAuthorizationStatus) {
+        switch status {
+        case .authorized: self = .granted
+        case .notDetermined: self = .notAsked
+        default: self = .denied
+        }
+    }
+}
+
+/// The permissions myShot works without, each needed by one feature.
+struct OptionalPermissions: Equatable {
+    var accessibility: Bool
+    var microphone: AVAuthorizationStatus
+    var camera: AVAuthorizationStatus
+
+    static func current() -> OptionalPermissions {
+        OptionalPermissions(
+            accessibility: AXIsProcessTrusted(),
+            microphone: AVCaptureDevice.authorizationStatus(for: .audio),
+            camera: AVCaptureDevice.authorizationStatus(for: .video)
+        )
+    }
+}
+
+/// What shows after a capture is copied or saved.
+private enum DoneFeedbackStyle: Hashable {
+    case thumbnail
+    case message
+    case nothing
+}
+
+/// Bytes a folder and everything in it take on disk.
+private func allocatedSize(ofDirectory url: URL) -> Int64 {
+    let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+    guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys) else { return 0 }
+    var total: Int64 = 0
+    for case let file as URL in enumerator {
+        guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+        total += Int64(values.totalFileAllocatedSize ?? 0)
+    }
+    return total
 }

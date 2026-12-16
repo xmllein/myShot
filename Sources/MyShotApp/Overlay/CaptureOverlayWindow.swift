@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct CaptureExportPayload {
     let image: CGImage
@@ -17,6 +18,8 @@ enum CaptureOverlayResult {
     case copy(CaptureExportPayload)
     case pin(CaptureExportPayload)
     case save(CaptureExportPayload)
+    /// Save to a file the user chose with ⌘⇧S.
+    case saveAs(CaptureExportPayload, URL)
     case ocr(CGImage)
     case startScrollCapture(CGRect, CGDirectDisplayID, CGFloat)
     case startRecord(CGRect, CGDirectDisplayID, CGFloat)
@@ -176,6 +179,7 @@ enum OverlayShortcutSheet {
         let finishing = Section(title: L10n.t("完成", "Finish"), rows: [
             ("Enter", L10n.t("复制", "Copy")),
             ("Space", L10n.t("保存", "Save")),
+            ("⌘⇧S", L10n.t("另存为", "Save As")),
             ("T", L10n.t("贴图", "Pin")),
             ("S  W", L10n.t("长截图、录屏", "Scroll capture, record")),
             ("O  I", L10n.t("识别文字、自动打码", "Recognize text, redact")),
@@ -425,6 +429,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.detectedBarcodes = []
         toolbarState.isSmartRedacting = false
         toolbarState.showsMoreActions = false
+        toolbarState.showsSizeBar = false
         toolbarState.statusToast = nil
         toolbarState.canUndo = false
         toolbarState.canRedo = false
@@ -468,7 +473,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onCopyBarcode: { [weak self] barcode in
                 guard let self else { return }
                 ClipboardService.copyText(barcode.payload)
-                self.showOverlayToast(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode payload"))
+                self.showOverlayToast(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode payload"), kind: .success)
             },
             onOpenBarcodeURL: { [weak self] url in
                 self?.onFinish(.openBarcodeURL(url))
@@ -478,8 +483,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onOCR: { [weak self] in self?.finishWithAction(.ocr) },
             onPin: { [weak self] in self?.finishWithAction(.pin) },
             onSave: { [weak self] in self?.finishWithAction(.save) },
+            onSaveAs: { [weak self] in self?.finishWithAction(.saveAs) },
             onCancel: { [weak self] in self?.onFinish(.cancel) },
-            onCopy: { [weak self] in self?.finishWithAction(.copy) }
+            onCopy: { [weak self] in self?.finishWithAction(.copy) },
+            onApplyAspectRatio: { [weak self] ratio in self?.applySelectionAspectRatio(ratio) },
+            onApplyPixelSize: { [weak self] width, height in self?.applySelectionPixelSize(width: width, height: height) },
+            onEnterSize: { [weak self] in self?.promptForSelectionSize() }
         )
         let host = NSHostingView(rootView: view)
         host.isHidden = true
@@ -668,7 +677,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Actions & Export
 
-    private enum ExportKind { case copy, pin, save, ocr }
+    private enum ExportKind { case copy, pin, save, saveAs, ocr }
 
     private func triggerScrollCapture() {
         commitActiveTextField()
@@ -692,11 +701,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// instead of ignoring the key or button press.
     private func selectionForScrollOrRecord(tooSmall: String, multiWindow: String) -> CGRect? {
         guard let sel = selection else {
-            if !selectedWindows.isEmpty { showOverlayToast(multiWindow) }
+            if !selectedWindows.isEmpty { showOverlayToast(multiWindow, kind: .warning) }
             return nil
         }
         guard sel.width >= 20, sel.height >= 20 else {
-            showOverlayToast(tooSmall)
+            showOverlayToast(tooSmall, kind: .warning)
             return nil
         }
         return sel
@@ -756,7 +765,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         guard let finalImg = exported else {
             // Keep the overlay and its annotations so the user can try again or pick another action.
-            showOverlayToast(L10n.t("无法生成图片，请重试或调整选区", "Couldn't create the image. Try again or change the selection"))
+            showOverlayToast(L10n.t("无法生成图片，请重试或调整选区", "Couldn't create the image. Try again or change the selection"), kind: .warning)
             return
         }
 
@@ -774,8 +783,123 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         case .copy: onFinish(.copy(payload))
         case .pin: onFinish(.pin(payload))
         case .save: onFinish(.save(payload))
+        case .saveAs:
+            // Cancelling the save panel goes back to the capture, annotations and all.
+            guard let url = chooseSaveAsURL(width: finalImg.width, height: finalImg.height, appName: sourceApp) else {
+                window?.makeKeyAndOrderFront(nil)
+                window?.makeFirstResponder(self)
+                return
+            }
+            onFinish(.saveAs(payload, url))
         case .ocr: onFinish(.ocr(finalImg))
         }
+    }
+
+    /// Asks where to save, in a panel raised above the overlay. The file name follows the
+    /// file name template, and the format is the default one unless another extension is typed.
+    private func chooseSaveAsURL(width: Int, height: Int, appName: String?) -> URL? {
+        let format = config.default_format.effectiveFormat
+        let panel = NSSavePanel()
+        let formats = [format] + ImageFormatModel.selectableCases.filter { $0 != format }
+        panel.allowedContentTypes = formats.compactMap { UTType($0.utTypeIdentifier) }
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.directoryURL = URL(fileURLWithPath: config.save_dir, isDirectory: true)
+        let baseName = FilenameTemplateFormatter.renderBaseName(
+            template: config.filename_template,
+            width: width,
+            height: height,
+            appName: appName,
+            format: format.fileExtension
+        )
+        panel.nameFieldStringValue = "\(baseName).\(format.fileExtension)"
+        panel.level = NSWindow.Level(rawValue: (window?.level ?? .screenSaver).rawValue + 1)
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    }
+
+    // MARK: - Selection Size
+
+    /// The selection with a new size in points, kept centered where it was and inside the screen.
+    private func resizeSelection(to size: CGSize) {
+        guard !editOnlyMode, let sel = selection else { return }
+        // Snapped to the display's pixel grid, so 1279 px stays 1279 px on a Retina screen.
+        let scale = max(1, capture.scaleFactor)
+        func snap(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+        let width = snap(min(max(4, size.width), bounds.width))
+        let height = snap(min(max(4, size.height), bounds.height))
+        let x = snap(max(0, min(sel.midX - width / 2, bounds.width - width)))
+        let y = snap(max(0, min(sel.midY - height / 2, bounds.height - height)))
+        selection = CGRect(x: x, y: y, width: width, height: height)
+        updateToolbarVisibility()
+        scheduleBarcodeDetection()
+        needsDisplay = true
+    }
+
+    /// Keeps the selection's area about the same and gives it `ratio` (width / height), shrunk
+    /// to fit the screen when needed.
+    private func applySelectionAspectRatio(_ ratio: CGFloat) {
+        guard let sel = selection, ratio > 0 else { return }
+        let area = max(16, sel.width * sel.height)
+        var width = (area * ratio).squareRoot()
+        var height = width / ratio
+        let fit = min(1, bounds.width / width, bounds.height / height)
+        width *= fit
+        height *= fit
+        resizeSelection(to: CGSize(width: width, height: height))
+    }
+
+    /// Sizes are given in pixels, as the size label shows them; the canvas works in points.
+    private func applySelectionPixelSize(width: Int, height: Int) {
+        guard width > 0, height > 0 else { return }
+        let scale = max(1, capture.scaleFactor)
+        let size = CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale)
+        if size.width > bounds.width + 0.5 || size.height > bounds.height + 0.5 {
+            let maxW = Int((bounds.width * scale).rounded())
+            let maxH = Int((bounds.height * scale).rounded())
+            showOverlayToast(L10n.t(
+                "超出屏幕，最大 \(maxW)×\(maxH)",
+                "Larger than the screen; at most \(maxW) × \(maxH)"
+            ), kind: .warning)
+        }
+        resizeSelection(to: size)
+    }
+
+    /// A small dialog above the overlay for an exact width and height in pixels.
+    private func promptForSelectionSize() {
+        guard let sel = selection else { return }
+        let scale = max(1, capture.scaleFactor)
+        let alert = NSAlert()
+        alert.messageText = L10n.t("选区尺寸", "Selection Size")
+        alert.informativeText = L10n.t("宽和高，单位为像素。", "Width and height, in pixels.")
+        let widthField = NSTextField(string: "\(Int((sel.width * scale).rounded()))")
+        let heightField = NSTextField(string: "\(Int((sel.height * scale).rounded()))")
+        for field in [widthField, heightField] {
+            field.alignment = .right
+            field.frame.size = NSSize(width: 80, height: 22)
+        }
+        let times = NSTextField(labelWithString: "×")
+        let row = NSStackView(views: [widthField, times, heightField])
+        row.orientation = .horizontal
+        row.spacing = 6
+        row.frame = NSRect(x: 0, y: 0, width: 190, height: 24)
+        alert.accessoryView = row
+        alert.addButton(withTitle: L10n.t("应用", "Apply"))
+        alert.addButton(withTitle: L10n.t("取消", "Cancel"))
+        alert.window.level = NSWindow.Level(rawValue: (window?.level ?? .screenSaver).rawValue + 1)
+        alert.window.initialFirstResponder = widthField
+        let response = alert.runModal()
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(self)
+        guard response == .alertFirstButtonReturn else { return }
+        let width = Int(widthField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 0
+        let height = Int(heightField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 0
+        guard width > 0, height > 0 else {
+            showOverlayToast(L10n.t("请输入大于 0 的整数", "Enter whole numbers above 0"), kind: .warning)
+            return
+        }
+        applySelectionPixelSize(width: width, height: height)
     }
 
     private func pushUndoSnapshot(_ snapshot: [AnnotationItem]? = nil) {
@@ -1143,9 +1267,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             finishWithAction(.save)
             return
         }
-        // Cmd+S -> Save
+        // Cmd+Shift+S -> Save As; Cmd+S -> Save
         if mods.contains(.command) && chars == "s" {
-            finishWithAction(.save)
+            finishWithAction(mods.contains(.shift) ? .saveAs : .save)
             return
         }
         // Cmd+C -> Copy, like Enter
@@ -1328,6 +1452,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         if let host = toolbarHost, !host.isHidden, host.frame.contains(pt) {
             return
         }
+        // The size label above the selection opens the size row: exact size, ratios, common sizes.
+        if !editOnlyMode, let sel = selection, dimensionBadgeRect(for: sel).contains(pt) {
+            toolbarState.showsSizeBar.toggle()
+            toolbarState.showsMoreActions = false
+            return
+        }
         pointerPos = pt
         dragStart = pt
         dragCurrent = pt
@@ -1496,7 +1626,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 showOverlayToast(L10n.t(
                     "已有标注，不会重新框选。撤销全部标注后可重新框选",
                     "Annotations keep this selection. Undo them all to select again"
-                ))
+                ), kind: .warning)
             } else {
                 onSelectionStarted(capture.displayID)
                 dragMode = .creatingSelection
@@ -1841,20 +1971,22 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     self.showOverlayToast(L10n.t(
                         "已本地智能打码 \(newMosaics.count) 处敏感信息（⌘Z 可撤销）",
                         "Auto-redacted \(newMosaics.count) sensitive item(s) locally (⌘Z to undo)"
-                    ))
+                    ), kind: .success)
                 }
             }
         }
     }
 
-    private func showOverlayToast(_ message: String) {
+    private func showOverlayToast(_ message: String, kind: OverlayToastKind = .info) {
         toastDismissWorkItem?.cancel()
+        toolbarState.statusToastKind = kind
         toolbarState.statusToast = message
         let work = DispatchWorkItem { [weak self] in
             self?.toolbarState.statusToast = nil
         }
         toastDismissWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8, execute: work)
+        // A reason something could not be done stays a little longer than a confirmation.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (kind == .warning ? 4.0 : 2.8), execute: work)
     }
 
     // MARK: - Drawing
@@ -2165,23 +2297,46 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.restoreGState()
     }
 
-    private func drawDimensionBadge(sel: CGRect) {
+    private static let dimensionBadgeAttributes: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+        .foregroundColor: NSColor.white
+    ]
+
+    private func dimensionBadgeText(for sel: CGRect) -> String {
         let pw = Int((sel.width * capture.scaleFactor).rounded())
         let ph = Int((sel.height * capture.scaleFactor).rounded())
-        let text = "\(pw) × \(ph)"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let sz = (text as NSString).size(withAttributes: attrs)
-        let pillW = sz.width + 14
+        return "\(pw) × \(ph)"
+    }
+
+    /// Where the size label sits: above the selection, or inside its top edge when there is no room.
+    private func dimensionBadgeRect(for sel: CGRect) -> CGRect {
+        let sz = (dimensionBadgeText(for: sel) as NSString).size(withAttributes: Self.dimensionBadgeAttributes)
+        // Room for the chevron that says the label can be clicked.
+        let pillW = sz.width + 26
         let pillH = sz.height + 6
         let y = sel.minY - pillH - 6 >= 4 ? sel.minY - pillH - 6 : sel.minY + 6
-        let rect = CGRect(x: max(4, sel.minX), y: y, width: pillW, height: pillH)
+        return CGRect(x: max(4, sel.minX), y: y, width: pillW, height: pillH)
+    }
+
+    private func drawDimensionBadge(sel: CGRect) {
+        let text = dimensionBadgeText(for: sel)
+        let rect = dimensionBadgeRect(for: sel)
+        let hovered = pointerPos.map { rect.contains($0) } ?? false
         let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-        NSColor(white: 0.1, alpha: 0.85).setFill()
+        NSColor(white: hovered ? 0.22 : 0.1, alpha: 0.85).setFill()
         path.fill()
-        (text as NSString).draw(at: CGPoint(x: rect.minX + 7, y: rect.minY + 3), withAttributes: attrs)
+        (text as NSString).draw(at: CGPoint(x: rect.minX + 7, y: rect.minY + 3), withAttributes: Self.dimensionBadgeAttributes)
+        // A small chevron: the label opens the size row.
+        let chevronAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 8, weight: .bold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.6)
+        ]
+        let chevron = "▾" as NSString
+        let chevronSize = chevron.size(withAttributes: chevronAttrs)
+        chevron.draw(
+            at: CGPoint(x: rect.maxX - chevronSize.width - 6, y: rect.midY - chevronSize.height / 2),
+            withAttributes: chevronAttrs
+        )
     }
 
     private func drawMagnifierLoupe(ctx: CGContext, pos: CGPoint, showsColorKeys: Bool) {
@@ -2769,6 +2924,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         case .none:
             break
+        }
+
+        // The size label above the selection can be clicked.
+        if !editOnlyMode, let sel = selection, dimensionBadgeRect(for: sel).contains(pt) {
+            NSCursor.pointingHand.set()
+            return
         }
 
         // Show hand cursor over draggable primary toolbar, closed-hand while dragging, arrow on sub-panel

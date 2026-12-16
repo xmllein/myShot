@@ -97,6 +97,7 @@ Change any of them in *Settings → Hotkeys*: click the hotkey, then press a new
 | Annotating | Change width, font size, or mosaic size | Scroll |
 | Annotating | Undo / redo | `⌘ Z` / `⌘ ⇧ Z` |
 | Finishing | Copy / save / pin / cancel | `Enter` / `Space` (or `⌘ S`) / `T` / `Esc` |
+| Finishing | Save As (choose folder, name, and format) | `⌘ ⇧ S` |
 | Finishing | Scrolling capture / record / recognize text | `S` / `W` / `O` |
 
 ### Pinned images

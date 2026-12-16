@@ -142,6 +142,7 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
             case let .copy(payload): onFinish(.copy(restore(payload)))
             case let .pin(payload): onFinish(.pin(restore(payload)))
             case let .save(payload): onFinish(.save(restore(payload)))
+            case let .saveAs(payload, url): onFinish(.saveAs(restore(payload), url))
             default: onFinish(result)
             }
             self?.onClose()
