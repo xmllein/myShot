@@ -624,7 +624,9 @@ final class MyShotAppTests: XCTestCase {
     func testGIFFrameSchedulerUsesRealDelaysAndMergesTooCloseFrames() {
         var scheduler = GIFFrameScheduler(frameBytes: 4, fps: 60, memoryBudgetBytes: 4 * 100)
         XCTAssertEqual(scheduler.maxFrames, 100)
-        XCTAssertEqual(scheduler.nominalDelay, 1.0 / 60.0, accuracy: 0.0001)
+        // 1/60 s is below the 0.02 s GIF minimum, so the nominal (last-frame) delay is clamped to it.
+        XCTAssertEqual(scheduler.nominalDelay, GIFFrameScheduler.minFrameDelay, accuracy: 0.0001)
+        XCTAssertEqual(GIFFrameScheduler(frameBytes: 4, fps: 15).nominalDelay, 1.0 / 15.0, accuracy: 0.0001)
 
         XCTAssertEqual(scheduler.offer(frameTime: 10.0), .hold)
         // 1/60 s later is under the 0.02 s GIF minimum: merged into the held frame.
