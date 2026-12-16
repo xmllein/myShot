@@ -29,6 +29,31 @@ struct FfiRgbaColor: Codable, Equatable {
     static let blue = FfiRgbaColor(r: 59, g: 130, b: 246, a: 255)
     static let purple = FfiRgbaColor(r: 168, g: 85, b: 247, a: 255)
     static let white = FfiRgbaColor(r: 255, g: 255, b: 255, a: 255)
+    static let gray = FfiRgbaColor(r: 107, g: 114, b: 128, a: 255)
+    static let black = FfiRgbaColor(r: 17, g: 17, b: 17, a: 255)
+
+    /// Annotation palette, in toolbar order (two rows of five).
+    static let annotationPalette: [FfiRgbaColor] = [
+        .red, .orange, .yellow, .green, .cyan,
+        .blue, .purple, .black, .gray, .white
+    ]
+
+    /// Short name for tooltips and VoiceOver; nil for colors outside the palette.
+    var paletteName: String? {
+        switch self {
+        case .red: return L10n.t("红色", "Red")
+        case .orange: return L10n.t("橙色", "Orange")
+        case .yellow: return L10n.t("黄色", "Yellow")
+        case .green: return L10n.t("绿色", "Green")
+        case .cyan: return L10n.t("青色", "Cyan")
+        case .blue: return L10n.t("蓝色", "Blue")
+        case .purple: return L10n.t("紫色", "Purple")
+        case .black: return L10n.t("黑色", "Black")
+        case .gray: return L10n.t("灰色", "Gray")
+        case .white: return L10n.t("白色", "White")
+        default: return nil
+        }
+    }
 
     var nsColor: NSColor {
         NSColor(

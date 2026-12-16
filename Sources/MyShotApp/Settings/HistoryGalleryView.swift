@@ -12,12 +12,36 @@ struct HistoryGalleryView: View {
     @State private var searchText: String = ""
     @State private var selectedFilter: HistoryFilter = .all
     @State private var showClearConfirm: Bool = false
+    /// Selected entries; click selects one, ⌘-click toggles, ⇧-click selects a range.
+    @State private var selection: Set<UUID> = []
+    /// The entry arrow keys and ⇧-click ranges start from.
+    @State private var anchorID: UUID?
+    @State private var gridWidth: CGFloat = 0
+    @State private var scrollTarget: UUID?
+    /// Changes with every delete, restarting the countdown after which it can no longer be undone.
+    @State private var deleteToken = UUID()
+
+    private static let gridMinimum: CGFloat = 220
+    private static let gridSpacing: CGFloat = 14
+    private static let gridPadding: CGFloat = 18
+    private static let undoWindowNanoseconds: UInt64 = 8_000_000_000
 
     private var isEnglish: Bool { configStore.isEnglish }
     private var isHistoryEnabled: Bool { configStore.config.history_enabled }
 
     private var filtered: [ScreenshotHistoryItem] {
         historyStore.filteredItems(query: searchText, filter: selectedFilter)
+    }
+
+    /// Selected entries that are visible under the current search and filter, in display order.
+    private var selectedVisible: [ScreenshotHistoryItem] {
+        filtered.filter { selection.contains($0.id) }
+    }
+
+    /// Columns the adaptive grid lays out at the current width, for ↑ / ↓.
+    private var columnCount: Int {
+        let available = gridWidth - Self.gridPadding * 2
+        return max(1, Int((available + Self.gridSpacing) / (Self.gridMinimum + Self.gridSpacing)))
     }
 
     var body: some View {
@@ -109,27 +133,55 @@ struct HistoryGalleryView: View {
             if filtered.isEmpty {
                 emptyState
             } else {
-                ScrollView {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 220, maximum: 280), spacing: 14)],
-                        spacing: 14
-                    ) {
-                        ForEach(filtered) { item in
-                            HistoryItemCard(
-                                item: item,
-                                thumbnail: historyStore.thumbnail(for: item),
-                                isEnglish: isEnglish,
-                                onCopy: { onCopy(item) },
-                                onReEdit: { onReEdit(item) },
-                                onRePin: { onRePin(item) },
-                                onSaveOrReveal: { onSaveOrReveal(item) },
-                                onDelete: { historyStore.delete(id: item.id) }
-                            )
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: Self.gridMinimum, maximum: 280), spacing: Self.gridSpacing)],
+                            spacing: Self.gridSpacing
+                        ) {
+                            ForEach(filtered) { item in
+                                HistoryItemCard(
+                                    item: item,
+                                    thumbnail: historyStore.thumbnail(for: item),
+                                    imageURL: historyStore.imageURL(for: item),
+                                    isSelected: selection.contains(item.id),
+                                    isEnglish: isEnglish,
+                                    onSelect: { select(item) },
+                                    onOpen: {
+                                        selection = [item.id]
+                                        anchorID = item.id
+                                        onReEdit(item)
+                                    },
+                                    onCopy: { onCopy(item) },
+                                    onReEdit: { onReEdit(item) },
+                                    onRePin: { onRePin(item) },
+                                    onSaveOrReveal: { onSaveOrReveal(item) },
+                                    onDelete: { deleteItems([item.id]) }
+                                )
+                                .id(item.id)
+                            }
+                        }
+                        .padding(Self.gridPadding)
+                    }
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear
+                                .onAppear { gridWidth = geo.size.width }
+                                .onChange(of: geo.size.width) { gridWidth = $0 }
+                        }
+                    )
+                    .onChange(of: scrollTarget) { target in
+                        guard let target else { return }
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            proxy.scrollTo(target)
                         }
                     }
-                    .padding(18)
                 }
-                .background(Color(nsColor: .windowBackgroundColor))
+            }
+
+            if historyStore.undoableDeleteCount > 0 {
+                undoBanner
             }
 
             Divider()
@@ -174,6 +226,16 @@ struct HistoryGalleryView: View {
             .padding(.vertical, 9)
             .background(.bar)
         }
+        .background(WindowKeyMonitor { handleKey($0) })
+        .task(id: deleteToken) {
+            // A delete can be undone for a few seconds; after that its files are removed.
+            try? await Task.sleep(nanoseconds: Self.undoWindowNanoseconds)
+            guard !Task.isCancelled else { return }
+            historyStore.finalizePendingDeletion()
+        }
+        .onDisappear {
+            historyStore.finalizePendingDeletion()
+        }
         .alert(
             L10n.t("清空所有截图历史？", "Clear All Screenshot History?", isEnglish: isEnglish),
             isPresented: $showClearConfirm
@@ -189,6 +251,163 @@ struct HistoryGalleryView: View {
                 isEnglish: isEnglish
             ))
         }
+    }
+
+    private var undoBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "trash")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Text(L10n.t(
+                "已删除 \(historyStore.undoableDeleteCount) 张截图",
+                historyStore.undoableDeleteCount == 1 ? "Deleted 1 screenshot" : "Deleted \(historyStore.undoableDeleteCount) screenshots",
+                isEnglish: isEnglish
+            ))
+            .font(.system(size: 11.5))
+            Spacer()
+            Button(L10n.t("撤销", "Undo", isEnglish: isEnglish)) {
+                undoDelete()
+            }
+            .controlSize(.small)
+            .help("⌘Z")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 7)
+        .background(Color.accentColor.opacity(0.10))
+    }
+
+    // MARK: - Selection & keyboard
+
+    private func select(_ item: ScreenshotHistoryItem) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) {
+            if selection.contains(item.id) {
+                selection.remove(item.id)
+            } else {
+                selection.insert(item.id)
+            }
+            anchorID = item.id
+        } else if flags.contains(.shift),
+                  let anchorID,
+                  let from = filtered.firstIndex(where: { $0.id == anchorID }),
+                  let to = filtered.firstIndex(where: { $0.id == item.id }) {
+            selection = Set(filtered[min(from, to)...max(from, to)].map(\.id))
+        } else {
+            selection = [item.id]
+            anchorID = item.id
+        }
+        HistoryQuickLook.shared.updateIfVisible(urls: [historyStore.imageURL(for: item)])
+    }
+
+    private func deleteItems(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        // Keep the keyboard position: move to the entry after the deleted ones.
+        let order = filtered
+        let lastIndex = order.lastIndex(where: { ids.contains($0.id) })
+        historyStore.delete(ids: ids)
+        selection.subtract(ids)
+        if let lastIndex {
+            let remaining = order.suffix(from: lastIndex + 1).first { !ids.contains($0.id) }
+                ?? order.prefix(upTo: lastIndex).last { !ids.contains($0.id) }
+            if selection.isEmpty, let next = remaining {
+                selection = [next.id]
+                anchorID = next.id
+            }
+        }
+        deleteToken = UUID()
+    }
+
+    private func undoDelete() {
+        let restored = historyStore.undoDelete()
+        guard restored > 0 else {
+            NSSound.beep()
+            return
+        }
+        deleteToken = UUID()
+    }
+
+    /// Finder-style keys: Space previews, Return edits, ⌫ deletes (⌘Z undoes), arrows move, ⌘A / ⌘C.
+    private func handleKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let command = flags.contains(.command)
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+        if command {
+            switch key {
+            case "z" where !flags.contains(.shift):
+                guard historyStore.undoableDeleteCount > 0 else { return false }
+                undoDelete()
+                return true
+            case "a":
+                selection = Set(filtered.map(\.id))
+                return true
+            case "c":
+                guard selectedVisible.count == 1, let item = selectedVisible.first else { return false }
+                onCopy(item)
+                return true
+            default:
+                break
+            }
+            // ⌘⌫ deletes, as in Finder.
+            if event.keyCode == 51 {
+                deleteItems(Set(selectedVisible.map(\.id)))
+                return true
+            }
+            return false
+        }
+
+        switch event.keyCode {
+        case 49: // Space
+            let items = selectedVisible.isEmpty ? Array(filtered.prefix(1)) : selectedVisible
+            let start = items.firstIndex { $0.id == anchorID } ?? 0
+            HistoryQuickLook.shared.toggle(urls: items.map { historyStore.imageURL(for: $0) }, startingAt: start)
+            return true
+        case 36, 76: // Return, Enter
+            guard selectedVisible.count == 1, let item = selectedVisible.first else { return false }
+            onReEdit(item)
+            return true
+        case 51, 117: // Delete, Forward Delete
+            let ids = Set(selectedVisible.map(\.id))
+            guard !ids.isEmpty else { return false }
+            deleteItems(ids)
+            return true
+        case 53: // Esc
+            guard !selection.isEmpty else { return false }
+            selection = []
+            return true
+        case 123, 124, 125, 126: // ← → ↓ ↑
+            moveSelection(keyCode: event.keyCode, extend: flags.contains(.shift))
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func moveSelection(keyCode: UInt16, extend: Bool) {
+        let items = filtered
+        guard !items.isEmpty else { return }
+        let current = anchorID.flatMap { id in items.firstIndex { $0.id == id } }
+        let next: Int
+        if let current {
+            switch keyCode {
+            case 123: next = current - 1
+            case 124: next = current + 1
+            case 125: next = current + columnCount
+            default: next = current - columnCount
+            }
+        } else {
+            next = 0
+        }
+        let clamped = max(0, min(items.count - 1, next))
+        let item = items[clamped]
+        if extend {
+            selection.insert(item.id)
+        } else {
+            selection = [item.id]
+        }
+        anchorID = item.id
+        scrollTarget = item.id
+        HistoryQuickLook.shared.updateIfVisible(urls: [historyStore.imageURL(for: item)])
     }
 
     private var emptyState: some View {
@@ -216,7 +435,11 @@ struct HistoryGalleryView: View {
 private struct HistoryItemCard: View {
     let item: ScreenshotHistoryItem
     let thumbnail: NSImage?
+    let imageURL: URL
+    let isSelected: Bool
     let isEnglish: Bool
+    let onSelect: () -> Void
+    let onOpen: () -> Void
     let onCopy: () -> Void
     let onReEdit: () -> Void
     let onRePin: () -> Void
@@ -224,6 +447,11 @@ private struct HistoryItemCard: View {
     let onDelete: () -> Void
 
     @State private var isHovered = false
+
+    private var borderColor: Color {
+        if isSelected { return .accentColor }
+        return isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08)
+    }
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -251,6 +479,15 @@ private struct HistoryItemCard: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .onDrag {
+                        // Drop into Finder, Mail, chat apps, and so on as a PNG file.
+                        NSItemProvider(contentsOf: imageURL) ?? NSItemProvider()
+                    }
+                    .help(L10n.t(
+                        "双击编辑，按空格预览，可直接拖到其他应用",
+                        "Double-click to edit, press Space to preview, or drag into another app",
+                        isEnglish: isEnglish
+                    ))
 
                 HStack(spacing: 4) {
                     Text(item.dimensionText)
@@ -333,9 +570,14 @@ private struct HistoryItemCard: View {
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 1)
+                .stroke(borderColor, lineWidth: isSelected ? 2 : 1)
         )
         .shadow(color: .black.opacity(isHovered ? 0.10 : 0.04), radius: isHovered ? 8 : 3, y: 2)
+        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .onTapGesture(count: 2, perform: onOpen)
+        .onTapGesture(perform: onSelect)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

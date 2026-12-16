@@ -130,7 +130,9 @@ struct OCRResultView: View {
                     Label(L10n.t("复制全部", "Copy All"), systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
+                // ⌘↩ rather than ↩: Return must insert a line break while editing the text.
+                .keyboardShortcut(.return, modifiers: .command)
+                .help(L10n.t("复制全部 (⌘↩)", "Copy All (⌘↩)"))
                 .disabled(state.isLoading || state.text.isEmpty)
             }
             .padding(.horizontal, 16)
@@ -141,13 +143,15 @@ struct OCRResultView: View {
     }
 }
 
-final class OCRResultWindowController {
+final class OCRResultWindowController: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let state: OCRResultState
+    private let onClose: () -> Void
 
     init(cgImage: CGImage, onClose: @escaping () -> Void) {
         let state = OCRResultState(isLoading: true)
         self.state = state
+        self.onClose = onClose
 
         let screen = ScreenCaptureService.screenUnderCursor()
         let sf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
@@ -166,6 +170,9 @@ final class OCRResultWindowController {
         win.level = .floating
         win.isReleasedWhenClosed = false
         self.window = win
+        super.init()
+        // The title-bar close button and ⌘W end the session like the Close button does.
+        win.delegate = self
 
         let view = OCRResultView(state: state) { [weak win] in
             win?.orderOut(nil)
@@ -179,6 +186,13 @@ final class OCRResultWindowController {
             let text = await OCRService.recognizeText(in: cgImage)
             state.finish(with: text)
         }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // Deferred: the owner drops this controller (and with it the window) in `onClose`,
+        // which must not happen while the window is still closing.
+        let onClose = self.onClose
+        DispatchQueue.main.async { onClose() }
     }
 
     func close() {

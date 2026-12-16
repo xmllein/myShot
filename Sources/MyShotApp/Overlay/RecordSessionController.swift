@@ -376,6 +376,15 @@ final class RecordSessionController {
 
     private var timer: Timer?
     private var stopRequested = false
+    /// Set by `cancel()`, so a recorder start that is still in flight is stopped and discarded.
+    private var cancelRequested = false
+    /// Wall-clock bookkeeping for the elapsed time, so pauses and timer drift do not skew it.
+    private var recordingStartedAt: Date?
+    private var pausedSince: Date?
+    private var pausedDuration: TimeInterval = 0
+
+    /// Elapsed recording seconds while recording (for the menu bar), nil once it ends.
+    var onElapsedChange: ((Int?) -> Void)?
     private var keyMonitor: Any?
 
     var isCurrentlyRecording: Bool { state.isRecording }
@@ -616,25 +625,36 @@ final class RecordSessionController {
 
             do {
                 _ = try await self.recorder.start(options: opts)
+                if self.cancelRequested {
+                    // Cancelled while the recorder was starting: discard what it began writing.
+                    if let url = await self.recorder.stop() {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                    return
+                }
                 self.state.errorMessage = nil
                 self.state.isRecording = true
                 self.state.isPaused = false
                 self.state.elapsedSeconds = 0
+                self.recordingStartedAt = Date()
+                self.pausedSince = nil
+                self.pausedDuration = 0
+                self.onElapsedChange?(0)
                 self.borderView.isRecording = true
 
                 // Show compact active recording pill after SwiftUI updates fittingSize
                 self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
 
-                self.timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                self.timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                     Task { @MainActor [weak self] in
-                        guard let self, !self.state.isPaused else { return }
-                        self.state.elapsedSeconds += 1
+                        self?.updateElapsed()
                     }
                 }
             } catch {
                 self.inputHighlightController?.close()
                 self.inputHighlightController = nil
+                guard !self.cancelRequested else { return }
                 self.state.errorMessage = L10n.t("启动录屏失败：\(error.localizedDescription)", "Failed to start recording: \(error.localizedDescription)")
                 self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
@@ -646,11 +666,29 @@ final class RecordSessionController {
         state.isPaused.toggle()
         recorder.setPaused(state.isPaused)
         inputHighlightController?.isPaused = state.isPaused
+        if state.isPaused {
+            pausedSince = Date()
+        } else if let since = pausedSince {
+            pausedDuration += Date().timeIntervalSince(since)
+            pausedSince = nil
+        }
+        updateElapsed()
+    }
+
+    private func updateElapsed() {
+        guard let start = recordingStartedAt else { return }
+        let now = Date()
+        let paused = pausedDuration + (pausedSince.map { now.timeIntervalSince($0) } ?? 0)
+        let seconds = max(0, Int(now.timeIntervalSince(start) - paused))
+        if seconds != state.elapsedSeconds {
+            state.elapsedSeconds = seconds
+            onElapsedChange?(seconds)
+        }
     }
 
     func stopAndSave() {
         // The GIF frame limit can trigger this while the user also clicks Stop; save only once.
-        guard !stopRequested else { return }
+        guard !stopRequested, !cancelRequested else { return }
         stopRequested = true
         timer?.invalidate()
         timer = nil
@@ -662,11 +700,16 @@ final class RecordSessionController {
     }
 
     func cancel() {
+        guard !cancelRequested, !stopRequested else { return }
+        cancelRequested = true
         timer?.invalidate()
         timer = nil
         if state.isRecording {
             Task { @MainActor in
-                _ = await recorder.stop()
+                // A cancelled recording must not leave a file behind in the save folder.
+                if let url = await recorder.stop() {
+                    try? FileManager.default.removeItem(at: url)
+                }
                 teardown()
                 onFinished(nil)
             }
@@ -677,6 +720,8 @@ final class RecordSessionController {
     }
 
     private func teardown() {
+        recordingStartedAt = nil
+        onElapsedChange?(nil)
         countdownHUD?.cancel()
         countdownHUD = nil
         cameraPipInitTask?.cancel()

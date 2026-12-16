@@ -4,6 +4,35 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum PinGeometry {
+    /// Shorter side a pin can be zoomed down to, unless it starts out smaller than that.
+    static let minimumShortSide: CGFloat = 24
+
+    /// Window size for an image shown at `scale` points per pixel. Both sides scale together,
+    /// so thin images are never stretched and annotations stay aligned with the pixels.
+    static func size(imageWidth: Int, imageHeight: Int, scale: CGFloat) -> NSSize {
+        NSSize(width: max(1, CGFloat(imageWidth) * scale), height: max(1, CGFloat(imageHeight) * scale))
+    }
+
+    /// Smallest zoom-out scale: a quarter of the base scale, but not so small that the shorter
+    /// side drops under `minimumShortSide`, and never above the base scale itself.
+    static func minimumScale(imageWidth: Int, imageHeight: Int, baseScale: CGFloat) -> CGFloat {
+        let shorter = CGFloat(max(1, min(imageWidth, imageHeight)))
+        return min(baseScale, max(baseScale * 0.25, minimumShortSide / shorter))
+    }
+
+    /// Frame for a new pin: centered on `anchor` (the captured area, in global AppKit coordinates)
+    /// when there is one, else on the visible frame, and kept inside the visible frame.
+    static func initialFrame(size: NSSize, anchor: NSRect?, visibleFrame vf: NSRect) -> NSRect {
+        let center = anchor.map { NSPoint(x: $0.midX, y: $0.midY) } ?? NSPoint(x: vf.midX, y: vf.midY)
+        var x = center.x - size.width * 0.5
+        var y = center.y - size.height * 0.5
+        x = size.width >= vf.width ? vf.minX : min(max(x, vf.minX), vf.maxX - size.width)
+        y = size.height >= vf.height ? vf.maxY - size.height : min(max(y, vf.minY), vf.maxY - size.height)
+        return NSRect(origin: NSPoint(x: x, y: y), size: size)
+    }
+}
+
 final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
@@ -17,6 +46,14 @@ private final class PinAccessoryPanel: NSPanel {
             return
         }
         super.keyDown(with: event)
+    }
+
+    /// Lets the pin's own ⌘C / ⌘S / ⌘Z win over the app's Edit menu.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command), onForwardKeyDown?(event) == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }
 
@@ -148,7 +185,7 @@ struct PinAccessoryBarView: View {
         (.text, "textformat", L10n.t("文字", "Text"))
     ]
 
-    private let colors: [FfiRgbaColor] = [.red, .orange, .yellow, .green, .cyan, .blue, .white]
+    private let colors: [FfiRgbaColor] = [.red, .orange, .yellow, .green, .cyan, .blue, .black, .white]
 
     var body: some View {
         VStack(spacing: 5) {
@@ -382,16 +419,24 @@ struct PinAccessoryBarView: View {
 
 // MARK: - Pin Interactive Content View (Drawing + UI Pixel Compare)
 
-final class PinContentView: NSView, NSTextFieldDelegate {
+final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    /// Set by an ⌥-click: the next drag carries the image out (into Finder, Mail, a chat…) instead of moving the pin.
+    private var imageDragStartEvent: NSEvent?
 
     let cgImage: CGImage
     let baseScale: CGFloat
     var currentScale: CGFloat
     let state: PinControlState
     let onClose: () -> Void
-    let onResize: (NSSize) -> Void
+    /// New window size; the Bool asks to keep the point under the cursor in place (wheel zoom).
+    let onResize: (NSSize, Bool) -> Void
+    /// Saves the composited image to the configured folder; when nil, Save asks where to save.
+    var onSaveImage: ((CGImage) -> Void)?
+    /// Called after the composited image was copied, to confirm it on screen.
+    var onCopied: (() -> Void)?
     let onNudge: (CGFloat, CGFloat) -> Void
     let onSyncAccessoryBar: () -> Void
 
@@ -431,7 +476,7 @@ final class PinContentView: NSView, NSTextFieldDelegate {
         baseScale: CGFloat,
         state: PinControlState,
         onClose: @escaping () -> Void,
-        onResize: @escaping (NSSize) -> Void,
+        onResize: @escaping (NSSize, Bool) -> Void,
         onNudge: @escaping (CGFloat, CGFloat) -> Void,
         onSyncAccessoryBar: @escaping () -> Void
     ) {
@@ -570,7 +615,9 @@ final class PinContentView: NSView, NSTextFieldDelegate {
         let fit = host.fittingSize
         let x = (bounds.width - fit.width) * 0.5
         host.frame = CGRect(x: x, y: 8, width: fit.width, height: fit.height)
-        host.isHidden = bounds.width < 92
+        // Thin pins are no longer stretched to 80pt, so hide the bar when it would not fit;
+        // the right-click menu offers the same actions.
+        host.isHidden = bounds.width < 92 || bounds.height < fit.height + 16
     }
 
     override func updateTrackingAreas() {
@@ -937,10 +984,19 @@ final class PinContentView: NSView, NSTextFieldDelegate {
             onClose()
             return
         }
+        if event.modifierFlags.contains(.option) {
+            imageDragStartEvent = event
+            return
+        }
         window?.performDrag(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let start = imageDragStartEvent {
+            imageDragStartEvent = nil
+            beginImageDrag(with: start)
+            return
+        }
         guard state.isAnnotating, isDrawing else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let logical = viewToLogical(pt)
@@ -952,6 +1008,7 @@ final class PinContentView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        imageDragStartEvent = nil
         guard state.isAnnotating, isDrawing else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let logical = viewToLogical(pt)
@@ -1024,6 +1081,10 @@ final class PinContentView: NSView, NSTextFieldDelegate {
         saveItem.target = self
         menu.addItem(saveItem)
 
+        let saveAsItem = NSMenuItem(title: L10n.t("另存为…", "Save As…"), action: #selector(saveImageAs), keyEquivalent: "")
+        saveAsItem.target = self
+        menu.addItem(saveAsItem)
+
         menu.addItem(.separator())
 
         let closeItem = NSMenuItem(title: L10n.t("关闭贴图 (双击 / Esc)", "Close Pin (Double-Click / Esc)"), action: #selector(closePin), keyEquivalent: "")
@@ -1041,6 +1102,18 @@ final class PinContentView: NSView, NSTextFieldDelegate {
         if !handleShortcutKeyDown(event) {
             super.keyDown(with: event)
         }
+    }
+
+    /// Lets the pin's own ⌘C / ⌘S / ⌘Z win over the app's Edit menu. While a text annotation is
+    /// being typed, `handleShortcutKeyDown` declines and the Edit menu serves the field editor.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let responder = window?.firstResponder
+        if event.modifierFlags.contains(.command),
+           responder === self || responder === window,
+           handleShortcutKeyDown(event) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     @discardableResult
@@ -1102,15 +1175,12 @@ final class PinContentView: NSView, NSTextFieldDelegate {
             window?.alphaValue = CGFloat(next)
         } else {
             let factor = max(0.85, min(1.15, 1.0 + dy * 0.004))
-            let nextScale = max(baseScale * 0.25, min(baseScale * 4.0, currentScale * factor))
+            let minScale = PinGeometry.minimumScale(imageWidth: cgImage.width, imageHeight: cgImage.height, baseScale: baseScale)
+            let nextScale = max(minScale, min(baseScale * 4.0, currentScale * factor))
             if abs(nextScale - currentScale) > 1e-4 {
                 currentScale = nextScale
                 state.zoomPercent = Int(((currentScale / baseScale) * 100.0).rounded())
-                let newSize = NSSize(
-                    width: max(80, CGFloat(cgImage.width) * currentScale),
-                    height: max(80, CGFloat(cgImage.height) * currentScale)
-                )
-                onResize(newSize)
+                onResize(PinGeometry.size(imageWidth: cgImage.width, imageHeight: cgImage.height, scale: currentScale), true)
             }
         }
     }
@@ -1141,19 +1211,25 @@ final class PinContentView: NSView, NSTextFieldDelegate {
     @objc private func resetSize() {
         currentScale = baseScale
         state.zoomPercent = 100
-        let newSize = NSSize(
-            width: max(80, CGFloat(cgImage.width) * baseScale),
-            height: max(80, CGFloat(cgImage.height) * baseScale)
-        )
-        onResize(newSize)
+        onResize(PinGeometry.size(imageWidth: cgImage.width, imageHeight: cgImage.height, scale: baseScale), false)
     }
 
     @objc func copyImage() {
         let finalImg = renderCompositedImage()
         ClipboardService.copyImage(finalImg, scaleFactor: 1.0 / baseScale)
+        onCopied?()
     }
 
+    /// Saves like any other capture: configured folder, format and file name, no dialog.
     @objc func saveImage() {
+        guard let onSaveImage else {
+            saveImageAs()
+            return
+        }
+        onSaveImage(renderCompositedImage())
+    }
+
+    @objc func saveImageAs() {
         let finalImg = renderCompositedImage()
         NSApp.activate(ignoringOtherApps: true)
         let savePanel = NSSavePanel()
@@ -1173,6 +1249,30 @@ final class PinContentView: NSView, NSTextFieldDelegate {
     @objc private func closePin() {
         onClose()
     }
+
+    // MARK: - Dragging the image out
+
+    /// Writes the pin (with its annotations) to a temporary PNG and drags that file, which every app accepts.
+    private func beginImageDrag(with event: NSEvent) {
+        let image = renderCompositedImage()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("myShot-drag", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let url = dir.appendingPathComponent("myShot_Pin_\(formatter.string(from: Date())).png")
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { return }
+
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        let preview = NSImage(cgImage: image, size: bounds.size)
+        item.setDraggingFrame(bounds, contents: preview)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
 }
 
 // MARK: - Pin Window Controller
@@ -1184,7 +1284,21 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     private let state: PinControlState
     private var contentView: PinContentView!
 
-    init(cgImage: CGImage, targetDisplayID: CGDirectDisplayID? = nil, defaultOpacity: Float, onClose: @escaping (UUID) -> Void) {
+    /// - Parameters:
+    ///   - anchorRectTopLeft: the captured area on `targetDisplayID`, in that display's top-left
+    ///     coordinates. The pin opens centered on it, right where the content was; without it
+    ///     (clipboard, history) the pin opens in the middle of the screen.
+    ///   - onSave: saves the composited image the way captures are saved; nil asks where to save.
+    ///   - onCopied: confirms a copy on screen.
+    init(
+        cgImage: CGImage,
+        targetDisplayID: CGDirectDisplayID? = nil,
+        anchorRectTopLeft: CGRect? = nil,
+        defaultOpacity: Float,
+        onSave: ((CGImage) -> Void)? = nil,
+        onCopied: (() -> Void)? = nil,
+        onClose: @escaping (UUID) -> Void
+    ) {
         let screen: NSScreen?
         if let targetID = targetDisplayID {
             screen = NSScreen.screens.first(where: { ScreenCaptureService.displayID(for: $0) == targetID })
@@ -1194,19 +1308,18 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         }
         let scale = screen?.backingScaleFactor ?? 2.0
         let baseScale = 1.0 / scale
-        let logicalSize = NSSize(
-            width: max(80, CGFloat(cgImage.width) * baseScale),
-            height: max(80, CGFloat(cgImage.height) * baseScale)
-        )
+        let logicalSize = PinGeometry.size(imageWidth: cgImage.width, imageHeight: cgImage.height, scale: baseScale)
 
-        let screenFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
-        let origin = NSPoint(
-            x: screenFrame.midX - logicalSize.width * 0.5,
-            y: screenFrame.midY - logicalSize.height * 0.5
-        )
+        let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
+        let anchor: NSRect? = {
+            guard let rect = anchorRectTopLeft, targetDisplayID != nil, let frame = screen?.frame else { return nil }
+            return NSRect(x: frame.minX + rect.minX, y: frame.maxY - rect.maxY, width: rect.width, height: rect.height)
+        }()
+        let initialFrame = PinGeometry.initialFrame(size: logicalSize, anchor: anchor, visibleFrame: visibleFrame)
+        let origin = initialFrame.origin
 
         let panel = PinPanel(
-            contentRect: NSRect(origin: origin, size: logicalSize),
+            contentRect: initialFrame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -1249,13 +1362,18 @@ final class PinWindowController: NSObject, NSWindowDelegate {
                 self?.close()
                 onClose(pinID)
             },
-            onResize: { [weak self] newSize in
+            onResize: { [weak self] newSize, anchorAtCursor in
                 guard let self else { return }
                 self.state.isCompactWidth = newSize.width < 230
                 let old = self.panel.frame
+                // Keep the pixel under the cursor in place while zooming with the wheel.
+                let mouse = NSEvent.mouseLocation
+                let fx = anchorAtCursor && old.contains(mouse) ? (mouse.x - old.minX) / max(1, old.width) : 0.5
+                let fy = anchorAtCursor && old.contains(mouse) ? (mouse.y - old.minY) / max(1, old.height) : 0.5
+                let pivot = NSPoint(x: old.minX + old.width * fx, y: old.minY + old.height * fy)
                 let nextOrigin = NSPoint(
-                    x: old.midX - newSize.width * 0.5,
-                    y: old.midY - newSize.height * 0.5
+                    x: pivot.x - newSize.width * fx,
+                    y: pivot.y - newSize.height * fy
                 )
                 self.panel.setFrame(NSRect(origin: nextOrigin, size: newSize), display: true)
                 self.syncAccessoryBar()
@@ -1272,6 +1390,8 @@ final class PinWindowController: NSObject, NSWindowDelegate {
                 self?.syncAccessoryBar()
             }
         )
+        cView.onSaveImage = onSave
+        cView.onCopied = onCopied
         self.contentView = cView
         panel.contentView = cView
 

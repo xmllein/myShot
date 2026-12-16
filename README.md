@@ -70,6 +70,8 @@ Requires **macOS 13** or later (macOS 14+ recommended).
 
 ### Global hotkeys
 
+Change any of them in *Preferences → Capture*: click the hotkey, then press a new combination.
+
 | Action | Shortcut |
 | :--- | :--- |
 | Capture | `⌥ A` |
@@ -106,7 +108,18 @@ Requires **macOS 13** or later (macOS 14+ recommended).
 | Compare overlay / grid | `C` / `G` |
 | Move by 1px / 10px | Arrow keys / `⇧ + Arrow keys` |
 | Reset size / copy | Right-click |
+| Drag the image into another app | `⌥ + Drag` |
 | Close | Double-click or `Esc` |
+
+### History
+
+| Action | Control |
+| :--- | :--- |
+| Preview | `Space` (Quick Look) |
+| Edit again | Double-click or `Enter` |
+| Select | Click, `⌘ + Click`, `⇧ + Click`, arrow keys, `⌘ A` |
+| Delete / undo | `⌫` / `⌘ Z` (for a few seconds) |
+| Use in another app | Drag the thumbnail |
 
 ---
 
@@ -117,7 +130,7 @@ myShot is **offline by default**:
 - **No account, no telemetry, no analytics.**
 - **Everything runs on your Mac**: capture, recording, OCR, QR and barcode reading, and auto-redaction use on-device Apple frameworks.
 - **One optional network request**: the update check. It is off by default, connects to GitHub only when you turn it on or click *Check Now*, and sends only the app version.
-- **History stays on your Mac** in `~/Library/Application Support/io.myshot.myShot/`. Redacted captures are stored without the original. Clear it anytime in *Preferences → History*.
+- **History stays on your Mac** in `~/Library/Application Support/io.myshot.myShot/`. Redacted captures are stored without the original. Clear it anytime in the History window.
 - **The clipboard is read only when you ask** (pinning or framing from the clipboard). myShot never watches it in the background.
 - **Microphone and camera** are used only while recording with those options on, and the recording bar shows when they are active.
 

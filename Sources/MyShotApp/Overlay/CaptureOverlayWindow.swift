@@ -65,6 +65,7 @@ final class CaptureOverlayController {
         initialAnnotations: [AnnotationItem] = [],
         ocrMode: Bool = false,
         recordMode: Bool = false,
+        scrollMode: Bool = false,
         beautifyMode: Bool = false,
         editOnlyMode: Bool = false,
         onSelectionStarted: @escaping (CGDirectDisplayID) -> Void,
@@ -97,6 +98,7 @@ final class CaptureOverlayController {
             initialAnnotations: initialAnnotations,
             ocrMode: ocrMode,
             recordMode: recordMode,
+            scrollMode: scrollMode,
             beautifyMode: beautifyMode,
             editOnlyMode: editOnlyMode,
             onSelectionStarted: onSelectionStarted
@@ -159,6 +161,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private let config: AppConfigModel
     private let ocrMode: Bool
     private let recordMode: Bool
+    /// Started from "Scrolling Capture" in the menu: the first selection goes straight to scroll capture.
+    private let scrollMode: Bool
     private let editOnlyMode: Bool
     private let onSelectionStarted: (CGDirectDisplayID) -> Void
     private let onFinish: (CaptureOverlayResult) -> Void
@@ -186,6 +190,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var dragMode: OverlayDragMode = .none
     private var dragStart: CGPoint = .zero
     private var dragCurrent: CGPoint = .zero
+    /// Arrow-key nudges within this window share one undo step.
+    private var lastNudgeUndoTime: TimeInterval = 0
+    /// Trackpad scroll distance not yet turned into a size step.
+    private var scrollAccumulator: CGFloat = 0
     private var dragOriginRect: CGRect = .zero
 
     private var annotations: [AnnotationItem] = []
@@ -226,6 +234,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         initialAnnotations: [AnnotationItem] = [],
         ocrMode: Bool,
         recordMode: Bool,
+        scrollMode: Bool = false,
         beautifyMode: Bool = false,
         editOnlyMode: Bool = false,
         onSelectionStarted: @escaping (CGDirectDisplayID) -> Void,
@@ -236,13 +245,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         self.config = config
         self.ocrMode = ocrMode
         self.recordMode = recordMode
+        self.scrollMode = scrollMode
         self.editOnlyMode = editOnlyMode
         self.onSelectionStarted = onSelectionStarted
         self.onFinish = onFinish
         self.sampleBitmap = NSBitmapImageRep(cgImage: capture.image)
         super.init(frame: frame)
 
-        toolbarState.strokeWidth = config.default_stroke_width
+        toolbarState.restoreRemembered(strokeWidthDefault: config.default_stroke_width)
         toolbarState.beautifyEnabled = beautifyMode || config.beautify_enabled
         toolbarState.editOnlyMode = editOnlyMode
         if let initSel = initialSelection {
@@ -527,6 +537,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func finishWithAction(_ kind: ExportKind) {
+        toolbarState.remember(strokeWidthDefault: config.default_stroke_width)
         barcodeTask?.cancel()
         smartRedactTask?.cancel()
         commitActiveTextField()
@@ -890,6 +901,23 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Keyboard & Scroll Events
 
+    /// ⌘-shortcuts would otherwise go to the app's Edit menu first (⌘Z to the window's undo
+    /// manager, ⌘C to `copy:`); the canvas handles its own in `keyDown`. While an inline text
+    /// field is editing, the field editor is first responder and the Edit menu serves it instead.
+    /// ⌘W and ⌘M are left to the menu so the re-edit window can still be closed or minimized.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let responder = window?.firstResponder
+        guard mods.contains(.command),
+              responder === self || responder === window,
+              !["w", "m"].contains(chars) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        keyDown(with: event)
+        return true
+    }
+
     override func keyDown(with event: NSEvent) {
         if activeTextField != nil {
             super.keyDown(with: event)
@@ -905,9 +933,18 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             deleteSelectedAnnotation()
             return
         }
-        // Escape
+        // Escape steps back one layer at a time, so a single press never discards annotations:
+        // selected annotation -> drawing tool -> whole capture.
         if keyCode == 53 {
-            onFinish(.cancel)
+            if selectedAnnotationIndex != nil {
+                selectedAnnotationIndex = nil
+                needsDisplay = true
+            } else if toolbarState.activeTool != .select {
+                toolbarState.activeTool = .select
+                needsDisplay = true
+            } else {
+                onFinish(.cancel)
+            }
             return
         }
         // Enter / Return -> Copy
@@ -925,9 +962,18 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             finishWithAction(.save)
             return
         }
+        // Cmd+C -> Copy, like Enter
+        if mods.contains(.command) && chars == "c" && (selection != nil || !selectedWindows.isEmpty) {
+            finishWithAction(.copy)
+            return
+        }
         // Cmd+Z / Cmd+Shift+Z -> Undo / Redo
         if mods.contains(.command) && chars == "z" {
             if mods.contains(.shift) { performRedo() } else { performUndo() }
+            return
+        }
+        // Arrow keys -> nudge the selected annotation, or the selection (⇧ 10px, ⌥ resize)
+        if (123...126).contains(keyCode), nudgeWithArrowKey(keyCode, mods: mods) {
             return
         }
 
@@ -964,19 +1010,99 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// Moves the selected annotation, or else the selection, by 1px (10px with ⇧).
+    /// With ⌥ the selection is resized from its bottom-right corner instead of moved.
+    private func nudgeWithArrowKey(_ keyCode: UInt16, mods: NSEvent.ModifierFlags) -> Bool {
+        let step: CGFloat = mods.contains(.shift) ? 10 : 1
+        var dx: CGFloat = 0
+        var dy: CGFloat = 0
+        switch keyCode {
+        case 123: dx = -step
+        case 124: dx = step
+        case 125: dy = step   // The canvas is flipped: down is +y.
+        case 126: dy = -step
+        default: return false
+        }
+
+        if let idx = selectedAnnotationIndex, annotations.indices.contains(idx), let sel = selection {
+            let moved = annotations[idx].boundingBox.offsetBy(dx: dx, dy: dy)
+            if moved.minX < sel.minX { dx += sel.minX - moved.minX }
+            if moved.maxX > sel.maxX { dx -= moved.maxX - sel.maxX }
+            if moved.minY < sel.minY { dy += sel.minY - moved.minY }
+            if moved.maxY > sel.maxY { dy -= moved.maxY - sel.maxY }
+            guard dx != 0 || dy != 0 else { return true }
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastNudgeUndoTime > 1.0 {
+                pushUndoSnapshot()
+            }
+            lastNudgeUndoTime = now
+            annotations[idx] = annotations[idx].translated(dx: dx, dy: dy)
+            needsDisplay = true
+            return true
+        }
+
+        guard !editOnlyMode, var sel = selection else { return false }
+        if mods.contains(.option) {
+            sel.size.width = max(4, min(sel.width + dx, bounds.width - sel.minX))
+            sel.size.height = max(4, min(sel.height + dy, bounds.height - sel.minY))
+        } else {
+            sel.origin.x = max(0, min(sel.minX + dx, bounds.width - sel.width))
+            sel.origin.y = max(0, min(sel.minY + dy, bounds.height - sel.height))
+        }
+        selection = sel
+        updateToolbarVisibility()
+        scheduleBarcodeDetection()
+        needsDisplay = true
+        return true
+    }
+
+    /// ⇧ while dragging: square rectangles, ellipses, mosaics, highlights and selections;
+    /// arrows snap to multiples of 45°. Freehand strokes are left alone.
+    private func constrainedDragPoint(_ pt: CGPoint, from origin: CGPoint, tool: AnnotationToolKind?, shift: Bool) -> CGPoint {
+        guard shift, tool != .freehand else { return pt }
+        let dx = pt.x - origin.x
+        let dy = pt.y - origin.y
+        if tool == .arrow {
+            let step = CGFloat.pi / 4
+            let angle = (atan2(dy, dx) / step).rounded() * step
+            let length = hypot(dx, dy)
+            return CGPoint(x: origin.x + cos(angle) * length, y: origin.y + sin(angle) * length)
+        }
+        let side = max(abs(dx), abs(dy))
+        return CGPoint(x: origin.x + (dx < 0 ? -side : side), y: origin.y + (dy < 0 ? -side : side))
+    }
+
+    /// Scrolling changes the size of the active tool, or of the selected annotation in Select mode,
+    /// within the same ranges as the toolbar sliders. A mouse wheel moves one step per notch;
+    /// a trackpad moves one step per 12 points of scrolling instead of one per event.
     override func scrollWheel(with event: NSEvent) {
         guard selection != nil, activeTextField == nil else { return }
         let dy = event.scrollingDeltaY
-        guard abs(dy) > 0.3 else { return }
-        let step: Float = dy > 0 ? 1.0 : -1.0
-        switch toolbarState.activeTool {
+        let steps: Int
+        if event.hasPreciseScrollingDeltas {
+            if event.phase == .began { scrollAccumulator = 0 }
+            scrollAccumulator += dy
+            let whole = (scrollAccumulator / 12).rounded(.towardZero)
+            guard whole != 0 else { return }
+            scrollAccumulator -= whole * 12
+            steps = Int(whole)
+        } else {
+            guard abs(dy) > 0.3 else { return }
+            steps = dy > 0 ? 1 : -1
+        }
+        switch toolbarState.effectiveSubPanelTool {
         case .text:
-            toolbarState.fontSize = max(10, min(72, toolbarState.fontSize + step * 2))
+            let range = AnnotationStyleMemory.fontSizeRange
+            toolbarState.fontSize = min(range.upperBound, max(range.lowerBound, toolbarState.fontSize + Float(steps * 2)))
         case .mosaic:
-            let next = Int(toolbarState.mosaicBlockSize) + Int(step) * 2
-            toolbarState.mosaicBlockSize = UInt32(max(4, min(36, next)))
+            let range = AnnotationStyleMemory.mosaicBlockSizeRange
+            let next = Int(toolbarState.mosaicBlockSize) + steps * 2
+            toolbarState.mosaicBlockSize = UInt32(min(Int(range.upperBound), max(Int(range.lowerBound), next)))
+        case .select, .highlight, .counter:
+            break
         default:
-            toolbarState.strokeWidth = max(1, min(24, toolbarState.strokeWidth + step * 0.5))
+            let range = AnnotationStyleMemory.strokeWidthRange
+            toolbarState.strokeWidth = min(range.upperBound, max(range.lowerBound, toolbarState.strokeWidth.rounded() + Float(steps)))
         }
     }
 
@@ -1172,6 +1298,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             } else if editOnlyMode {
                 selectedAnnotationIndex = nil
                 dragMode = .none
+            } else if !annotations.isEmpty {
+                // Starting a new selection would throw away every annotation with no way back,
+                // and a stray click just outside the selection while drawing is easy to make.
+                selectedAnnotationIndex = nil
+                dragMode = .none
+                showOverlayToast(L10n.t(
+                    "已有标注，不会重新框选。撤销全部标注后可重新框选",
+                    "Annotations keep this selection. Undo them all to select again"
+                ))
             } else {
                 onSelectionStarted(capture.displayID)
                 dragMode = .creatingSelection
@@ -1223,7 +1358,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         switch dragMode {
         case .creatingSelection:
             if selection != nil || hypot(pt.x - dragStart.x, pt.y - dragStart.y) >= 4 {
-                selection = rectFromTwoPoints(dragStart, pt).intersection(bounds)
+                let end = constrainedDragPoint(pt, from: dragStart, tool: nil, shift: event.modifierFlags.contains(.shift))
+                selection = rectFromTwoPoints(dragStart, end).intersection(bounds)
             }
         case .movingSelection:
             let dx = pt.x - dragStart.x
@@ -1252,6 +1388,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         case .drawingAnnotation:
             if toolbarState.activeTool == .freehand {
                 draftFreehand.append(FfiPoint(x: Float(pt.x), y: Float(pt.y)))
+            } else {
+                dragCurrent = constrainedDragPoint(
+                    pt,
+                    from: dragStart,
+                    tool: toolbarState.activeTool,
+                    shift: event.modifierFlags.contains(.shift)
+                )
             }
         case let .draggingArrowStart(idx):
             guard annotations.indices.contains(idx),
@@ -1332,6 +1475,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     override func mouseUp(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         dragCurrent = pt
+        if dragMode == .drawingAnnotation {
+            dragCurrent = constrainedDragPoint(
+                pt,
+                from: dragStart,
+                tool: toolbarState.activeTool,
+                shift: event.modifierFlags.contains(.shift)
+            )
+        }
 
         if dragMode == .creatingSelection {
             if selection == nil || (selection!.width < 4 || selection!.height < 4) {
@@ -1345,6 +1496,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if recordMode, selection != nil {
                 dragMode = .none
                 triggerRecord()
+                return
+            }
+            if scrollMode, selection != nil {
+                dragMode = .none
+                triggerScrollCapture()
                 return
             }
         } else if dragMode == .drawingAnnotation {
@@ -1734,11 +1890,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         // Header label
         let rawLabel = hoveredWindow.map { $0.title.isEmpty ? $0.appName : $0.title } ?? L10n.t("桌面", "Desktop")
-        let label = String(rawLabel.prefix(13))
         let hAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium),
             .foregroundColor: NSColor.white
         ]
+        let label = Self.truncatedToWidth(rawLabel, maxWidth: loupeW - 12, attributes: hAttrs)
         let hSz = (label as NSString).size(withAttributes: hAttrs)
         (label as NSString).draw(
             at: CGPoint(x: card.midX - hSz.width * 0.5, y: card.minY + (headerH - hSz.height) * 0.5),
@@ -1793,6 +1949,17 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ]
         let hexSz = (hexText as NSString).size(withAttributes: hexAttrs)
         (hexText as NSString).draw(at: CGPoint(x: card.maxX - 6 - hexSz.width, y: fTop + 13), withAttributes: hexAttrs)
+    }
+
+    /// Shortens `text` with a trailing "…" so it fits `maxWidth`; CJK and Latin titles get the same room.
+    static func truncatedToWidth(_ text: String, maxWidth: CGFloat, attributes: [NSAttributedString.Key: Any]) -> String {
+        func width(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: attributes).width }
+        guard width(text) > maxWidth else { return text }
+        var chars = Array(text)
+        while !chars.isEmpty, width(String(chars) + "…") > maxWidth {
+            chars.removeLast()
+        }
+        return String(chars).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     private func drawAnnotation(ctx: CGContext, item: AnnotationItem) {

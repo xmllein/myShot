@@ -3,13 +3,11 @@ import SwiftUI
 
 enum PrefCategory: String, CaseIterable, Identifiable {
     case quickStart
-    case history
     case capture
     case record
     case beautify
     case annotation
     case pin
-    case colorPicker
     case general
     case about
 
@@ -18,13 +16,11 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     func title(isEnglish: Bool) -> String {
         switch self {
         case .quickStart: return L10n.t("快速上手", "Quick Start", isEnglish: isEnglish)
-        case .history: return L10n.t("截图历史", "History", isEnglish: isEnglish)
         case .capture: return L10n.t("截图", "Capture", isEnglish: isEnglish)
         case .record: return L10n.t("录屏", "Recording", isEnglish: isEnglish)
         case .beautify: return L10n.t("带壳", "Frames", isEnglish: isEnglish)
         case .annotation: return L10n.t("标注", "Annotate", isEnglish: isEnglish)
         case .pin: return L10n.t("贴图", "Pin", isEnglish: isEnglish)
-        case .colorPicker: return L10n.t("取色", "Color Picker", isEnglish: isEnglish)
         case .general: return L10n.t("通用", "General", isEnglish: isEnglish)
         case .about: return L10n.t("关于", "About", isEnglish: isEnglish)
         }
@@ -34,10 +30,8 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         switch self {
         case .quickStart:
             return L10n.t("常用功能和快捷键", "Core features and shortcuts", isEnglish: isEnglish)
-        case .history:
-            return L10n.t("搜索、编辑或重新贴图", "Search, re-edit, or re-pin", isEnglish: isEnglish)
         case .capture:
-            return L10n.t("快捷键、效果、保存和水印", "Hotkeys, effects, saving, and watermark", isEnglish: isEnglish)
+            return L10n.t("快捷键、取色、保存和水印", "Hotkeys, color picker, saving, and watermark", isEnglish: isEnglish)
         case .record:
             return L10n.t("录屏的默认参数", "Default recording settings", isEnglish: isEnglish)
         case .beautify:
@@ -46,8 +40,6 @@ enum PrefCategory: String, CaseIterable, Identifiable {
             return L10n.t("线宽和标注快捷键", "Stroke width and annotation keys", isEnglish: isEnglish)
         case .pin:
             return L10n.t("让图片置顶显示", "Keep images on top", isEnglish: isEnglish)
-        case .colorPicker:
-            return L10n.t("截图时复制像素颜色", "Copy pixel colors while capturing", isEnglish: isEnglish)
         case .general:
             return L10n.t("隐私、语言、权限和更新", "Privacy, language, permissions, and updates", isEnglish: isEnglish)
         case .about:
@@ -58,13 +50,11 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .quickStart: return "sparkles"
-        case .history: return "photo.on.rectangle.angled"
         case .capture: return "viewfinder"
         case .record: return "record.circle"
         case .beautify: return "macwindow.on.rectangle"
         case .annotation: return "pencil.and.outline"
         case .pin: return "pin.fill"
-        case .colorPicker: return "eyedropper.halffull"
         case .general: return "gearshape.fill"
         case .about: return "info.circle.fill"
         }
@@ -73,13 +63,11 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     var badgeColor: Color {
         switch self {
         case .quickStart: return .blue
-        case .history: return .cyan
         case .capture: return .indigo
         case .record: return .red
         case .beautify: return .purple
         case .annotation: return .orange
         case .pin: return .pink
-        case .colorPicker: return .mint
         case .general: return .gray
         case .about: return .teal
         }
@@ -88,7 +76,6 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 
 struct PreferencesView: View {
     @ObservedObject var store: AppConfigStore
-    @ObservedObject var historyStore: ScreenshotHistoryStore
     @ObservedObject var updateChecker: UpdateCheckerService
     let onOpenScreenPermission: () -> Void
     let onCheckForUpdates: () -> Void
@@ -100,14 +87,15 @@ struct PreferencesView: View {
     let onTriggerPin: () -> Void
     let onTriggerDelayed: () -> Void
     let onOpenSaveDir: () -> Void
-    let onCopyHistoryItem: (ScreenshotHistoryItem) -> Void
-    let onReEditHistoryItem: (ScreenshotHistoryItem) -> Void
-    let onRePinHistoryItem: (ScreenshotHistoryItem) -> Void
-    let onSaveOrRevealHistoryItem: (ScreenshotHistoryItem) -> Void
+    /// History has one home, its own window; Preferences links to it instead of embedding a second copy.
+    let onOpenHistory: () -> Void
 
     @State private var selectedCategory: PrefCategory = .quickStart
     @State private var showResetConfirm: Bool = false
     @State private var newWatermarkPresetName: String = ""
+    @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
+    @State private var launchAtLoginNeedsApproval: Bool = LaunchAtLoginService.needsApproval
+    @State private var launchAtLoginError: String?
 
     private var en: Bool { store.isEnglish }
     private var captureKey: String { HotkeyDisplay.symbols(store.config.hotkeys.capture_area) }
@@ -140,21 +128,11 @@ struct PreferencesView: View {
                 Group {
                     switch selectedCategory {
                     case .quickStart: quickStartPage
-                    case .history:
-                        HistoryGalleryView(
-                            historyStore: historyStore,
-                            configStore: store,
-                            onCopy: onCopyHistoryItem,
-                            onReEdit: onReEditHistoryItem,
-                            onRePin: onRePinHistoryItem,
-                            onSaveOrReveal: onSaveOrRevealHistoryItem
-                        )
                     case .capture: capturePage
                     case .record: recordPage
                     case .beautify: beautifyPage
                     case .annotation: annotationPage
                     case .pin: pinPage
-                    case .colorPicker: colorPickerPage
                     case .general: generalPage
                     case .about: aboutPage
                     }
@@ -412,16 +390,16 @@ struct PreferencesView: View {
                     Divider()
                         .gridCellUnsizedAxes(.horizontal)
 
-                    captureTableRow(L10n.t("截图", "Capture", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_area)) {
+                    hotkeyTableRow(.captureArea) {
                         tryButton(onTriggerCapture)
                     }
-                    captureTableRow(L10n.t("截取上次区域", "Capture Last Area", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_last_area)) {
+                    hotkeyTableRow(.captureLastArea) {
                         EmptyView()
                     }
-                    captureTableRow(L10n.t("截取光标下窗口", "Capture Window Under Cursor", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_window_under_cursor)) {
+                    hotkeyTableRow(.captureWindowUnderCursor) {
                         EmptyView()
                     }
-                    captureTableRow(L10n.t("延时截图", "Delayed Capture", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_delayed)) {
+                    hotkeyTableRow(.captureDelayed) {
                         HStack(spacing: 8) {
                             Picker("", selection: $store.config.delay_seconds) {
                                 Text(L10n.t("1 秒", "1 sec", isEnglish: en)).tag(UInt32(1))
@@ -434,17 +412,17 @@ struct PreferencesView: View {
                             tryButton(onTriggerDelayed)
                         }
                     }
-                    captureTableRow(L10n.t("截图 OCR", "Capture Text (OCR)", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_ocr)) {
+                    hotkeyTableRow(.captureOCR) {
                         tryButton(onTriggerOCR)
                     }
-                    captureTableRow(L10n.t("开始 / 停止录屏", "Start / Stop Recording", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_record)) {
+                    hotkeyTableRow(.captureRecord) {
                         tryButton(onTriggerRecord)
                     }
-                    captureTableRow(L10n.t("从剪贴板贴图", "Pin from Clipboard", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.pin_from_clipboard)) {
+                    hotkeyTableRow(.pinFromClipboard) {
                         tryButton(onTriggerPin)
                     }
-                    captureTableRow(L10n.t("截图历史", "History", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.open_history)) {
-                        Button(L10n.t("打开", "Open", isEnglish: en)) { selectedCategory = .history }
+                    hotkeyTableRow(.openHistory) {
+                        Button(L10n.t("打开", "Open", isEnglish: en)) { onOpenHistory() }
                             .controlSize(.small)
                     }
                     captureTableRow(L10n.t("长截图", "Scrolling Capture", isEnglish: en), key: L10n.t("框选后按 S", "S after selecting", isEnglish: en)) {
@@ -457,7 +435,19 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("截图模式", "Capture Modes", isEnglish: en))
             } footer: {
-                Text(L10n.t("快捷键在任何应用中都能用。", "Hotkeys work in any app.", isEnglish: en))
+                HStack(alignment: .firstTextBaseline) {
+                    Text(L10n.t(
+                        "快捷键在任何应用中都能用。点击快捷键后按下新的组合即可修改，需包含 ⌘、⌥ 或 ⌃；按 Esc 取消。",
+                        "Hotkeys work in any app. Click one and press a new combination with ⌘, ⌥, or ⌃ to change it; Esc cancels.",
+                        isEnglish: en
+                    ))
+                    Spacer()
+                    Button(L10n.t("恢复默认快捷键", "Restore Default Hotkeys", isEnglish: en)) {
+                        store.config.hotkeys = HotkeyConfigModel()
+                    }
+                    .controlSize(.small)
+                    .disabled(store.config.hotkeys == HotkeyConfigModel())
+                }
             }
 
             Section {
@@ -528,6 +518,9 @@ struct PreferencesView: View {
                 }
 
                 Toggle(L10n.t("保存后同时复制", "Also copy after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
+                Toggle(L10n.t("完成后显示提示", "Show a confirmation when done", isEnglish: en), isOn: $store.config.show_action_feedback)
+                Toggle(L10n.t("保存后在访达中显示", "Show in Finder after saving", isEnglish: en), isOn: $store.config.reveal_after_save)
+                    .help(L10n.t("对截图、长截图、带壳、录屏和贴图的保存都有效", "Applies to captures, scrolling captures, frames, recordings, and pins", isEnglish: en))
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -734,7 +727,15 @@ struct PreferencesView: View {
                 }
             } header: {
                 Text(L10n.t("截图历史", "History", isEnglish: en))
+            } footer: {
+                HStack {
+                    Spacer()
+                    Button(L10n.t("打开截图历史", "Open History", isEnglish: en)) { onOpenHistory() }
+                        .controlSize(.small)
+                }
             }
+
+            colorPickerSection
         }
         .formStyle(.grouped)
     }
@@ -1088,36 +1089,33 @@ struct PreferencesView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - 6. Color Picker Page
+    // MARK: - Color Picker (part of the Capture page)
 
-    private var colorPickerPage: some View {
-        Form {
-            Section {
-                colorShortcutRow(
-                    title: L10n.t("复制 HEX", "Copy HEX", isEnglish: en),
-                    example: "#3898FF",
-                    swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
-                    key: "H / C"
-                )
-                colorShortcutRow(
-                    title: L10n.t("复制 HEX（不带 #）", "Copy HEX (no #)", isEnglish: en),
-                    example: "3898FF",
-                    swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
-                    key: "⇧H"
-                )
-                colorShortcutRow(
-                    title: L10n.t("复制 RGB", "Copy RGB", isEnglish: en),
-                    example: "rgb(56, 152, 255)",
-                    swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
-                    key: "R"
-                )
-            } header: {
-                Text(L10n.t("快捷键（截图时、框选前）", "Shortcuts (while capturing, before selecting)", isEnglish: en))
-            } footer: {
-                Text(L10n.t("按 \(captureKey) 后对准像素，按 H、⇧H 或 R 复制颜色并退出。", "Press \(captureKey), point at a pixel, then press H, ⇧H, or R to copy its color and exit.", isEnglish: en))
-            }
+    private var colorPickerSection: some View {
+        Section {
+            colorShortcutRow(
+                title: L10n.t("复制 HEX", "Copy HEX", isEnglish: en),
+                example: "#3898FF",
+                swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
+                key: "H / C"
+            )
+            colorShortcutRow(
+                title: L10n.t("复制 HEX（不带 #）", "Copy HEX (no #)", isEnglish: en),
+                example: "3898FF",
+                swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
+                key: "⇧H"
+            )
+            colorShortcutRow(
+                title: L10n.t("复制 RGB", "Copy RGB", isEnglish: en),
+                example: "rgb(56, 152, 255)",
+                swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
+                key: "R"
+            )
+        } header: {
+            Text(L10n.t("取色（截图时、框选前）", "Color Picker (while capturing, before selecting)", isEnglish: en))
+        } footer: {
+            Text(L10n.t("按 \(captureKey) 后对准像素，按 H、⇧H 或 R 复制颜色并退出。", "Press \(captureKey), point at a pixel, then press H, ⇧H, or R to copy its color and exit.", isEnglish: en))
         }
-        .formStyle(.grouped)
     }
 
     // MARK: - 7. General Page
@@ -1133,7 +1131,7 @@ struct PreferencesView: View {
                 HStack(spacing: 8) {
                     Spacer()
                     Button(L10n.t("管理截图历史", "Manage History", isEnglish: en)) {
-                        selectedCategory = .history
+                        onOpenHistory()
                     }
                     .controlSize(.small)
                     Button(L10n.t("打开数据文件夹", "Open Data Folder", isEnglish: en)) {
@@ -1144,6 +1142,33 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("隐私", "Privacy", isEnglish: en))
             }
+
+            Section {
+                Toggle(L10n.t("登录时启动", "Open at login", isEnglish: en), isOn: Binding(
+                    get: { launchAtLogin },
+                    set: { setLaunchAtLogin($0) }
+                ))
+                if launchAtLoginNeedsApproval {
+                    HStack {
+                        Text(L10n.t("需要在系统设置的“登录项”中允许 myShot。", "Allow myShot in System Settings → Login Items.", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button(L10n.t("打开登录项", "Open Login Items", isEnglish: en)) {
+                            LaunchAtLoginService.openLoginItemsSettings()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                if let launchAtLoginError {
+                    Text(launchAtLoginError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text(L10n.t("启动", "Startup", isEnglish: en))
+            }
+            .onAppear { refreshLaunchAtLogin() }
 
             Section {
                 Picker(L10n.t("语言", "Language", isEnglish: en), selection: $store.config.language) {
@@ -1432,6 +1457,56 @@ struct PreferencesView: View {
         }
     }
 
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LaunchAtLoginService.setEnabled(enabled)
+            launchAtLoginError = nil
+        } catch {
+            launchAtLoginError = L10n.t(
+                "无法更改登录项：\(error.localizedDescription)",
+                "Couldn’t change Login Items: \(error.localizedDescription)",
+                isEnglish: en
+            )
+        }
+        refreshLaunchAtLogin()
+    }
+
+    /// Re-reads the system state: the user may have changed it in System Settings meanwhile.
+    private func refreshLaunchAtLogin() {
+        launchAtLogin = LaunchAtLoginService.isEnabled || LaunchAtLoginService.needsApproval
+        launchAtLoginNeedsApproval = LaunchAtLoginService.needsApproval
+    }
+
+    private func hotkeyTableRow<Options: View>(_ action: HotkeyAction, @ViewBuilder options: () -> Options) -> some View {
+        GridRow {
+            Text(action.displayName(isEnglish: en))
+            HotkeyRecorderField(
+                spec: store.config.hotkeys[action],
+                problem: hotkeyProblem(for: action),
+                isEnglish: en,
+                onChange: { store.config.hotkeys[action] = $0 },
+                onRecordingChange: { store.onHotkeyRecordingChanged?($0) }
+            )
+            options()
+        }
+    }
+
+    /// Why `action`'s hotkey does not work, or nil when it does.
+    private func hotkeyProblem(for action: HotkeyAction) -> String? {
+        let hotkeys = store.config.hotkeys
+        if HotkeyManager.duplicateActions(in: hotkeys).contains(action) {
+            let others = HotkeyAction.allCases
+                .filter { $0 != action && HotkeyDisplay.symbols(hotkeys[$0]) == HotkeyDisplay.symbols(hotkeys[action]) }
+                .map { $0.displayName(isEnglish: en) }
+                .joined(separator: L10n.t("、", ", ", isEnglish: en))
+            return L10n.t("与「\(others)」重复", "Same as \(others)", isEnglish: en)
+        }
+        if store.failedHotkeys.contains(action) {
+            return L10n.t("已被系统或其他应用占用，请换一个", "Taken by macOS or another app — pick another", isEnglish: en)
+        }
+        return nil
+    }
+
     private func tryButton(_ action: @escaping () -> Void) -> some View {
         Button(L10n.t("试一下", "Try", isEnglish: en), action: action)
             .controlSize(.small)
@@ -1554,6 +1629,80 @@ struct PreferencesView: View {
         panel.directoryURL = URL(fileURLWithPath: store.config.save_dir)
         if panel.runModal() == .OK, let url = panel.url {
             store.config.save_dir = url.path
+        }
+    }
+}
+
+/// Shows a hotkey as a key cap; click it, then press a new combination to change it.
+/// Esc cancels. Keys without ⌘, ⌥ or ⌃, and keys other than letters and digits, are refused.
+private struct HotkeyRecorderField: View {
+    let spec: String
+    let problem: String?
+    let isEnglish: Bool
+    let onChange: (String) -> Void
+    let onRecordingChange: (Bool) -> Void
+
+    @State private var isRecording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button {
+                if isRecording { stopRecording() } else { startRecording() }
+            } label: {
+                Text(isRecording ? L10n.t("按下组合键…", "Press keys…", isEnglish: isEnglish) : HotkeyDisplay.symbols(spec))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(isRecording ? Color.accentColor : Color.primary)
+                    .frame(minWidth: 70)
+            }
+            .controlSize(.small)
+            .help(L10n.t("点击后按下新的快捷键", "Click, then press a new hotkey", isEnglish: isEnglish))
+            .accessibilityLabel(L10n.t("快捷键 \(HotkeyDisplay.symbols(spec))", "Hotkey \(HotkeyDisplay.symbols(spec))", isEnglish: isEnglish))
+
+            if let problem {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help(problem)
+                    .accessibilityLabel(problem)
+            }
+        }
+        .onDisappear { stopRecording() }
+    }
+
+    private func startRecording() {
+        guard monitor == nil else { return }
+        isRecording = true
+        onRecordingChange(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { // Esc
+                stopRecording()
+                return nil
+            }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if let newSpec = HotkeyManager.spec(
+                keyCode: event.keyCode,
+                control: flags.contains(.control),
+                option: flags.contains(.option),
+                shift: flags.contains(.shift),
+                command: flags.contains(.command)
+            ) {
+                onChange(newSpec)
+                stopRecording()
+            } else {
+                NSSound.beep()
+            }
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+        if isRecording {
+            isRecording = false
+            onRecordingChange(false)
         }
     }
 }

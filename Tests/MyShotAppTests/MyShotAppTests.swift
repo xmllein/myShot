@@ -18,6 +18,8 @@ final class MyShotAppTests: XCTestCase {
         original.record_format = .gif
         original.record_fps = 15
         original.double_click_action = .pin
+        original.show_action_feedback = false
+        original.reveal_after_save = true
         original.language = .en
         original.hotkeys.capture_area = "Cmd + Shift + 4"
 
@@ -42,6 +44,9 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(decoded.default_format, .Png)
         XCTAssertEqual(decoded.record_fps, 30)
         XCTAssertEqual(decoded.double_click_action, .copy)
+        // Configs written before the setting existed keep confirmations on.
+        XCTAssertTrue(decoded.show_action_feedback)
+        XCTAssertFalse(decoded.reveal_after_save)
     }
 
     func testLocalizationHelper() {
@@ -284,6 +289,21 @@ final class MyShotAppTests: XCTestCase {
             XCTAssertEqual(store.items.count, 1)
             XCTAssertLessThan(store.totalBytes, bytesBefore)
             XCTAssertGreaterThan(store.totalBytes, 0)
+            XCTAssertEqual(store.undoableDeleteCount, 1)
+
+            // Undo puts it back in its old place, files and size included.
+            XCTAssertEqual(store.undoDelete(), 1)
+            XCTAssertEqual(store.items.map(\.id).first, id)
+            XCTAssertEqual(store.totalBytes, bytesBefore)
+            XCTAssertEqual(store.undoableDeleteCount, 0)
+            XCTAssertNotNil(store.loadImage(for: store.items[0]))
+
+            // Once final, the files are gone and there is nothing left to undo.
+            let url = store.imageURL(for: store.items[0])
+            store.delete(ids: [id])
+            store.waitForPendingWrites()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            XCTAssertEqual(store.undoDelete(), 0)
         }
 
         store.clearAll()
@@ -817,6 +837,75 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(menu?.modifiers, NSEvent.ModifierFlags.option)
         XCTAssertEqual(HotkeyDisplay.menuKeyEquivalent("cmd + shift + s")?.modifiers, NSEvent.ModifierFlags([.command, .shift]))
         XCTAssertNil(HotkeyDisplay.menuKeyEquivalent("Opt + "))
+    }
+
+    func testHotkeySpecFromKeyPressRoundTripsThroughParser() {
+        // kVK_ANSI_A = 0x00, kVK_ANSI_4 = 0x15, kVK_LeftArrow = 0x7B.
+        let spec = HotkeyManager.spec(keyCode: 0x00, control: false, option: true, shift: false, command: false)
+        XCTAssertEqual(spec, "Opt + A")
+        XCTAssertEqual(HotkeyDisplay.symbols(spec ?? ""), "⌥A")
+        XCTAssertEqual(
+            HotkeyManager.spec(keyCode: 0x15, control: true, option: false, shift: true, command: true),
+            "Ctrl + Shift + Cmd + 4"
+        )
+        let reparsed = HotkeyManager.parse("Ctrl + Shift + Cmd + 4")
+        XCTAssertEqual(reparsed?.0, 0x15)
+
+        // ⇧ alone would steal typing; non-letter/digit keys are not supported.
+        XCTAssertNil(HotkeyManager.spec(keyCode: 0x00, control: false, option: false, shift: true, command: false))
+        XCTAssertNil(HotkeyManager.spec(keyCode: 0x7B, control: false, option: true, shift: false, command: false))
+    }
+
+    func testHotkeyConfigSubscriptAndDuplicates() {
+        var hotkeys = HotkeyConfigModel()
+        XCTAssertTrue(HotkeyManager.duplicateActions(in: hotkeys).isEmpty)
+        XCTAssertEqual(hotkeys[.captureOCR], "Opt + O")
+
+        hotkeys[.captureOCR] = "opt+a"
+        XCTAssertEqual(hotkeys.capture_ocr, "opt+a")
+        XCTAssertEqual(HotkeyManager.duplicateActions(in: hotkeys), [.captureArea, .captureOCR])
+
+        for action in HotkeyAction.allCases {
+            XCTAssertFalse(action.displayName(isEnglish: true).isEmpty)
+        }
+    }
+
+    func testPinGeometryKeepsAspectAndOpensOverCapturedArea() {
+        // A thin 400×10 px image at 2× is 200×5 pt: no per-side minimum stretches it.
+        let thin = PinGeometry.size(imageWidth: 400, imageHeight: 10, scale: 0.5)
+        XCTAssertEqual(thin, NSSize(width: 200, height: 5))
+        // Already under the 24 pt floor: it cannot be zoomed out at all.
+        XCTAssertEqual(PinGeometry.minimumScale(imageWidth: 400, imageHeight: 10, baseScale: 0.5), 0.5)
+        // Large image: a quarter of the base scale.
+        XCTAssertEqual(PinGeometry.minimumScale(imageWidth: 2000, imageHeight: 1000, baseScale: 0.5), 0.125)
+
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 875)
+        let anchored = PinGeometry.initialFrame(
+            size: NSSize(width: 100, height: 50),
+            anchor: NSRect(x: 300, y: 400, width: 100, height: 50),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(anchored, NSRect(x: 300, y: 400, width: 100, height: 50))
+
+        let centered = PinGeometry.initialFrame(size: NSSize(width: 100, height: 50), anchor: nil, visibleFrame: visible)
+        XCTAssertEqual(centered.midX, visible.midX)
+
+        // Near the edge: pulled back inside the visible frame.
+        let clamped = PinGeometry.initialFrame(
+            size: NSSize(width: 200, height: 100),
+            anchor: NSRect(x: 1400, y: 0, width: 40, height: 20),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(clamped.maxX, visible.maxX)
+        XCTAssertEqual(clamped.minY, visible.minY)
+    }
+
+    func testAnnotationPaletteHasBlackAndNamesEveryColor() {
+        XCTAssertEqual(FfiRgbaColor.annotationPalette.count, 10)
+        XCTAssertTrue(FfiRgbaColor.annotationPalette.contains(.black))
+        for color in FfiRgbaColor.annotationPalette {
+            XCTAssertNotNil(color.paletteName)
+        }
     }
 
     func testCaptureGeometryRetinaScalingAndClamping() {

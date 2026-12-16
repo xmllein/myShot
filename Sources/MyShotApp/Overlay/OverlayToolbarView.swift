@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// Annotation style last used in this session, so the next capture starts with the same color
+/// and sizes instead of the defaults. Kept in memory only. The stroke width is reused only while
+/// the Preferences default it started from is unchanged, so editing that default still applies.
+struct AnnotationStyleMemory {
+    var color: FfiRgbaColor
+    var strokeWidth: Float
+    var strokeWidthDefault: Float
+    var fontSize: Float
+    var mosaicBlockSize: UInt32
+    var mosaicMode: MosaicMode
+    var textBold: Bool
+    var textBackground: Bool
+    var curvedArrow: Bool
+
+    static var lastUsed: AnnotationStyleMemory?
+
+    /// Ranges shared by the toolbar sliders and the scroll wheel.
+    static let strokeWidthRange: ClosedRange<Float> = 1...16
+    static let fontSizeRange: ClosedRange<Float> = 12...72
+    static let mosaicBlockSizeRange: ClosedRange<UInt32> = 4...30
+}
+
 final class OverlayToolbarState: ObservableObject {
     var isSyncingSelection: Bool = false
 
@@ -117,6 +139,38 @@ final class OverlayToolbarState: ObservableObject {
     var onTextStyleChange: (() -> Void)?
     var onStyleChange: (() -> Void)?
 
+    func remember(strokeWidthDefault: Float) {
+        AnnotationStyleMemory.lastUsed = AnnotationStyleMemory(
+            color: selectedColor,
+            strokeWidth: strokeWidth,
+            strokeWidthDefault: strokeWidthDefault,
+            fontSize: fontSize,
+            mosaicBlockSize: mosaicBlockSize,
+            mosaicMode: mosaicMode,
+            textBold: textBold,
+            textBackground: textBackground,
+            curvedArrow: curvedArrow
+        )
+    }
+
+    /// Restores the last-used style without touching any annotation (nothing is selected yet).
+    func restoreRemembered(strokeWidthDefault: Float) {
+        isSyncingSelection = true
+        defer { isSyncingSelection = false }
+        strokeWidth = strokeWidthDefault
+        guard let memory = AnnotationStyleMemory.lastUsed else { return }
+        selectedColor = memory.color
+        if memory.strokeWidthDefault == strokeWidthDefault {
+            strokeWidth = memory.strokeWidth
+        }
+        fontSize = memory.fontSize
+        mosaicBlockSize = memory.mosaicBlockSize
+        mosaicMode = memory.mosaicMode
+        textBold = memory.textBold
+        textBackground = memory.textBackground
+        curvedArrow = memory.curvedArrow
+    }
+
     var effectiveSubPanelTool: AnnotationToolKind {
         if activeTool != .select {
             return activeTool
@@ -147,22 +201,23 @@ struct OverlayToolbarView: View {
 
     @State private var isCopyHovered = false
 
-    private var tools: [(AnnotationToolKind, String, String)] {
+    /// Tool, SF Symbol, tooltip, and the key that picks it (shown in the button's corner).
+    private var tools: [(AnnotationToolKind, String, String, String)] {
         [
-            (.select, "cursorarrow", L10n.t("选择 / 移动编辑标注 (V)", "Select & Edit Annotations (V)")),
-            (.rect, "square", L10n.t("矩形 (R)", "Rectangle (R)")),
-            (.ellipse, "circle", L10n.t("椭圆 (E)", "Ellipse (E)")),
-            (.arrow, "arrow.up.right", L10n.t("箭头 / 曲线箭头 (A)", "Arrow / Curved Arrow (A)")),
-            (.freehand, "pencil.tip", L10n.t("画笔 (P)", "Freehand (P)")),
-            (.mosaic, "checkerboard.rectangle", L10n.t("马赛克 / 毛玻璃 (M)", "Mosaic / Frosted Glass (M)")),
-            (.highlight, "highlighter", L10n.t("高亮 (H)", "Highlight (H)")),
-            (.text, "textformat", L10n.t("文本工具 (X)", "Text Tool (X)")),
-            (.counter, "1.circle", L10n.t("序号标注 (N)", "Step Counter (N)"))
+            (.select, "cursorarrow", L10n.t("选择 / 移动编辑标注 (V)", "Select & Edit Annotations (V)"), "V"),
+            (.rect, "square", L10n.t("矩形 (R)", "Rectangle (R)"), "R"),
+            (.ellipse, "circle", L10n.t("椭圆 (E)", "Ellipse (E)"), "E"),
+            (.arrow, "arrow.up.right", L10n.t("箭头 / 曲线箭头 (A)", "Arrow / Curved Arrow (A)"), "A"),
+            (.freehand, "pencil.tip", L10n.t("画笔 (P)", "Freehand (P)"), "P"),
+            (.mosaic, "checkerboard.rectangle", L10n.t("马赛克 / 毛玻璃 (M)", "Mosaic / Frosted Glass (M)"), "M"),
+            (.highlight, "highlighter", L10n.t("高亮 (H)", "Highlight (H)"), "H"),
+            (.text, "textformat", L10n.t("文本工具 (X)", "Text Tool (X)"), "X"),
+            (.counter, "1.circle", L10n.t("序号标注 (N)", "Step Counter (N)"), "N")
         ]
     }
 
-    private let paletteRow1: [FfiRgbaColor] = [.red, .orange, .yellow, .green]
-    private let paletteRow2: [FfiRgbaColor] = [.cyan, .blue, .purple, .white]
+    private let paletteRow1 = Array(FfiRgbaColor.annotationPalette.prefix(5))
+    private let paletteRow2 = Array(FfiRgbaColor.annotationPalette.dropFirst(5))
     private let textSizePresets: [Float] = [14, 20, 28, 40]
 
     var body: some View {
@@ -305,14 +360,15 @@ struct OverlayToolbarView: View {
         HStack(spacing: 6) {
             // Annotation tools
             HStack(spacing: 2) {
-                ForEach(tools, id: \.0) { kind, symbol, tooltip in
+                ForEach(tools, id: \.0) { kind, symbol, tooltip, key in
                     let isSelected = state.activeTool == kind
                     ToolbarIconButton(
                         symbol: symbol,
                         isSelected: isSelected,
                         activeColor: Color.accentColor,
                         disabled: false,
-                        help: tooltip
+                        help: tooltip,
+                        keyHint: key
                     ) {
                         state.activeTool = isSelected ? .select : kind
                     }
@@ -462,7 +518,7 @@ struct OverlayToolbarView: View {
                                 get: { Double(state.fontSize) },
                                 set: { state.fontSize = Float($0.rounded()) }
                             ),
-                            in: 12...72
+                            in: Double(AnnotationStyleMemory.fontSizeRange.lowerBound)...Double(AnnotationStyleMemory.fontSizeRange.upperBound)
                         )
                         .controlSize(.mini)
                         .frame(width: 96)
@@ -507,7 +563,7 @@ struct OverlayToolbarView: View {
                                 get: { Double(state.mosaicBlockSize) },
                                 set: { state.mosaicBlockSize = UInt32($0.rounded()) }
                             ),
-                            in: 4...30
+                            in: Double(AnnotationStyleMemory.mosaicBlockSizeRange.lowerBound)...Double(AnnotationStyleMemory.mosaicBlockSizeRange.upperBound)
                         )
                         .controlSize(.mini)
                         .frame(width: 96)
@@ -549,7 +605,7 @@ struct OverlayToolbarView: View {
                                 get: { Double(state.strokeWidth) },
                                 set: { state.strokeWidth = Float($0.rounded()) }
                             ),
-                            in: 1...16
+                            in: Double(AnnotationStyleMemory.strokeWidthRange.lowerBound)...Double(AnnotationStyleMemory.strokeWidthRange.upperBound)
                         )
                         .controlSize(.mini)
                         .frame(width: 96)
@@ -582,7 +638,7 @@ struct OverlayToolbarView: View {
                 }
             }
 
-            // 2. Compact 2x4 Color Palette (hidden for Mosaic)
+            // 2. Compact 2x5 Color Palette (hidden for Mosaic)
             if tool != .mosaic {
                 barDivider
 
@@ -693,6 +749,7 @@ struct OverlayToolbarView: View {
             ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
                 ColorSwatchButton(
                     color: color,
+                    name: color.paletteName ?? "",
                     isSelected: state.selectedColor == color
                 ) {
                     state.selectedColor = color
@@ -716,6 +773,8 @@ private struct ToolbarIconButton: View {
     let activeColor: Color
     let disabled: Bool
     let help: String
+    /// The key that triggers this button, drawn small in the corner so it can be learned without hovering.
+    var keyHint: String? = nil
     let action: () -> Void
 
     @State private var isHovered = false
@@ -725,6 +784,16 @@ private struct ToolbarIconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
                 .frame(width: 34, height: 32)
+                .overlay(alignment: .bottomTrailing) {
+                    if let keyHint {
+                        Text(keyHint)
+                            .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(foregroundColor.opacity(0.55))
+                            .padding(.trailing, 3)
+                            .padding(.bottom, 1.5)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .background(backgroundColor)
                 .foregroundStyle(foregroundColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -741,6 +810,7 @@ private struct ToolbarIconButton: View {
         }
         .animation(.easeOut(duration: 0.10), value: isHovered)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     private var backgroundColor: Color {
@@ -759,6 +829,7 @@ private struct ToolbarIconButton: View {
 
 private struct ColorSwatchButton: View {
     let color: FfiRgbaColor
+    let name: String
     let isSelected: Bool
     let action: () -> Void
 
@@ -784,6 +855,9 @@ private struct ColorSwatchButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

@@ -77,6 +77,49 @@ struct HotkeyConfigModel: Codable, Equatable {
         capture_record = (try? c.decode(String.self, forKey: .capture_record)) ?? "Opt + W"
         open_history = (try? c.decode(String.self, forKey: .open_history)) ?? "Opt + H"
     }
+
+    /// The spec configured for `action`.
+    subscript(action: HotkeyAction) -> String {
+        get {
+            switch action {
+            case .captureArea: return capture_area
+            case .captureLastArea: return capture_last_area
+            case .captureWindowUnderCursor: return capture_window_under_cursor
+            case .pinFromClipboard: return pin_from_clipboard
+            case .captureDelayed: return capture_delayed
+            case .captureOCR: return capture_ocr
+            case .captureRecord: return capture_record
+            case .openHistory: return open_history
+            }
+        }
+        set {
+            switch action {
+            case .captureArea: capture_area = newValue
+            case .captureLastArea: capture_last_area = newValue
+            case .captureWindowUnderCursor: capture_window_under_cursor = newValue
+            case .pinFromClipboard: pin_from_clipboard = newValue
+            case .captureDelayed: capture_delayed = newValue
+            case .captureOCR: capture_ocr = newValue
+            case .captureRecord: capture_record = newValue
+            case .openHistory: open_history = newValue
+            }
+        }
+    }
+}
+
+extension HotkeyAction {
+    func displayName(isEnglish: Bool) -> String {
+        switch self {
+        case .captureArea: return L10n.t("截图", "Capture", isEnglish: isEnglish)
+        case .captureLastArea: return L10n.t("截取上次区域", "Capture Last Area", isEnglish: isEnglish)
+        case .captureWindowUnderCursor: return L10n.t("截取光标下窗口", "Capture Window Under Cursor", isEnglish: isEnglish)
+        case .pinFromClipboard: return L10n.t("从剪贴板贴图", "Pin from Clipboard", isEnglish: isEnglish)
+        case .captureDelayed: return L10n.t("延时截图", "Delayed Capture", isEnglish: isEnglish)
+        case .captureOCR: return L10n.t("截图 OCR", "Capture Text (OCR)", isEnglish: isEnglish)
+        case .captureRecord: return L10n.t("开始 / 停止录屏", "Start / Stop Recording", isEnglish: isEnglish)
+        case .openHistory: return L10n.t("截图历史", "History", isEnglish: isEnglish)
+        }
+    }
 }
 
 enum RecordFormat: String, Codable, CaseIterable, Identifiable {
@@ -338,6 +381,10 @@ struct AppConfigModel: Codable, Equatable {
     var default_format: ImageFormatModel = .Png
     var filename_template: String = FilenameTemplateFormatter.defaultTemplate
     var copy_to_clipboard_after_save: Bool = true
+    /// Show a short on-screen confirmation after copy, save, pin, color pick and similar actions.
+    var show_action_feedback: Bool = true
+    /// Select the file in Finder after any save (capture, scrolling capture, frame, recording, pin).
+    var reveal_after_save: Bool = false
     var capture_cursor: Bool = false
     var show_crosshair: Bool = true
     var show_magnifier: Bool = true
@@ -389,6 +436,8 @@ struct AppConfigModel: Codable, Equatable {
         default_format = (try? c.decode(ImageFormatModel.self, forKey: .default_format)) ?? def.default_format
         filename_template = (try? c.decode(String.self, forKey: .filename_template)) ?? def.filename_template
         copy_to_clipboard_after_save = (try? c.decode(Bool.self, forKey: .copy_to_clipboard_after_save)) ?? def.copy_to_clipboard_after_save
+        show_action_feedback = (try? c.decode(Bool.self, forKey: .show_action_feedback)) ?? def.show_action_feedback
+        reveal_after_save = (try? c.decode(Bool.self, forKey: .reveal_after_save)) ?? def.reveal_after_save
         capture_cursor = (try? c.decode(Bool.self, forKey: .capture_cursor)) ?? def.capture_cursor
         show_crosshair = (try? c.decode(Bool.self, forKey: .show_crosshair)) ?? def.show_crosshair
         show_magnifier = (try? c.decode(Bool.self, forKey: .show_magnifier)) ?? def.show_magnifier
@@ -447,12 +496,22 @@ final class AppConfigStore: ObservableObject {
                 statusMessage = L10n.t("界面语言已更新", "Interface language updated")
                 onLanguageChanged?()
             }
+            if oldValue.hotkeys != config.hotkeys {
+                onHotkeysChanged?()
+            }
         }
     }
     @Published var statusMessage: String = ""
     @Published var hasScreenPermission: Bool = false
+    /// Hotkeys the system refused to register (taken by another app, or shared by two actions).
+    @Published var failedHotkeys: Set<HotkeyAction> = []
 
     var onLanguageChanged: (() -> Void)?
+    /// Hotkeys were edited; they take effect at once, without relaunching.
+    var onHotkeysChanged: (() -> Void)?
+    /// Preferences started (true) or finished (false) recording a hotkey; global hotkeys are
+    /// released meanwhile so the combination being recorded does not trigger its action.
+    var onHotkeyRecordingChanged: ((Bool) -> Void)?
 
     var isEnglish: Bool {
         config.language.resolvedIsEnglish
@@ -547,6 +606,7 @@ final class AppConfigStore: ObservableObject {
         scheduleSave()
         statusMessage = L10n.t("已恢复默认配置", "Defaults restored")
         onLanguageChanged?()
+        onHotkeysChanged?()
     }
 
     func refreshPermission() {
