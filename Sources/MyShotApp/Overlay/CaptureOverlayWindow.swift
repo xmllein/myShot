@@ -65,6 +65,7 @@ final class CaptureOverlayController {
         initialAnnotations: [AnnotationItem] = [],
         ocrMode: Bool = false,
         recordMode: Bool = false,
+        scrollMode: Bool = false,
         beautifyMode: Bool = false,
         editOnlyMode: Bool = false,
         onSelectionStarted: @escaping (CGDirectDisplayID) -> Void,
@@ -97,6 +98,7 @@ final class CaptureOverlayController {
             initialAnnotations: initialAnnotations,
             ocrMode: ocrMode,
             recordMode: recordMode,
+            scrollMode: scrollMode,
             beautifyMode: beautifyMode,
             editOnlyMode: editOnlyMode,
             onSelectionStarted: onSelectionStarted
@@ -159,6 +161,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private let config: AppConfigModel
     private let ocrMode: Bool
     private let recordMode: Bool
+    /// Started from "Scrolling Capture" in the menu: the first selection goes straight to scroll capture.
+    private let scrollMode: Bool
     private let editOnlyMode: Bool
     private let onSelectionStarted: (CGDirectDisplayID) -> Void
     private let onFinish: (CaptureOverlayResult) -> Void
@@ -230,6 +234,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         initialAnnotations: [AnnotationItem] = [],
         ocrMode: Bool,
         recordMode: Bool,
+        scrollMode: Bool = false,
         beautifyMode: Bool = false,
         editOnlyMode: Bool = false,
         onSelectionStarted: @escaping (CGDirectDisplayID) -> Void,
@@ -240,6 +245,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         self.config = config
         self.ocrMode = ocrMode
         self.recordMode = recordMode
+        self.scrollMode = scrollMode
         self.editOnlyMode = editOnlyMode
         self.onSelectionStarted = onSelectionStarted
         self.onFinish = onFinish
@@ -1492,6 +1498,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 triggerRecord()
                 return
             }
+            if scrollMode, selection != nil {
+                dragMode = .none
+                triggerScrollCapture()
+                return
+            }
         } else if dragMode == .drawingAnnotation {
             let r = rectFromTwoPoints(dragStart, dragCurrent)
             let rectFfi = ffiRect(from: r)
@@ -1879,11 +1890,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         // Header label
         let rawLabel = hoveredWindow.map { $0.title.isEmpty ? $0.appName : $0.title } ?? L10n.t("桌面", "Desktop")
-        let label = String(rawLabel.prefix(13))
         let hAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .medium),
             .foregroundColor: NSColor.white
         ]
+        let label = Self.truncatedToWidth(rawLabel, maxWidth: loupeW - 12, attributes: hAttrs)
         let hSz = (label as NSString).size(withAttributes: hAttrs)
         (label as NSString).draw(
             at: CGPoint(x: card.midX - hSz.width * 0.5, y: card.minY + (headerH - hSz.height) * 0.5),
@@ -1938,6 +1949,17 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ]
         let hexSz = (hexText as NSString).size(withAttributes: hexAttrs)
         (hexText as NSString).draw(at: CGPoint(x: card.maxX - 6 - hexSz.width, y: fTop + 13), withAttributes: hexAttrs)
+    }
+
+    /// Shortens `text` with a trailing "…" so it fits `maxWidth`; CJK and Latin titles get the same room.
+    static func truncatedToWidth(_ text: String, maxWidth: CGFloat, attributes: [NSAttributedString.Key: Any]) -> String {
+        func width(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: attributes).width }
+        guard width(text) > maxWidth else { return text }
+        var chars = Array(text)
+        while !chars.isEmpty, width(String(chars) + "…") > maxWidth {
+            chars.removeLast()
+        }
+        return String(chars).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     private func drawAnnotation(ctx: CGContext, item: AnnotationItem) {

@@ -120,6 +120,11 @@ final class ScreenshotHistoryStore: ObservableObject {
     private let ioQueue = DispatchQueue(label: "io.myshot.history.io", qos: .utility)
     /// On-disk bytes per entry (final + raw PNG), kept so `totalBytes` never needs a full rescan.
     private var fileSizes: [UUID: UInt64] = [:]
+    /// Entries removed by the last `delete(ids:)`, with their former positions. Their files stay on disk
+    /// until the deletion is final, so the delete can be undone.
+    private var pendingDeletion: [(index: Int, item: ScreenshotHistoryItem, bytes: UInt64)] = []
+    /// How many entries the last delete removed while it can still be undone; 0 when there is nothing to undo.
+    @Published private(set) var undoableDeleteCount: Int = 0
 
     init(directoryURL: URL? = nil) {
         let dir = directoryURL ?? ScreenshotHistoryStore.defaultDirectoryURL()
@@ -288,16 +293,65 @@ final class ScreenshotHistoryStore: ObservableObject {
     }
 
     func delete(id: UUID) {
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        let removed = items.remove(at: idx)
-        fileSizes.removeValue(forKey: removed.id)
-        thumbnailCache.removeObject(forKey: removed.id as NSUUID)
+        delete(ids: [id])
+    }
+
+    /// Removes the entries from history at once; their files go when the deletion is final
+    /// (the next delete, `finalizePendingDeletion()`, or quitting), so `undoDelete()` can bring them back.
+    func delete(ids: Set<UUID>) {
+        finalizePendingDeletion()
+        var removed: [(index: Int, item: ScreenshotHistoryItem, bytes: UInt64)] = []
+        for (index, item) in items.enumerated() where ids.contains(item.id) {
+            removed.append((index, item, fileSizes[item.id] ?? 0))
+        }
+        guard !removed.isEmpty else { return }
+        items.removeAll { ids.contains($0.id) }
+        for entry in removed {
+            fileSizes.removeValue(forKey: entry.item.id)
+        }
         updateTotalBytes()
-        removeFilesInBackground(for: [removed])
+        pendingDeletion = removed
+        undoableDeleteCount = removed.count
         persistIndex()
     }
 
+    /// Puts back what the last delete removed, at the positions it had. Returns how many entries came back.
+    @discardableResult
+    func undoDelete() -> Int {
+        guard !pendingDeletion.isEmpty else { return 0 }
+        var updated = items
+        for entry in pendingDeletion.sorted(by: { $0.index < $1.index }) {
+            updated.insert(entry.item, at: min(entry.index, updated.count))
+            fileSizes[entry.item.id] = entry.bytes
+        }
+        let restored = pendingDeletion.count
+        pendingDeletion = []
+        undoableDeleteCount = 0
+        items = updated
+        updateTotalBytes()
+        persistIndex()
+        return restored
+    }
+
+    /// Makes the last delete permanent: its files are removed and it can no longer be undone.
+    func finalizePendingDeletion() {
+        guard !pendingDeletion.isEmpty else { return }
+        let removed = pendingDeletion.map(\.item)
+        pendingDeletion = []
+        undoableDeleteCount = 0
+        for item in removed {
+            thumbnailCache.removeObject(forKey: item.id as NSUUID)
+        }
+        removeFilesInBackground(for: removed)
+    }
+
+    /// Where the entry's (annotated) image is stored, for dragging it out or previewing it.
+    func imageURL(for item: ScreenshotHistoryItem) -> URL {
+        directoryURL.appendingPathComponent(item.imageFileName)
+    }
+
     func clearAll() {
+        finalizePendingDeletion()
         let removed = items
         items.removeAll()
         fileSizes.removeAll()
@@ -309,12 +363,14 @@ final class ScreenshotHistoryStore: ObservableObject {
 
     /// Re-reads the index from disk (e.g. after another instance that owned it has quit).
     func reloadFromDisk() {
+        finalizePendingDeletion()
         thumbnailCache.removeAllObjects()
         loadFromDisk()
     }
 
     /// Blocks until queued file and index writes are done; call before the process exits.
     func waitForPendingWrites() {
+        finalizePendingDeletion()
         ioQueue.sync {}
     }
 

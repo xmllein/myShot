@@ -383,6 +383,8 @@ struct AppConfigModel: Codable, Equatable {
     var copy_to_clipboard_after_save: Bool = true
     /// Show a short on-screen confirmation after copy, save, pin, color pick and similar actions.
     var show_action_feedback: Bool = true
+    /// Select the file in Finder after any save (capture, scrolling capture, frame, recording, pin).
+    var reveal_after_save: Bool = false
     var capture_cursor: Bool = false
     var show_crosshair: Bool = true
     var show_magnifier: Bool = true
@@ -435,6 +437,7 @@ struct AppConfigModel: Codable, Equatable {
         filename_template = (try? c.decode(String.self, forKey: .filename_template)) ?? def.filename_template
         copy_to_clipboard_after_save = (try? c.decode(Bool.self, forKey: .copy_to_clipboard_after_save)) ?? def.copy_to_clipboard_after_save
         show_action_feedback = (try? c.decode(Bool.self, forKey: .show_action_feedback)) ?? def.show_action_feedback
+        reveal_after_save = (try? c.decode(Bool.self, forKey: .reveal_after_save)) ?? def.reveal_after_save
         capture_cursor = (try? c.decode(Bool.self, forKey: .capture_cursor)) ?? def.capture_cursor
         show_crosshair = (try? c.decode(Bool.self, forKey: .show_crosshair)) ?? def.show_crosshair
         show_magnifier = (try? c.decode(Bool.self, forKey: .show_magnifier)) ?? def.show_magnifier

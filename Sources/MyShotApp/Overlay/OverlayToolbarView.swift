@@ -201,17 +201,18 @@ struct OverlayToolbarView: View {
 
     @State private var isCopyHovered = false
 
-    private var tools: [(AnnotationToolKind, String, String)] {
+    /// Tool, SF Symbol, tooltip, and the key that picks it (shown in the button's corner).
+    private var tools: [(AnnotationToolKind, String, String, String)] {
         [
-            (.select, "cursorarrow", L10n.t("选择 / 移动编辑标注 (V)", "Select & Edit Annotations (V)")),
-            (.rect, "square", L10n.t("矩形 (R)", "Rectangle (R)")),
-            (.ellipse, "circle", L10n.t("椭圆 (E)", "Ellipse (E)")),
-            (.arrow, "arrow.up.right", L10n.t("箭头 / 曲线箭头 (A)", "Arrow / Curved Arrow (A)")),
-            (.freehand, "pencil.tip", L10n.t("画笔 (P)", "Freehand (P)")),
-            (.mosaic, "checkerboard.rectangle", L10n.t("马赛克 / 毛玻璃 (M)", "Mosaic / Frosted Glass (M)")),
-            (.highlight, "highlighter", L10n.t("高亮 (H)", "Highlight (H)")),
-            (.text, "textformat", L10n.t("文本工具 (X)", "Text Tool (X)")),
-            (.counter, "1.circle", L10n.t("序号标注 (N)", "Step Counter (N)"))
+            (.select, "cursorarrow", L10n.t("选择 / 移动编辑标注 (V)", "Select & Edit Annotations (V)"), "V"),
+            (.rect, "square", L10n.t("矩形 (R)", "Rectangle (R)"), "R"),
+            (.ellipse, "circle", L10n.t("椭圆 (E)", "Ellipse (E)"), "E"),
+            (.arrow, "arrow.up.right", L10n.t("箭头 / 曲线箭头 (A)", "Arrow / Curved Arrow (A)"), "A"),
+            (.freehand, "pencil.tip", L10n.t("画笔 (P)", "Freehand (P)"), "P"),
+            (.mosaic, "checkerboard.rectangle", L10n.t("马赛克 / 毛玻璃 (M)", "Mosaic / Frosted Glass (M)"), "M"),
+            (.highlight, "highlighter", L10n.t("高亮 (H)", "Highlight (H)"), "H"),
+            (.text, "textformat", L10n.t("文本工具 (X)", "Text Tool (X)"), "X"),
+            (.counter, "1.circle", L10n.t("序号标注 (N)", "Step Counter (N)"), "N")
         ]
     }
 
@@ -359,14 +360,15 @@ struct OverlayToolbarView: View {
         HStack(spacing: 6) {
             // Annotation tools
             HStack(spacing: 2) {
-                ForEach(tools, id: \.0) { kind, symbol, tooltip in
+                ForEach(tools, id: \.0) { kind, symbol, tooltip, key in
                     let isSelected = state.activeTool == kind
                     ToolbarIconButton(
                         symbol: symbol,
                         isSelected: isSelected,
                         activeColor: Color.accentColor,
                         disabled: false,
-                        help: tooltip
+                        help: tooltip,
+                        keyHint: key
                     ) {
                         state.activeTool = isSelected ? .select : kind
                     }
@@ -771,6 +773,8 @@ private struct ToolbarIconButton: View {
     let activeColor: Color
     let disabled: Bool
     let help: String
+    /// The key that triggers this button, drawn small in the corner so it can be learned without hovering.
+    var keyHint: String? = nil
     let action: () -> Void
 
     @State private var isHovered = false
@@ -780,6 +784,16 @@ private struct ToolbarIconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 14.5, weight: isSelected ? .semibold : .medium))
                 .frame(width: 34, height: 32)
+                .overlay(alignment: .bottomTrailing) {
+                    if let keyHint {
+                        Text(keyHint)
+                            .font(.system(size: 7.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(foregroundColor.opacity(0.55))
+                            .padding(.trailing, 3)
+                            .padding(.bottom, 1.5)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .background(backgroundColor)
                 .foregroundStyle(foregroundColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -796,6 +810,7 @@ private struct ToolbarIconButton: View {
         }
         .animation(.easeOut(duration: 0.10), value: isHovered)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     private var backgroundColor: Color {

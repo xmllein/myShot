@@ -419,9 +419,12 @@ struct PinAccessoryBarView: View {
 
 // MARK: - Pin Interactive Content View (Drawing + UI Pixel Compare)
 
-final class PinContentView: NSView, NSTextFieldDelegate {
+final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    /// Set by an ⌥-click: the next drag carries the image out (into Finder, Mail, a chat…) instead of moving the pin.
+    private var imageDragStartEvent: NSEvent?
 
     let cgImage: CGImage
     let baseScale: CGFloat
@@ -981,10 +984,19 @@ final class PinContentView: NSView, NSTextFieldDelegate {
             onClose()
             return
         }
+        if event.modifierFlags.contains(.option) {
+            imageDragStartEvent = event
+            return
+        }
         window?.performDrag(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let start = imageDragStartEvent {
+            imageDragStartEvent = nil
+            beginImageDrag(with: start)
+            return
+        }
         guard state.isAnnotating, isDrawing else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let logical = viewToLogical(pt)
@@ -996,6 +1008,7 @@ final class PinContentView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        imageDragStartEvent = nil
         guard state.isAnnotating, isDrawing else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let logical = viewToLogical(pt)
@@ -1235,6 +1248,30 @@ final class PinContentView: NSView, NSTextFieldDelegate {
 
     @objc private func closePin() {
         onClose()
+    }
+
+    // MARK: - Dragging the image out
+
+    /// Writes the pin (with its annotations) to a temporary PNG and drags that file, which every app accepts.
+    private func beginImageDrag(with event: NSEvent) {
+        let image = renderCompositedImage()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("myShot-drag", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let url = dir.appendingPathComponent("myShot_Pin_\(formatter.string(from: Date())).png")
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { return }
+
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        let preview = NSImage(cgImage: image, size: bounds.size)
+        item.setDraggingFrame(bounds, contents: preview)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
     }
 }
 

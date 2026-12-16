@@ -3,13 +3,11 @@ import SwiftUI
 
 enum PrefCategory: String, CaseIterable, Identifiable {
     case quickStart
-    case history
     case capture
     case record
     case beautify
     case annotation
     case pin
-    case colorPicker
     case general
     case about
 
@@ -18,13 +16,11 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     func title(isEnglish: Bool) -> String {
         switch self {
         case .quickStart: return L10n.t("快速上手", "Quick Start", isEnglish: isEnglish)
-        case .history: return L10n.t("截图历史", "History", isEnglish: isEnglish)
         case .capture: return L10n.t("截图", "Capture", isEnglish: isEnglish)
         case .record: return L10n.t("录屏", "Recording", isEnglish: isEnglish)
         case .beautify: return L10n.t("带壳", "Frames", isEnglish: isEnglish)
         case .annotation: return L10n.t("标注", "Annotate", isEnglish: isEnglish)
         case .pin: return L10n.t("贴图", "Pin", isEnglish: isEnglish)
-        case .colorPicker: return L10n.t("取色", "Color Picker", isEnglish: isEnglish)
         case .general: return L10n.t("通用", "General", isEnglish: isEnglish)
         case .about: return L10n.t("关于", "About", isEnglish: isEnglish)
         }
@@ -34,10 +30,8 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         switch self {
         case .quickStart:
             return L10n.t("常用功能和快捷键", "Core features and shortcuts", isEnglish: isEnglish)
-        case .history:
-            return L10n.t("搜索、编辑或重新贴图", "Search, re-edit, or re-pin", isEnglish: isEnglish)
         case .capture:
-            return L10n.t("快捷键、效果、保存和水印", "Hotkeys, effects, saving, and watermark", isEnglish: isEnglish)
+            return L10n.t("快捷键、取色、保存和水印", "Hotkeys, color picker, saving, and watermark", isEnglish: isEnglish)
         case .record:
             return L10n.t("录屏的默认参数", "Default recording settings", isEnglish: isEnglish)
         case .beautify:
@@ -46,8 +40,6 @@ enum PrefCategory: String, CaseIterable, Identifiable {
             return L10n.t("线宽和标注快捷键", "Stroke width and annotation keys", isEnglish: isEnglish)
         case .pin:
             return L10n.t("让图片置顶显示", "Keep images on top", isEnglish: isEnglish)
-        case .colorPicker:
-            return L10n.t("截图时复制像素颜色", "Copy pixel colors while capturing", isEnglish: isEnglish)
         case .general:
             return L10n.t("隐私、语言、权限和更新", "Privacy, language, permissions, and updates", isEnglish: isEnglish)
         case .about:
@@ -58,13 +50,11 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .quickStart: return "sparkles"
-        case .history: return "photo.on.rectangle.angled"
         case .capture: return "viewfinder"
         case .record: return "record.circle"
         case .beautify: return "macwindow.on.rectangle"
         case .annotation: return "pencil.and.outline"
         case .pin: return "pin.fill"
-        case .colorPicker: return "eyedropper.halffull"
         case .general: return "gearshape.fill"
         case .about: return "info.circle.fill"
         }
@@ -73,13 +63,11 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     var badgeColor: Color {
         switch self {
         case .quickStart: return .blue
-        case .history: return .cyan
         case .capture: return .indigo
         case .record: return .red
         case .beautify: return .purple
         case .annotation: return .orange
         case .pin: return .pink
-        case .colorPicker: return .mint
         case .general: return .gray
         case .about: return .teal
         }
@@ -88,7 +76,6 @@ enum PrefCategory: String, CaseIterable, Identifiable {
 
 struct PreferencesView: View {
     @ObservedObject var store: AppConfigStore
-    @ObservedObject var historyStore: ScreenshotHistoryStore
     @ObservedObject var updateChecker: UpdateCheckerService
     let onOpenScreenPermission: () -> Void
     let onCheckForUpdates: () -> Void
@@ -100,10 +87,8 @@ struct PreferencesView: View {
     let onTriggerPin: () -> Void
     let onTriggerDelayed: () -> Void
     let onOpenSaveDir: () -> Void
-    let onCopyHistoryItem: (ScreenshotHistoryItem) -> Void
-    let onReEditHistoryItem: (ScreenshotHistoryItem) -> Void
-    let onRePinHistoryItem: (ScreenshotHistoryItem) -> Void
-    let onSaveOrRevealHistoryItem: (ScreenshotHistoryItem) -> Void
+    /// History has one home, its own window; Preferences links to it instead of embedding a second copy.
+    let onOpenHistory: () -> Void
 
     @State private var selectedCategory: PrefCategory = .quickStart
     @State private var showResetConfirm: Bool = false
@@ -143,21 +128,11 @@ struct PreferencesView: View {
                 Group {
                     switch selectedCategory {
                     case .quickStart: quickStartPage
-                    case .history:
-                        HistoryGalleryView(
-                            historyStore: historyStore,
-                            configStore: store,
-                            onCopy: onCopyHistoryItem,
-                            onReEdit: onReEditHistoryItem,
-                            onRePin: onRePinHistoryItem,
-                            onSaveOrReveal: onSaveOrRevealHistoryItem
-                        )
                     case .capture: capturePage
                     case .record: recordPage
                     case .beautify: beautifyPage
                     case .annotation: annotationPage
                     case .pin: pinPage
-                    case .colorPicker: colorPickerPage
                     case .general: generalPage
                     case .about: aboutPage
                     }
@@ -447,7 +422,7 @@ struct PreferencesView: View {
                         tryButton(onTriggerPin)
                     }
                     hotkeyTableRow(.openHistory) {
-                        Button(L10n.t("打开", "Open", isEnglish: en)) { selectedCategory = .history }
+                        Button(L10n.t("打开", "Open", isEnglish: en)) { onOpenHistory() }
                             .controlSize(.small)
                     }
                     captureTableRow(L10n.t("长截图", "Scrolling Capture", isEnglish: en), key: L10n.t("框选后按 S", "S after selecting", isEnglish: en)) {
@@ -544,6 +519,8 @@ struct PreferencesView: View {
 
                 Toggle(L10n.t("保存后同时复制", "Also copy after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
                 Toggle(L10n.t("完成后显示提示", "Show a confirmation when done", isEnglish: en), isOn: $store.config.show_action_feedback)
+                Toggle(L10n.t("保存后在访达中显示", "Show in Finder after saving", isEnglish: en), isOn: $store.config.reveal_after_save)
+                    .help(L10n.t("对截图、长截图、带壳、录屏和贴图的保存都有效", "Applies to captures, scrolling captures, frames, recordings, and pins", isEnglish: en))
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -750,7 +727,15 @@ struct PreferencesView: View {
                 }
             } header: {
                 Text(L10n.t("截图历史", "History", isEnglish: en))
+            } footer: {
+                HStack {
+                    Spacer()
+                    Button(L10n.t("打开截图历史", "Open History", isEnglish: en)) { onOpenHistory() }
+                        .controlSize(.small)
+                }
             }
+
+            colorPickerSection
         }
         .formStyle(.grouped)
     }
@@ -1104,36 +1089,33 @@ struct PreferencesView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - 6. Color Picker Page
+    // MARK: - Color Picker (part of the Capture page)
 
-    private var colorPickerPage: some View {
-        Form {
-            Section {
-                colorShortcutRow(
-                    title: L10n.t("复制 HEX", "Copy HEX", isEnglish: en),
-                    example: "#3898FF",
-                    swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
-                    key: "H / C"
-                )
-                colorShortcutRow(
-                    title: L10n.t("复制 HEX（不带 #）", "Copy HEX (no #)", isEnglish: en),
-                    example: "3898FF",
-                    swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
-                    key: "⇧H"
-                )
-                colorShortcutRow(
-                    title: L10n.t("复制 RGB", "Copy RGB", isEnglish: en),
-                    example: "rgb(56, 152, 255)",
-                    swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
-                    key: "R"
-                )
-            } header: {
-                Text(L10n.t("快捷键（截图时、框选前）", "Shortcuts (while capturing, before selecting)", isEnglish: en))
-            } footer: {
-                Text(L10n.t("按 \(captureKey) 后对准像素，按 H、⇧H 或 R 复制颜色并退出。", "Press \(captureKey), point at a pixel, then press H, ⇧H, or R to copy its color and exit.", isEnglish: en))
-            }
+    private var colorPickerSection: some View {
+        Section {
+            colorShortcutRow(
+                title: L10n.t("复制 HEX", "Copy HEX", isEnglish: en),
+                example: "#3898FF",
+                swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
+                key: "H / C"
+            )
+            colorShortcutRow(
+                title: L10n.t("复制 HEX（不带 #）", "Copy HEX (no #)", isEnglish: en),
+                example: "3898FF",
+                swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
+                key: "⇧H"
+            )
+            colorShortcutRow(
+                title: L10n.t("复制 RGB", "Copy RGB", isEnglish: en),
+                example: "rgb(56, 152, 255)",
+                swatch: Color(red: 56/255, green: 152/255, blue: 1.0),
+                key: "R"
+            )
+        } header: {
+            Text(L10n.t("取色（截图时、框选前）", "Color Picker (while capturing, before selecting)", isEnglish: en))
+        } footer: {
+            Text(L10n.t("按 \(captureKey) 后对准像素，按 H、⇧H 或 R 复制颜色并退出。", "Press \(captureKey), point at a pixel, then press H, ⇧H, or R to copy its color and exit.", isEnglish: en))
         }
-        .formStyle(.grouped)
     }
 
     // MARK: - 7. General Page
@@ -1149,7 +1131,7 @@ struct PreferencesView: View {
                 HStack(spacing: 8) {
                     Spacer()
                     Button(L10n.t("管理截图历史", "Manage History", isEnglish: en)) {
-                        selectedCategory = .history
+                        onOpenHistory()
                     }
                     .controlSize(.small)
                     Button(L10n.t("打开数据文件夹", "Open Data Folder", isEnglish: en)) {

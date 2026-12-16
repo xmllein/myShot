@@ -282,23 +282,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return menuItem
         }
 
-        let prefs = NSMenuItem(title: L10n.t("偏好设置…", "Settings…"), action: #selector(openPreferences), keyEquivalent: ",")
-        prefs.target = self
-        menu.addItem(prefs)
-        add("检查更新…", "Check for Updates…", #selector(menuCheckForUpdates))
-
-        menu.addItem(.separator())
-
+        // Actions first, then places, then the app itself (Settings, updates, Quit) at the bottom,
+        // the order macOS menu bar extras usually follow.
         add("截图", "Capture", #selector(menuCaptureArea), hotkey: hotkeys.capture_area)
         add("截取上次区域", "Capture Last Area", #selector(menuCaptureLastArea), hotkey: hotkeys.capture_last_area)
         add("截取光标下窗口", "Capture Window Under Cursor", #selector(menuCaptureWindowUnderCursor), hotkey: hotkeys.capture_window_under_cursor)
         add("延时截图", "Delayed Capture", #selector(menuDelayedCapture), hotkey: hotkeys.capture_delayed)
+        add("长截图", "Scrolling Capture", #selector(menuScrollCapture))
 
         menu.addItem(.separator())
 
         add("截图 OCR", "Capture Text (OCR)", #selector(menuCaptureOCR), hotkey: hotkeys.capture_ocr)
         recordMenuItem = add("开始录屏", "Start Recording", #selector(menuRecordScreen), hotkey: hotkeys.capture_record)
         add("从剪贴板贴图", "Pin from Clipboard", #selector(menuPinFromClipboard), hotkey: hotkeys.pin_from_clipboard)
+        add("给剪贴板图片加壳", "Frame Clipboard Image", #selector(menuBeautifyClipboard))
         closePinsMenuItem = add("关闭全部贴图", "Close All Pins", #selector(closeAllPins))
 
         menu.addItem(.separator())
@@ -308,6 +305,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         menu.addItem(.separator())
 
+        let prefs = NSMenuItem(title: L10n.t("偏好设置…", "Settings…"), action: #selector(openPreferences), keyEquivalent: ",")
+        prefs.target = self
+        menu.addItem(prefs)
+        add("检查更新…", "Check for Updates…", #selector(menuCheckForUpdates))
         let quit = NSMenuItem(title: L10n.t("退出", "Quit"), action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -412,7 +413,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         let rootView = PreferencesView(
             store: configStore,
-            historyStore: historyStore,
             updateChecker: updateChecker,
             onOpenScreenPermission: { [weak self] in self?.openScreenPermissionSettings() },
             onCheckForUpdates: { [weak self] in
@@ -447,10 +447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             onOpenSaveDir: { [weak self] in
                 self?.openSaveDir()
             },
-            onCopyHistoryItem: { [weak self] item in self?.copyHistoryItem(item) },
-            onReEditHistoryItem: { [weak self] item in self?.reEditHistoryItem(item) },
-            onRePinHistoryItem: { [weak self] item in self?.rePinHistoryItem(item) },
-            onSaveOrRevealHistoryItem: { [weak self] item in self?.saveOrRevealHistoryItem(item) }
+            onOpenHistory: { [weak self] in self?.openHistoryGallery() }
         )
 
         let win = NSWindow(
@@ -494,7 +491,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             onRePin: { [weak self] item in self?.rePinHistoryItem(item) },
             onSaveOrReveal: { [weak self] item in self?.saveOrRevealHistoryItem(item) }
         )
-        let win = NSWindow(
+        // Hosts the Quick Look panel for Space-to-preview in the gallery.
+        let win = QuickLookHostWindow(
             contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
@@ -567,6 +565,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Encodes and writes on a background queue; `completion` runs on the main queue.
+    /// Every save ends the same way: a confirmation, plus Finder when the user turned that on.
+    private func confirmSaved(_ url: URL, message: String) {
+        showFeedback(message)
+        if configStore.config.reveal_after_save {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
     private func saveImageToConfiguredFolder(_ image: CGImage, appName: String?, completion: @escaping (URL?) -> Void) {
         let config = configStore.config
         ClipboardService.saveImageInBackground(
@@ -620,6 +626,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func menuDelayedCapture() {
         startDelayedCapture()
+    }
+
+    @objc private func menuScrollCapture() {
+        startCapture(initialSelection: nil, delayMs: 80, scrollMode: true)
+    }
+
+    @objc private func menuBeautifyClipboard() {
+        beautifyClipboardImage()
     }
 
     @objc private func menuCaptureOCR() {
@@ -696,6 +710,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         delayMs: Int,
         ocrMode: Bool = false,
         recordMode: Bool = false,
+        scrollMode: Bool = false,
         beautifyMode: Bool = false
     ) {
         guard ensurePermissionOrPrompt() else { return }
@@ -737,6 +752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         initialSelection: initRect,
                         ocrMode: ocrMode,
                         recordMode: recordMode,
+                        scrollMode: scrollMode,
                         beautifyMode: beautifyMode,
                         onSelectionStarted: { [weak self] activeID in
                             guard let self else { return }
@@ -832,7 +848,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     sourceAppName: payload.sourceAppName,
                     savedFilePath: url.path
                 )
-                showFeedback(L10n.t(
+                confirmSaved(url, message: L10n.t(
                     "已保存到 \(url.lastPathComponent)",
                     "Saved to \(url.lastPathComponent)"
                 ))
@@ -891,11 +907,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 return
             }
             if let url = savedURL {
-                self.configStore.statusMessage = L10n.t(
+                self.confirmSaved(url, message: L10n.t(
                     "录屏已保存：\(url.lastPathComponent)",
                     "Recording saved: \(url.lastPathComponent)"
-                )
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+                ))
             } else {
                 self.configStore.statusMessage = L10n.t("已取消录屏", "Recording cancelled")
             }
@@ -947,7 +962,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         ClipboardService.copyImage(img, scaleFactor: sf)
                     }
                     self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture", savedFilePath: url.path)
-                    self.showFeedback(L10n.t(
+                    self.confirmSaved(url, message: L10n.t(
                         "长截图已保存：\(url.lastPathComponent)",
                         "Scrolling capture saved: \(url.lastPathComponent)"
                     ))
@@ -1042,11 +1057,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     return
                 }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
-                configStore.statusMessage = L10n.t(
+                confirmSaved(url, message: L10n.t(
                     "带壳截图已保存：\(url.lastPathComponent)",
                     "Framed capture saved: \(url.lastPathComponent)"
-                )
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+                ))
             }
         case .both:
             ClipboardService.copyImage(img, scaleFactor: scaleFactor)
@@ -1061,11 +1075,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     return
                 }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
-                configStore.statusMessage = L10n.t(
+                confirmSaved(url, message: L10n.t(
                     "带壳截图已保存并复制：\(url.lastPathComponent)",
                     "Framed capture saved & copied: \(url.lastPathComponent)"
-                )
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+                ))
             }
         }
     }
@@ -1112,7 +1125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         self.showFeedback(L10n.t("保存贴图失败", "Failed to save pin"), isError: true)
                         return
                     }
-                    self.showFeedback(L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"))
+                    self.confirmSaved(url, message: L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"))
                 }
             },
             onCopied: { [weak self] in

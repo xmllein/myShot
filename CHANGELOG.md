@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The annotation color and sizes you last used carry over to the next capture in the same session.
 - **Recording in the menu bar**: while recording, the menu bar icon turns into a red dot with the elapsed time, and the menu item reads *Stop Recording*.
 - *Close All Pins* in the menu bar menu while pins are open; *Save As…* in the pin's right-click menu.
+- **History window keyboard and Finder-style controls**: Space opens Quick Look, double-click or Return edits again, click / ⌘-click / ⇧-click / arrow keys / ⌘A select, ⌫ deletes the selection and ⌘Z (or the Undo banner) brings it back for a few seconds. Thumbnails can be dragged into other apps.
+- **⌥-drag a pin** to drop its image (with annotations) into Finder, Mail, a chat, and so on.
+- *Scrolling Capture* and *Frame Clipboard Image* in the menu bar menu.
+- *Show in Finder after saving* option, applied to every kind of save.
+- Annotation tool buttons show their shortcut letter in the corner.
 - Hidden main menu so ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z work in text fields (OCR result, annotation text, Preferences, history search) and ⌘W closes windows. It has no Quit item, so ⌘Q cannot end a capture or recording by accident.
 
 ### Changed
@@ -30,10 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saving a pin (⌘S) uses the configured folder, format, and file name instead of a PNG-only save dialog; copying or saving a pin is confirmed on screen.
 - The scroll wheel uses the same size ranges as the toolbar sliders, changes the selected annotation in Select mode, and on a trackpad moves one step per 12 points instead of one per event.
 - OCR window: Return inserts a line break while editing; *Copy All* moved to ⌘↩. Closing the window from the title bar now ends the OCR session properly.
+- Menu bar menu: capture actions come first; Settings, Check for Updates, and Quit are at the bottom.
+- Preferences has 8 sections instead of 10: History lives only in its own window (Preferences links to it), and the color picker keys moved into *Capture*.
+- Saving a recording or a framed capture no longer opens Finder every time; like every other save it shows a confirmation, and Finder only if *Show in Finder after saving* is on.
 - **Esc steps back one layer** in the capture overlay: it first deselects the selected annotation, then returns to the Select tool, and only then cancels the capture.
 
 ### Fixed
 - Taking a screenshot while recording no longer stops the recording (and no longer leaves its file behind while reporting it as cancelled). Starting a second recording from the overlay while one is running is refused with a message.
+- The magnifier's window title is shortened to fit with an ellipsis instead of being cut at 13 characters.
 - Very thin images are no longer stretched to an 80 pt minimum when pinned, which also misaligned pin annotations.
 - The recording timer follows the real elapsed time and pauses accurately instead of counting timer ticks.
 - Cancelling a recording deletes the partly written file, including when the cancel lands while the recorder is still starting.

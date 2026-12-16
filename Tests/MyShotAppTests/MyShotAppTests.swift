@@ -19,6 +19,7 @@ final class MyShotAppTests: XCTestCase {
         original.record_fps = 15
         original.double_click_action = .pin
         original.show_action_feedback = false
+        original.reveal_after_save = true
         original.language = .en
         original.hotkeys.capture_area = "Cmd + Shift + 4"
 
@@ -45,6 +46,7 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(decoded.double_click_action, .copy)
         // Configs written before the setting existed keep confirmations on.
         XCTAssertTrue(decoded.show_action_feedback)
+        XCTAssertFalse(decoded.reveal_after_save)
     }
 
     func testLocalizationHelper() {
@@ -287,6 +289,21 @@ final class MyShotAppTests: XCTestCase {
             XCTAssertEqual(store.items.count, 1)
             XCTAssertLessThan(store.totalBytes, bytesBefore)
             XCTAssertGreaterThan(store.totalBytes, 0)
+            XCTAssertEqual(store.undoableDeleteCount, 1)
+
+            // Undo puts it back in its old place, files and size included.
+            XCTAssertEqual(store.undoDelete(), 1)
+            XCTAssertEqual(store.items.map(\.id).first, id)
+            XCTAssertEqual(store.totalBytes, bytesBefore)
+            XCTAssertEqual(store.undoableDeleteCount, 0)
+            XCTAssertNotNil(store.loadImage(for: store.items[0]))
+
+            // Once final, the files are gone and there is nothing left to undo.
+            let url = store.imageURL(for: store.items[0])
+            store.delete(ids: [id])
+            store.waitForPendingWrites()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            XCTAssertEqual(store.undoDelete(), 0)
         }
 
         store.clearAll()
