@@ -43,6 +43,11 @@ struct HistoryGalleryView: View {
         filtered.filter { selection.contains($0.id) }
     }
 
+    /// The visible entries under date headings (Today, Yesterday, This Week, …), newest first.
+    private var sections: [HistoryDateSection<ScreenshotHistoryItem>] {
+        HistoryDateSection.group(filtered, date: \.createdAt, isEnglish: isEnglish)
+    }
+
     /// Columns the adaptive grid lays out at the current width, for ↑ / ↓.
     private var columnCount: Int {
         let available = gridWidth - Self.gridPadding * 2
@@ -143,36 +148,44 @@ struct HistoryGalleryView: View {
                     ScrollView {
                         LazyVGrid(
                             columns: [GridItem(.adaptive(minimum: CGFloat(cardWidth), maximum: CGFloat(cardWidth) * 1.27), spacing: Self.gridSpacing)],
-                            spacing: Self.gridSpacing
+                            alignment: .leading,
+                            spacing: Self.gridSpacing,
+                            pinnedViews: [.sectionHeaders]
                         ) {
-                            ForEach(filtered) { item in
-                                HistoryItemCard(
-                                    item: item,
-                                    cachedThumbnail: historyStore.cachedThumbnail(for: item),
-                                    loadThumbnail: { done in
-                                        historyStore.loadThumbnail(for: item, completion: done)
-                                    },
-                                    imageURL: historyStore.imageURL(for: item),
-                                    thumbnailHeight: (CGFloat(cardWidth) * 0.6).rounded(),
-                                    isSelected: selection.contains(item.id),
-                                    isEnglish: isEnglish,
-                                    onSelect: { select(item) },
-                                    onOpen: {
-                                        selection = [item.id]
-                                        anchorID = item.id
-                                        onReEdit(item)
-                                    },
-                                    onCopy: { onCopy(item) },
-                                    onReEdit: { onReEdit(item) },
-                                    onRePin: { onRePin(item) },
-                                    onSaveOrReveal: { onSaveOrReveal(item) },
-                                    onEditNote: {
-                                        noteDraft = item.note
-                                        noteEditingID = item.id
-                                    },
-                                    onDelete: { deleteItems([item.id]) }
-                                )
-                                .id(item.id)
+                            ForEach(sections) { section in
+                                Section {
+                                    ForEach(section.items) { item in
+                                        HistoryItemCard(
+                                            item: item,
+                                            cachedThumbnail: historyStore.cachedThumbnail(for: item),
+                                            loadThumbnail: { done in
+                                                historyStore.loadThumbnail(for: item, completion: done)
+                                            },
+                                            imageURL: historyStore.imageURL(for: item),
+                                            thumbnailHeight: (CGFloat(cardWidth) * 0.6).rounded(),
+                                            isSelected: selection.contains(item.id),
+                                            isEnglish: isEnglish,
+                                            onSelect: { select(item) },
+                                            onOpen: {
+                                                selection = [item.id]
+                                                anchorID = item.id
+                                                onReEdit(item)
+                                            },
+                                            onCopy: { onCopy(item) },
+                                            onReEdit: { onReEdit(item) },
+                                            onRePin: { onRePin(item) },
+                                            onSaveOrReveal: { onSaveOrReveal(item) },
+                                            onEditNote: {
+                                                noteDraft = item.note
+                                                noteEditingID = item.id
+                                            },
+                                            onDelete: { deleteItems([item.id]) }
+                                        )
+                                        .id(item.id)
+                                    }
+                                } header: {
+                                    sectionHeader(section)
+                                }
                             }
                         }
                         .padding(Self.gridPadding)
@@ -259,6 +272,20 @@ struct HistoryGalleryView: View {
                         .foregroundStyle(.secondary)
                 }
                 .help(L10n.t("缩略图大小", "Thumbnail size", isEnglish: isEnglish))
+
+                Button {
+                    exportItems(selectedVisible)
+                } label: {
+                    Label(
+                        selectedVisible.count > 1
+                            ? L10n.t("导出 \(selectedVisible.count) 张…", "Export \(selectedVisible.count)…", isEnglish: isEnglish)
+                            : L10n.t("导出…", "Export…", isEnglish: isEnglish),
+                        systemImage: "square.and.arrow.up"
+                    )
+                }
+                .controlSize(.small)
+                .disabled(selectedVisible.isEmpty)
+                .help(L10n.t("把选中的截图复制到一个文件夹 (⌘E)", "Copy the selected screenshots to a folder (⌘E)", isEnglish: isEnglish))
 
                 Button(role: .destructive) {
                     showClearConfirm = true
@@ -394,6 +421,10 @@ struct HistoryGalleryView: View {
                 guard selectedVisible.count == 1, let item = selectedVisible.first else { return false }
                 onCopy(item)
                 return true
+            case "e":
+                guard !selectedVisible.isEmpty else { return false }
+                exportItems(selectedVisible)
+                return true
             default:
                 break
             }
@@ -433,7 +464,8 @@ struct HistoryGalleryView: View {
     }
 
     private func moveSelection(keyCode: UInt16, extend: Bool) {
-        let items = filtered
+        let groups = sections
+        let items = groups.flatMap(\.items)
         guard !items.isEmpty else { return }
         let current = anchorID.flatMap { id in items.firstIndex { $0.id == id } }
         let next: Int
@@ -441,8 +473,14 @@ struct HistoryGalleryView: View {
             switch keyCode {
             case 123: next = current - 1
             case 124: next = current + 1
-            case 125: next = current + columnCount
-            default: next = current - columnCount
+            default:
+                // ↑ / ↓ move by a row; each date heading starts a new row.
+                next = HistoryGridNavigation.verticalTarget(
+                    from: current,
+                    down: keyCode == 125,
+                    sectionSizes: groups.map(\.items.count),
+                    columns: columnCount
+                )
             }
         } else {
             next = 0
@@ -457,6 +495,60 @@ struct HistoryGalleryView: View {
         anchorID = item.id
         scrollTarget = item.id
         HistoryQuickLook.shared.updateIfVisible(urls: [historyStore.imageURL(for: item)])
+    }
+
+    private func sectionHeader(_ section: HistoryDateSection<ScreenshotHistoryItem>) -> some View {
+        HStack(spacing: 6) {
+            Text(section.title)
+                .font(.system(size: 12, weight: .semibold))
+            Text("\(section.items.count)")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.96))
+    }
+
+    /// Copies the chosen screenshots into a folder the user picks, named by when they were taken,
+    /// then shows them in Finder.
+    private func exportItems(_ items: [ScreenshotHistoryItem]) {
+        guard !items.isEmpty else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = L10n.t("导出到这里", "Export Here", isEnglish: isEnglish)
+        panel.message = L10n.t("选择导出 \(items.count) 张截图的文件夹", "Choose a folder for \(items.count) screenshot(s)", isEnglish: isEnglish)
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+
+        let fm = FileManager.default
+        var exported: [URL] = []
+        for item in items {
+            let source = historyStore.imageURL(for: item)
+            let ext = source.pathExtension.isEmpty ? "png" : source.pathExtension
+            let base = "myShot " + HistoryExportName.timestamp(for: item.createdAt)
+            var target = folder.appendingPathComponent(base).appendingPathExtension(ext)
+            var counter = 2
+            while fm.fileExists(atPath: target.path) {
+                target = folder.appendingPathComponent("\(base) \(counter)").appendingPathExtension(ext)
+                counter += 1
+            }
+            do {
+                try fm.copyItem(at: source, to: target)
+                exported.append(target)
+            } catch {
+                NSLog("[myShot] History export failed for \(source.lastPathComponent): \(error)")
+            }
+        }
+        if exported.isEmpty {
+            NSSound.beep()
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting(exported)
+        }
     }
 
     private var emptyState: some View {
@@ -693,7 +785,99 @@ enum HistoryDateText {
         return formatter(template: sameYear ? "MMMdjjmm" : "yMMMd", isEnglish: isEnglish).string(from: date)
     }
 
+    /// The heading a capture falls under in the history window.
+    static func sectionTitle(for date: Date, isEnglish: Bool, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) {
+            return L10n.t("今天", "Today", isEnglish: isEnglish)
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return L10n.t("昨天", "Yesterday", isEnglish: isEnglish)
+        }
+        if let weekAgo = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: now)), date >= weekAgo {
+            return L10n.t("过去 7 天", "Previous 7 Days", isEnglish: isEnglish)
+        }
+        if let monthAgo = calendar.date(byAdding: .day, value: -30, to: calendar.startOfDay(for: now)), date >= monthAgo {
+            return L10n.t("过去 30 天", "Previous 30 Days", isEnglish: isEnglish)
+        }
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        return formatter(template: sameYear ? "MMMM" : "yMMMM", isEnglish: isEnglish).string(from: date)
+    }
+
     static func fullString(for date: Date, isEnglish: Bool) -> String {
         formatter(template: "yMMMdjjmm", isEnglish: isEnglish).string(from: date)
+    }
+}
+
+/// Entries under one date heading in the history window.
+struct HistoryDateSection<Item: Identifiable>: Identifiable {
+    let title: String
+    let items: [Item]
+    var id: String { title }
+
+    /// Groups entries (newest first) under Today, Yesterday, This Week, This Month, then
+    /// one heading per month ("November 2026"), and per year once it is not the current one.
+    static func group(
+        _ items: [Item],
+        date: (Item) -> Date,
+        isEnglish: Bool,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [HistoryDateSection<Item>] {
+        var titles: [String] = []
+        var buckets: [String: [Item]] = [:]
+        for item in items {
+            let title = HistoryDateText.sectionTitle(for: date(item), isEnglish: isEnglish, now: now, calendar: calendar)
+            if buckets[title] == nil {
+                titles.append(title)
+            }
+            buckets[title, default: []].append(item)
+        }
+        return titles.map { HistoryDateSection(title: $0, items: buckets[$0] ?? []) }
+    }
+}
+
+/// Where ↑ and ↓ go in a grid whose sections each start on a new row.
+enum HistoryGridNavigation {
+    /// The flat index one row down (or up) from `index`, keeping the column where it can.
+    static func verticalTarget(from index: Int, down: Bool, sectionSizes: [Int], columns: Int) -> Int {
+        let columns = max(1, columns)
+        var start = 0
+        for (section, size) in sectionSizes.enumerated() {
+            guard index < start + size else {
+                start += size
+                continue
+            }
+            let local = index - start
+            let row = local / columns
+            let column = local % columns
+            let lastRow = (size - 1) / columns
+            if down {
+                if row < lastRow {
+                    return start + min(local + columns, size - 1)
+                }
+                guard section + 1 < sectionSizes.count, sectionSizes[section + 1] > 0 else { return index }
+                return start + size + min(column, sectionSizes[section + 1] - 1)
+            } else {
+                if row > 0 {
+                    return index - columns
+                }
+                guard section > 0, sectionSizes[section - 1] > 0 else { return index }
+                let previous = sectionSizes[section - 1]
+                let previousStart = start - previous
+                let lastRowStart = ((previous - 1) / columns) * columns
+                return previousStart + min(lastRowStart + column, previous - 1)
+            }
+        }
+        return index
+    }
+}
+
+/// File names for exported history entries: "2026-12-16 at 14.03.27", sortable and Finder-safe.
+enum HistoryExportName {
+    static func timestamp(for date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        return f.string(from: date)
     }
 }

@@ -69,7 +69,8 @@ enum ClipboardService {
         directory: String,
         format: ImageFormatModel,
         filenameTemplate: String = FilenameTemplateFormatter.defaultTemplate,
-        appName: String? = nil
+        appName: String? = nil,
+        lossyQuality: Double = 0.9
     ) -> URL? {
         let dirURL = URL(fileURLWithPath: directory, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
@@ -93,7 +94,11 @@ enum ClipboardService {
         guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, resolved.utTypeIdentifier as CFString, 1, nil) else {
             return nil
         }
-        CGImageDestinationAddImage(dest, encodedImage, nil)
+        // PNG is lossless; JPEG and WebP take the quality chosen in Preferences.
+        let properties: CFDictionary? = resolved == .Png
+            ? nil
+            : [kCGImageDestinationLossyCompressionQuality: min(1, max(0.1, lossyQuality))] as CFDictionary
+        CGImageDestinationAddImage(dest, encodedImage, properties)
         guard CGImageDestinationFinalize(dest) else {
             return nil
         }
@@ -108,6 +113,7 @@ enum ClipboardService {
         format: ImageFormatModel,
         filenameTemplate: String = FilenameTemplateFormatter.defaultTemplate,
         appName: String? = nil,
+        lossyQuality: Double = 0.9,
         completion: @escaping (URL?) -> Void
     ) {
         saveQueue.async {
@@ -116,7 +122,8 @@ enum ClipboardService {
                 directory: directory,
                 format: format,
                 filenameTemplate: filenameTemplate,
-                appName: appName
+                appName: appName,
+                lossyQuality: lossyQuality
             )
             DispatchQueue.main.async {
                 completion(url)

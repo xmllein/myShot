@@ -8,6 +8,6 @@
 # Optional parameters:
 # @raycast.icon 🖼️
 # @raycast.packageName myShot
-# @raycast.description Put the image on the clipboard in a device frame, as set in myShot Preferences
+# @raycast.description Put the image on the clipboard in a device frame, as set in myShot Settings
 
 open "myshot://beautify"

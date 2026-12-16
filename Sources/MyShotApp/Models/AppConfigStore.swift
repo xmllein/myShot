@@ -66,6 +66,7 @@ struct HotkeyConfigModel: Codable, Equatable {
     /// Off by default (empty): every ⌥-letter taken globally is one the user can no longer type.
     var scroll_capture: String = ""
     var frame_clipboard: String = ""
+    var capture_full_screen: String = ""
 
     init() {}
 
@@ -81,6 +82,7 @@ struct HotkeyConfigModel: Codable, Equatable {
         open_history = (try? c.decode(String.self, forKey: .open_history)) ?? "Opt + H"
         scroll_capture = (try? c.decode(String.self, forKey: .scroll_capture)) ?? ""
         frame_clipboard = (try? c.decode(String.self, forKey: .frame_clipboard)) ?? ""
+        capture_full_screen = (try? c.decode(String.self, forKey: .capture_full_screen)) ?? ""
     }
 
     /// The spec configured for `action`.
@@ -97,6 +99,7 @@ struct HotkeyConfigModel: Codable, Equatable {
             case .openHistory: return open_history
             case .scrollCapture: return scroll_capture
             case .frameClipboard: return frame_clipboard
+            case .captureFullScreen: return capture_full_screen
             }
         }
         set {
@@ -111,6 +114,7 @@ struct HotkeyConfigModel: Codable, Equatable {
             case .openHistory: open_history = newValue
             case .scrollCapture: scroll_capture = newValue
             case .frameClipboard: frame_clipboard = newValue
+            case .captureFullScreen: capture_full_screen = newValue
             }
         }
     }
@@ -129,6 +133,7 @@ extension HotkeyAction {
         case .openHistory: return L10n.t("截图历史", "History", isEnglish: isEnglish)
         case .scrollCapture: return L10n.t("长截图", "Scrolling Capture", isEnglish: isEnglish)
         case .frameClipboard: return L10n.t("给剪贴板图片加壳", "Frame Clipboard Image", isEnglish: isEnglish)
+        case .captureFullScreen: return L10n.t("全屏截图", "Capture Full Screen", isEnglish: isEnglish)
         }
     }
 }
@@ -141,6 +146,52 @@ enum RecordFormat: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String { rawValue.uppercased() }
     var fileExtension: String { rawValue }
+}
+
+/// Video bitrate of MP4 and MOV recordings; GIF ignores it.
+enum RecordQuality: String, Codable, CaseIterable, Identifiable {
+    case high
+    case standard
+    case compact
+
+    var id: String { rawValue }
+
+    func displayName(isEnglish: Bool) -> String {
+        switch self {
+        case .high: return L10n.t("高", "High", isEnglish: isEnglish)
+        case .standard: return L10n.t("标准", "Standard", isEnglish: isEnglish)
+        case .compact: return L10n.t("小文件", "Small file", isEnglish: isEnglish)
+        }
+    }
+
+    /// Average bitrate in bits per second for a video of `width` × `height` pixels.
+    func bitrate(width: Int, height: Int) -> Int {
+        let pixels = max(1, width) * max(1, height)
+        switch self {
+        case .high: return max(4_000_000, pixels * 6)
+        case .standard: return max(2_500_000, pixels * 3)
+        case .compact: return max(1_200_000, pixels * 3 / 2)
+        }
+    }
+}
+
+/// Where the floating thumbnail after a capture or recording appears.
+enum ThumbnailCorner: String, Codable, CaseIterable, Identifiable {
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case topLeft
+
+    var id: String { rawValue }
+
+    func displayName(isEnglish: Bool) -> String {
+        switch self {
+        case .bottomRight: return L10n.t("右下角", "Bottom right", isEnglish: isEnglish)
+        case .bottomLeft: return L10n.t("左下角", "Bottom left", isEnglish: isEnglish)
+        case .topRight: return L10n.t("右上角", "Top right", isEnglish: isEnglish)
+        case .topLeft: return L10n.t("左上角", "Top left", isEnglish: isEnglish)
+        }
+    }
 }
 
 enum SelectionDoubleClickAction: String, Codable, CaseIterable, Identifiable {
@@ -390,6 +441,8 @@ struct WatermarkPreset: Codable, Equatable, Identifiable {
 struct AppConfigModel: Codable, Equatable {
     var save_dir: String
     var default_format: ImageFormatModel = .Png
+    /// JPEG and WebP quality, 0.1–1.
+    var lossy_quality: Double = 0.9
     var filename_template: String = FilenameTemplateFormatter.defaultTemplate
     var copy_to_clipboard_after_save: Bool = true
     /// Show a short on-screen confirmation after copy, save, pin, color pick and similar actions.
@@ -399,6 +452,14 @@ struct AppConfigModel: Codable, Equatable {
     var capture_cursor: Bool = false
     var show_crosshair: Bool = true
     var show_magnifier: Bool = true
+    /// How dark the capture overlay makes everything outside the selection (0.1–0.8).
+    var overlay_dim_opacity: Double = 0.45
+    /// Play the system screenshot sound when a capture is copied, saved, or pinned.
+    var play_capture_sound: Bool = false
+    /// Leave desktop icons out of captures (the wallpaper shows instead).
+    var hide_desktop_icons: Bool = false
+    /// Hide the menu bar icon; opening myShot again (Finder, Spotlight) shows Settings.
+    var hide_menu_bar_icon: Bool = false
     var double_click_action: SelectionDoubleClickAction = .copy
     var add_shadow: Bool = true
     var shadow_size_px: UInt32 = 18
@@ -426,11 +487,34 @@ struct AppConfigModel: Codable, Equatable {
     var record_mic_device_uid: String? = nil
     var record_camera_pip: Bool = false
     var record_input_highlights: Bool = false
+    /// Show the pointer in recordings (screenshots use `capture_cursor`).
+    var record_show_cursor: Bool = true
+    var record_quality: RecordQuality = .high
+    /// Record at the display's full Retina resolution; off records at 1 pixel per point.
+    var record_retina: Bool = true
+    /// Countdown before a recording starts, in seconds; 0 starts at once.
+    var record_countdown_seconds: Int = 3
+    /// GIFs wider than this are scaled down to it.
+    var record_gif_max_width: Int = 960
+    /// Folder for recordings; empty saves them with the captures (`save_dir`).
+    var record_save_dir: String = ""
+    /// After copying or saving, show the floating thumbnail (else a plain confirmation).
+    var show_capture_thumbnail: Bool = true
+    var thumbnail_corner: ThumbnailCorner = .bottomRight
+    /// Seconds the thumbnail stays when the pointer is not over it.
+    var thumbnail_duration_seconds: Int = 6
     var delay_seconds: UInt32 = 3
-    var preset_width: UInt32 = 400
-    var preset_height: UInt32 = 300
     var default_stroke_width: Float = 3.0
+    /// Annotation defaults a capture starts with (see `AnnotationDefaults`).
+    var default_annotation_color: FfiRgbaColor = .red
+    var default_font_size: Float = 20
+    var default_mosaic_mode: MosaicMode = .pixelate
+    var default_mosaic_block_size: UInt32 = 10
+    /// Start each capture with the style last used, also after a relaunch, instead of the defaults.
+    var remember_annotation_style: Bool = true
     var pin_default_opacity: Float = 1.0
+    /// Double-clicking a pin closes it; off, only Esc and the menus do.
+    var pin_double_click_closes: Bool = true
     var check_updates_automatically: Bool = false
     var skipped_update_version: String? = nil
     var language: AppLanguage = .system
@@ -447,6 +531,7 @@ struct AppConfigModel: Codable, Equatable {
         let def = AppConfigModel.defaultConfig()
         save_dir = (try? c.decode(String.self, forKey: .save_dir)) ?? def.save_dir
         default_format = (try? c.decode(ImageFormatModel.self, forKey: .default_format)) ?? def.default_format
+        lossy_quality = (try? c.decode(Double.self, forKey: .lossy_quality)) ?? def.lossy_quality
         filename_template = (try? c.decode(String.self, forKey: .filename_template)) ?? def.filename_template
         copy_to_clipboard_after_save = (try? c.decode(Bool.self, forKey: .copy_to_clipboard_after_save)) ?? def.copy_to_clipboard_after_save
         show_action_feedback = (try? c.decode(Bool.self, forKey: .show_action_feedback)) ?? def.show_action_feedback
@@ -454,6 +539,10 @@ struct AppConfigModel: Codable, Equatable {
         capture_cursor = (try? c.decode(Bool.self, forKey: .capture_cursor)) ?? def.capture_cursor
         show_crosshair = (try? c.decode(Bool.self, forKey: .show_crosshair)) ?? def.show_crosshair
         show_magnifier = (try? c.decode(Bool.self, forKey: .show_magnifier)) ?? def.show_magnifier
+        overlay_dim_opacity = (try? c.decode(Double.self, forKey: .overlay_dim_opacity)) ?? def.overlay_dim_opacity
+        play_capture_sound = (try? c.decode(Bool.self, forKey: .play_capture_sound)) ?? def.play_capture_sound
+        hide_desktop_icons = (try? c.decode(Bool.self, forKey: .hide_desktop_icons)) ?? def.hide_desktop_icons
+        hide_menu_bar_icon = (try? c.decode(Bool.self, forKey: .hide_menu_bar_icon)) ?? def.hide_menu_bar_icon
         double_click_action = (try? c.decode(SelectionDoubleClickAction.self, forKey: .double_click_action)) ?? def.double_click_action
         add_shadow = (try? c.decode(Bool.self, forKey: .add_shadow)) ?? def.add_shadow
         shadow_size_px = (try? c.decode(UInt32.self, forKey: .shadow_size_px)) ?? def.shadow_size_px
@@ -481,11 +570,24 @@ struct AppConfigModel: Codable, Equatable {
         record_mic_device_uid = (try? c.decodeIfPresent(String.self, forKey: .record_mic_device_uid)) ?? def.record_mic_device_uid
         record_camera_pip = (try? c.decode(Bool.self, forKey: .record_camera_pip)) ?? def.record_camera_pip
         record_input_highlights = (try? c.decode(Bool.self, forKey: .record_input_highlights)) ?? def.record_input_highlights
+        record_show_cursor = (try? c.decode(Bool.self, forKey: .record_show_cursor)) ?? def.record_show_cursor
+        record_quality = (try? c.decode(RecordQuality.self, forKey: .record_quality)) ?? def.record_quality
+        record_retina = (try? c.decode(Bool.self, forKey: .record_retina)) ?? def.record_retina
+        record_countdown_seconds = (try? c.decode(Int.self, forKey: .record_countdown_seconds)) ?? def.record_countdown_seconds
+        record_gif_max_width = (try? c.decode(Int.self, forKey: .record_gif_max_width)) ?? def.record_gif_max_width
+        record_save_dir = (try? c.decode(String.self, forKey: .record_save_dir)) ?? def.record_save_dir
+        show_capture_thumbnail = (try? c.decode(Bool.self, forKey: .show_capture_thumbnail)) ?? def.show_capture_thumbnail
+        thumbnail_corner = (try? c.decode(ThumbnailCorner.self, forKey: .thumbnail_corner)) ?? def.thumbnail_corner
+        thumbnail_duration_seconds = (try? c.decode(Int.self, forKey: .thumbnail_duration_seconds)) ?? def.thumbnail_duration_seconds
         delay_seconds = (try? c.decode(UInt32.self, forKey: .delay_seconds)) ?? def.delay_seconds
-        preset_width = (try? c.decode(UInt32.self, forKey: .preset_width)) ?? def.preset_width
-        preset_height = (try? c.decode(UInt32.self, forKey: .preset_height)) ?? def.preset_height
         default_stroke_width = (try? c.decode(Float.self, forKey: .default_stroke_width)) ?? def.default_stroke_width
+        default_annotation_color = (try? c.decode(FfiRgbaColor.self, forKey: .default_annotation_color)) ?? def.default_annotation_color
+        default_font_size = (try? c.decode(Float.self, forKey: .default_font_size)) ?? def.default_font_size
+        default_mosaic_mode = (try? c.decode(MosaicMode.self, forKey: .default_mosaic_mode)) ?? def.default_mosaic_mode
+        default_mosaic_block_size = (try? c.decode(UInt32.self, forKey: .default_mosaic_block_size)) ?? def.default_mosaic_block_size
+        remember_annotation_style = (try? c.decode(Bool.self, forKey: .remember_annotation_style)) ?? def.remember_annotation_style
         pin_default_opacity = (try? c.decode(Float.self, forKey: .pin_default_opacity)) ?? def.pin_default_opacity
+        pin_double_click_closes = (try? c.decode(Bool.self, forKey: .pin_double_click_closes)) ?? def.pin_double_click_closes
         check_updates_automatically = (try? c.decode(Bool.self, forKey: .check_updates_automatically)) ?? def.check_updates_automatically
         skipped_update_version = (try? c.decodeIfPresent(String.self, forKey: .skipped_update_version)) ?? def.skipped_update_version
         language = (try? c.decode(AppLanguage.self, forKey: .language)) ?? def.language
@@ -493,6 +595,12 @@ struct AppConfigModel: Codable, Equatable {
         // A saved config without this key comes from a version before the welcome window: that
         // user already knows myShot, so it is not shown to them. A fresh install has no file at all.
         onboarding_completed = (try? c.decode(Bool.self, forKey: .onboarding_completed)) ?? true
+    }
+
+    /// The folder recordings are saved to.
+    var effectiveRecordSaveDir: String {
+        let custom = record_save_dir.trimmingCharacters(in: .whitespacesAndNewlines)
+        return custom.isEmpty ? save_dir : custom
     }
 
     static func defaultConfig() -> AppConfigModel {
@@ -506,6 +614,9 @@ final class AppConfigStore: ObservableObject {
     @Published var config: AppConfigModel {
         didSet {
             L10n.sync(language: config.language)
+            if oldValue.hide_menu_bar_icon != config.hide_menu_bar_icon {
+                onMenuBarIconVisibilityChanged?()
+            }
             guard !isLoading else { return }
             scheduleSave()
             if oldValue.language != config.language {
@@ -525,6 +636,8 @@ final class AppConfigStore: ObservableObject {
     @Published var failedHotkeys: Set<HotkeyAction> = []
 
     var onLanguageChanged: (() -> Void)?
+    /// The menu bar icon was hidden or shown (in Settings, by an import, or by restoring defaults).
+    var onMenuBarIconVisibilityChanged: (() -> Void)?
     /// Hotkeys were edited; they take effect at once, without relaunching.
     var onHotkeysChanged: (() -> Void)?
     /// Preferences started (true) or finished (false) recording a hotkey; global hotkeys are
@@ -697,6 +810,46 @@ final class AppConfigStore: ObservableObject {
         onLanguageChanged?()
         onHotkeysChanged?()
     }
+
+    /// Writes the current settings to `url`, for moving them to another Mac.
+    func exportSettings(to url: URL) throws {
+        try AppConfigStore.write(config, to: url)
+    }
+
+    /// Replaces the settings with those in the file at `url`. Fields the file lacks keep their
+    /// defaults; a save folder that does not exist on this Mac keeps the current one.
+    func importSettings(from url: URL) throws {
+        let data = try Data(contentsOf: url)
+        // Any JSON object decodes (missing fields take defaults), so a file that is not a
+        // myShot settings file would silently reset everything; it is refused instead.
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["hotkeys"] != nil || object["save_dir"] != nil else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        var imported = try JSONDecoder().decode(AppConfigModel.self, from: data)
+        imported.onboarding_completed = config.onboarding_completed
+        var isDirectory: ObjCBool = false
+        if !FileManager.default.fileExists(atPath: imported.save_dir, isDirectory: &isDirectory) || !isDirectory.boolValue {
+            imported.save_dir = config.save_dir
+        }
+        if !imported.record_save_dir.isEmpty,
+           !FileManager.default.fileExists(atPath: imported.record_save_dir) {
+            imported.record_save_dir = ""
+        }
+        let languageChanged = imported.language != config.language
+        isLoading = true
+        config = imported
+        L10n.sync(language: config.language)
+        isLoading = false
+        scheduleSave()
+        if languageChanged {
+            onLanguageChanged?()
+        }
+        onHotkeysChanged?()
+    }
+
+    /// The file the settings live in, for showing it in Finder.
+    static var settingsFileURL: URL { configURL }
 
     func refreshPermission() {
         hasScreenPermission = CGPreflightScreenCaptureAccess()

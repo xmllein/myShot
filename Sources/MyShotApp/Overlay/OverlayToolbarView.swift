@@ -1,12 +1,29 @@
 import SwiftUI
 
-/// Annotation style last used in this session, so the next capture starts with the same color
-/// and sizes instead of the defaults. Kept in memory only. The stroke width is reused only while
-/// the Preferences default it started from is unchanged, so editing that default still applies.
-struct AnnotationStyleMemory {
+/// The annotation style Preferences sets for a new capture (*Preferences → Annotate*).
+struct AnnotationDefaults: Codable, Equatable {
     var color: FfiRgbaColor
     var strokeWidth: Float
-    var strokeWidthDefault: Float
+    var fontSize: Float
+    var mosaicMode: MosaicMode
+    var mosaicBlockSize: UInt32
+
+    init(config: AppConfigModel) {
+        color = config.default_annotation_color
+        strokeWidth = min(max(config.default_stroke_width, AnnotationStyleMemory.strokeWidthRange.lowerBound), AnnotationStyleMemory.strokeWidthRange.upperBound)
+        fontSize = min(max(config.default_font_size, AnnotationStyleMemory.fontSizeRange.lowerBound), AnnotationStyleMemory.fontSizeRange.upperBound)
+        mosaicMode = config.default_mosaic_mode
+        mosaicBlockSize = min(max(config.default_mosaic_block_size, AnnotationStyleMemory.mosaicBlockSizeRange.lowerBound), AnnotationStyleMemory.mosaicBlockSizeRange.upperBound)
+    }
+}
+
+/// Annotation style last used, so the next capture starts with the same color and sizes instead
+/// of the defaults. Kept across launches in UserDefaults while *Remember last style* is on.
+/// It is used only while the Preferences defaults it started from are unchanged, so editing a
+/// default still applies to the next capture.
+struct AnnotationStyleMemory: Codable, Equatable {
+    var color: FfiRgbaColor
+    var strokeWidth: Float
     var fontSize: Float
     var mosaicBlockSize: UInt32
     var mosaicMode: MosaicMode
@@ -14,8 +31,32 @@ struct AnnotationStyleMemory {
     var textBackground: Bool
     var curvedArrow: Bool
     var roundedRect: Bool
+    /// The Preferences defaults when this style was remembered.
+    var defaults: AnnotationDefaults
 
-    static var lastUsed: AnnotationStyleMemory?
+    static let storageKey = "annotationStyleLastUsed"
+    private static var cached: AnnotationStyleMemory?
+    private static var didLoad = false
+
+    static var lastUsed: AnnotationStyleMemory? {
+        get {
+            if !didLoad {
+                didLoad = true
+                cached = UserDefaults.standard.data(forKey: storageKey)
+                    .flatMap { try? JSONDecoder().decode(AnnotationStyleMemory.self, from: $0) }
+            }
+            return cached
+        }
+        set {
+            didLoad = true
+            cached = newValue
+            if let newValue, let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: storageKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: storageKey)
+            }
+        }
+    }
 
     /// Ranges shared by the toolbar sliders and the scroll wheel.
     static let strokeWidthRange: ClosedRange<Float> = 1...16
@@ -115,7 +156,27 @@ final class OverlayToolbarState: ObservableObject {
     }
     @Published var canUndo: Bool = false
     @Published var canRedo: Bool = false
-    @Published var beautifyEnabled: Bool = false
+    @Published var beautifyEnabled: Bool = false {
+        didSet {
+            // The beautify bar appears or goes away under the toolbar, so the toolbar is resized.
+            if oldValue != beautifyEnabled {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
+    /// The row of less frequent actions (scrolling capture, recording, text recognition,
+    /// auto-redact) under the toolbar, opened with the "More" button. Their keys work either way.
+    @Published var showsMoreActions: Bool = false {
+        didSet {
+            if oldValue != showsMoreActions {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
     @Published var editOnlyMode: Bool = false
     @Published var isSmartRedacting: Bool = false
     @Published var isDraggingToolbar: Bool = false
@@ -134,6 +195,21 @@ final class OverlayToolbarState: ObservableObject {
                 if selectedBarcodeIndex >= detectedBarcodes.count {
                     selectedBarcodeIndex = 0
                 }
+                // Codes found in a new selection start as the small badge again.
+                if detectedBarcodes.isEmpty || oldValue.isEmpty {
+                    barcodeBarExpanded = false
+                }
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
+    /// A code in the selection first shows as a small badge; clicking it opens the full bar
+    /// (payload, copy, open), so a capture that merely contains a QR code stays quiet.
+    @Published var barcodeBarExpanded = false {
+        didSet {
+            if oldValue != barcodeBarExpanded {
                 DispatchQueue.main.async { [weak self] in
                     self?.onLayoutChange?()
                 }
@@ -155,31 +231,42 @@ final class OverlayToolbarState: ObservableObject {
     var onStyleChange: (() -> Void)?
     var onBeautifyChange: (() -> Void)?
 
-    func remember(strokeWidthDefault: Float) {
+    /// Keeps the current style for the next capture, or forgets it when that is turned off.
+    func remember(config: AppConfigModel) {
+        guard config.remember_annotation_style else {
+            AnnotationStyleMemory.lastUsed = nil
+            return
+        }
         AnnotationStyleMemory.lastUsed = AnnotationStyleMemory(
             color: selectedColor,
             strokeWidth: strokeWidth,
-            strokeWidthDefault: strokeWidthDefault,
             fontSize: fontSize,
             mosaicBlockSize: mosaicBlockSize,
             mosaicMode: mosaicMode,
             textBold: textBold,
             textBackground: textBackground,
             curvedArrow: curvedArrow,
-            roundedRect: roundedRect
+            roundedRect: roundedRect,
+            defaults: AnnotationDefaults(config: config)
         )
     }
 
-    /// Restores the last-used style without touching any annotation (nothing is selected yet).
-    func restoreRemembered(strokeWidthDefault: Float) {
+    /// Starts from the Preferences defaults, then the last-used style when it is remembered and
+    /// those defaults have not changed since. Touches no annotation (nothing is selected yet).
+    func restoreRemembered(config: AppConfigModel) {
         isSyncingSelection = true
         defer { isSyncingSelection = false }
-        strokeWidth = strokeWidthDefault
-        guard let memory = AnnotationStyleMemory.lastUsed else { return }
+        let defaults = AnnotationDefaults(config: config)
+        selectedColor = defaults.color
+        strokeWidth = defaults.strokeWidth
+        fontSize = defaults.fontSize
+        mosaicMode = defaults.mosaicMode
+        mosaicBlockSize = defaults.mosaicBlockSize
+        guard config.remember_annotation_style,
+              let memory = AnnotationStyleMemory.lastUsed,
+              memory.defaults == defaults else { return }
         selectedColor = memory.color
-        if memory.strokeWidthDefault == strokeWidthDefault {
-            strokeWidth = memory.strokeWidth
-        }
+        strokeWidth = memory.strokeWidth
         fontSize = memory.fontSize
         mosaicBlockSize = memory.mosaicBlockSize
         mosaicMode = memory.mosaicMode
@@ -228,15 +315,15 @@ struct OverlayToolbarView: View {
     /// Tool, SF Symbol, tooltip, and the key that picks it (shown in the button's corner).
     private var tools: [(AnnotationToolKind, String, String, String)] {
         [
-            (.select, "cursorarrow", L10n.t("选择 / 移动编辑标注 (V)", "Select & Edit Annotations (V)"), "V"),
+            (.select, "cursorarrow", L10n.t("选择：移动、缩放或修改标注 (V)", "Select: move, resize, or restyle annotations (V)"), "V"),
             (.rect, "square", L10n.t("矩形 (R)", "Rectangle (R)"), "R"),
             (.ellipse, "circle", L10n.t("椭圆 (E)", "Ellipse (E)"), "E"),
-            (.arrow, "arrow.up.right", L10n.t("箭头 / 曲线箭头 (A)", "Arrow / Curved Arrow (A)"), "A"),
-            (.freehand, "pencil.tip", L10n.t("画笔 (P)", "Freehand (P)"), "P"),
-            (.mosaic, "checkerboard.rectangle", L10n.t("马赛克 / 毛玻璃 (M)", "Mosaic / Frosted Glass (M)"), "M"),
+            (.arrow, "arrow.up.right", L10n.t("箭头 (A)", "Arrow (A)"), "A"),
+            (.freehand, "pencil.tip", L10n.t("画笔 (P)", "Pen (P)"), "P"),
+            (.mosaic, "checkerboard.rectangle", L10n.t("马赛克 (M)", "Mosaic (M)"), "M"),
             (.highlight, "highlighter", L10n.t("高亮 (H)", "Highlight (H)"), "H"),
-            (.text, "textformat", L10n.t("文本工具 (X)", "Text Tool (X)"), "X"),
-            (.counter, "1.circle", L10n.t("序号标注 (N)", "Step Counter (N)"), "N")
+            (.text, "textformat", L10n.t("文字 (X)", "Text (X)"), "X"),
+            (.counter, "1.circle", L10n.t("序号 (N)", "Step Number (N)"), "N")
         ]
     }
 
@@ -269,9 +356,20 @@ struct OverlayToolbarView: View {
                 .transition(.opacity)
             }
 
-            if !state.detectedBarcodes.isEmpty {
-                barcodeRecognitionBar
+            if state.showsMoreActions {
+                moreActionsBar
                     .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if !state.detectedBarcodes.isEmpty {
+                Group {
+                    if state.barcodeBarExpanded {
+                        barcodeRecognitionBar
+                    } else {
+                        barcodeBadge
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if state.beautifyEnabled {
@@ -286,8 +384,86 @@ struct OverlayToolbarView: View {
         }
         .animation(.easeOut(duration: 0.14), value: state.showsSubPanel)
         .animation(.easeOut(duration: 0.14), value: state.beautifyEnabled)
+        .animation(.easeOut(duration: 0.14), value: state.showsMoreActions)
         .animation(.easeOut(duration: 0.14), value: state.detectedBarcodes)
+        .animation(.easeOut(duration: 0.14), value: state.barcodeBarExpanded)
         .animation(.easeOut(duration: 0.14), value: state.statusToast)
+    }
+
+    /// The less frequent actions, with their names and keys spelled out.
+    private var moreActionsBar: some View {
+        HStack(spacing: 4) {
+            if !state.editOnlyMode {
+                MoreActionButton(
+                    symbol: "arrow.up.and.down.square",
+                    title: L10n.t("长截图", "Scrolling Capture"),
+                    key: "S",
+                    disabled: false,
+                    action: onStartScrollCapture
+                )
+                MoreActionButton(
+                    symbol: "video.fill",
+                    title: L10n.t("录屏", "Record"),
+                    key: "W",
+                    disabled: false,
+                    action: onStartRecord
+                )
+            }
+            MoreActionButton(
+                symbol: "text.viewfinder",
+                title: L10n.t("识别文字", "Recognize Text"),
+                key: "O",
+                disabled: false,
+                action: onOCR
+            )
+            MoreActionButton(
+                symbol: state.isSmartRedacting ? "hourglass" : "wand.and.stars",
+                title: L10n.t("自动打码", "Auto-Redact"),
+                key: "I",
+                disabled: state.isSmartRedacting,
+                help: L10n.t("在本机识别并打码邮箱、手机号和 Token", "Find and blur emails, phone numbers, and tokens, on this Mac"),
+                action: onSmartRedact
+            )
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.34), radius: 12, y: 5)
+    }
+
+    /// The collapsed form of the code bar: what was found, and a click to see it.
+    private var barcodeBadge: some View {
+        let count = state.detectedBarcodes.count
+        let isQR = state.detectedBarcodes.first?.symbologyName == "QR Code"
+        let label = count > 1
+            ? L10n.t("发现 \(count) 个码", "\(count) codes found")
+            : (isQR ? L10n.t("发现二维码", "QR code found") : L10n.t("发现条形码", "Barcode found"))
+        return Button {
+            state.barcodeBarExpanded = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: isQR ? "qrcode.viewfinder" : "barcode.viewfinder")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.green)
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: Capsule())
+            .overlay(Capsule().stroke(Color.green.opacity(0.45), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+        .iconHelp(L10n.t("显示内容、复制或打开链接", "Show the content, copy it, or open the link"))
     }
 
     private var barcodeRecognitionBar: some View {
@@ -379,6 +555,17 @@ struct OverlayToolbarView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            Button {
+                state.barcodeBarExpanded = false
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 20)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white.opacity(0.7))
+            .iconHelp(L10n.t("收起", "Collapse"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -457,48 +644,27 @@ struct OverlayToolbarView: View {
 
             barDivider
 
-            // Capture modes & Output actions
+            // Output actions. Scrolling capture, recording, text recognition, and auto-redact are
+            // behind "More" so the toolbar fits over small selections and small screens.
             HStack(spacing: 2) {
-                if !state.editOnlyMode {
-                    ToolbarIconButton(
-                        symbol: "arrow.up.and.down.square",
-                        isSelected: false,
-                        activeColor: Color.accentColor,
-                        disabled: false,
-                        help: L10n.t("滚动长截图 (S)", "Scrolling Capture (S)"),
-                        action: onStartScrollCapture
-                    )
-                    ToolbarIconButton(
-                        symbol: "video.fill",
-                        isSelected: false,
-                        activeColor: Color.accentColor,
-                        disabled: false,
-                        help: L10n.t("区域录屏 / GIF (W)", "Screen Record / GIF (W)"),
-                        action: onStartRecord
-                    )
-                }
                 ToolbarIconButton(
-                    symbol: "text.viewfinder",
-                    isSelected: false,
+                    // Auto-redact can be started with I while the row is closed; its progress shows here.
+                    symbol: state.isSmartRedacting ? "hourglass" : "ellipsis.circle",
+                    isSelected: state.showsMoreActions,
                     activeColor: Color.accentColor,
                     disabled: false,
-                    help: L10n.t("识别文字 (O)", "Recognize Text (O)"),
-                    action: onOCR
-                )
-                ToolbarIconButton(
-                    symbol: state.isSmartRedacting ? "hourglass" : "wand.and.stars",
-                    isSelected: state.isSmartRedacting,
-                    activeColor: Color.cyan,
-                    disabled: state.isSmartRedacting,
-                    help: L10n.t("自动打码邮箱、手机号和 Token，本机识别 (I)", "Auto-Redact Emails, Phones & Tokens on this Mac (I)"),
-                    action: onSmartRedact
-                )
+                    help: state.editOnlyMode
+                        ? L10n.t("更多：识别文字、自动打码", "More: Recognize Text, Auto-Redact")
+                        : L10n.t("更多：长截图、录屏、识别文字、自动打码", "More: Scrolling Capture, Record, Recognize Text, Auto-Redact")
+                ) {
+                    state.showsMoreActions.toggle()
+                }
                 ToolbarIconButton(
                     symbol: "pin",
                     isSelected: false,
                     activeColor: Color.accentColor,
                     disabled: false,
-                    help: L10n.t("置顶贴图 (T)", "Pin Floating Window (T)"),
+                    help: L10n.t("贴图 (T)", "Pin (T)"),
                     action: onPin
                 )
                 ToolbarIconButton(
@@ -506,7 +672,7 @@ struct OverlayToolbarView: View {
                     isSelected: false,
                     activeColor: Color.accentColor,
                     disabled: false,
-                    help: L10n.t("保存文件 (Space / ⌘S)", "Save Image (Space / ⌘S)"),
+                    help: L10n.t("保存 (Space / ⌘S)", "Save (Space / ⌘S)"),
                     action: onSave
                 )
 
@@ -527,7 +693,7 @@ struct OverlayToolbarView: View {
                 .buttonStyle(.plain)
                 .onHover { isCopyHovered = $0 }
                 .padding(.leading, 3)
-                .help(L10n.t("复制到剪贴板 (Enter)", "Copy to Clipboard (Enter)"))
+                .help(L10n.t("复制 (Enter)", "Copy (Enter)"))
             }
         }
         .padding(.horizontal, 8)
@@ -566,7 +732,7 @@ struct OverlayToolbarView: View {
                         Text("\(Int(state.fontSize.rounded()))")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white)
-                            .frame(width: 26, alignment: .trailing)
+                            .frame(width: 34, alignment: .trailing)
                     }
 
                     // Quick font size presets
@@ -611,7 +777,7 @@ struct OverlayToolbarView: View {
                         Text("\(state.mosaicBlockSize)")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white)
-                            .frame(width: 26, alignment: .trailing)
+                            .frame(width: 34, alignment: .trailing)
                     }
 
                     // Mosaic / Frosted Glass opacity slider
@@ -629,10 +795,10 @@ struct OverlayToolbarView: View {
                         )
                         .controlSize(.mini)
                         .frame(width: 96)
-                        Text("\(Int((state.mosaicOpacity * 100).rounded()))")
+                        Text("\(Int((state.mosaicOpacity * 100).rounded()))%")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white)
-                            .frame(width: 26, alignment: .trailing)
+                            .frame(width: 34, alignment: .trailing)
                     }
                 } else {
                     // Stroke / arrow size slider
@@ -653,7 +819,7 @@ struct OverlayToolbarView: View {
                         Text("\(Int(state.strokeWidth.rounded()))")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white)
-                            .frame(width: 26, alignment: .trailing)
+                            .frame(width: 34, alignment: .trailing)
                     }
 
                     // Opacity slider
@@ -671,10 +837,10 @@ struct OverlayToolbarView: View {
                         )
                         .controlSize(.mini)
                         .frame(width: 96)
-                        Text("\(Int((state.opacity * 100).rounded()))")
+                        Text("\(Int((state.opacity * 100).rounded()))%")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(.white)
-                            .frame(width: 26, alignment: .trailing)
+                            .frame(width: 34, alignment: .trailing)
                     }
                 }
             }
@@ -767,7 +933,7 @@ struct OverlayToolbarView: View {
                     isSelected: false,
                     activeColor: Color.red,
                     disabled: false,
-                    help: L10n.t("删除选中标注 (Delete)", "Delete Selected Annotation (Delete)"),
+                    help: L10n.t("删除标注 (Delete)", "Delete Annotation (Delete)"),
                     action: onDeleteSelected
                 )
             }
@@ -943,6 +1109,48 @@ private struct ToolbarIconButton: View {
         if disabled { return Color.white.opacity(0.28) }
         if isSelected { return Color.white }
         return Color.white.opacity(isHovered ? 1.0 : 0.90)
+    }
+}
+
+/// A labelled button in the "More" row: icon, name, and the key that does the same.
+private struct MoreActionButton: View {
+    let symbol: String
+    let title: String
+    let key: String
+    let disabled: Bool
+    var help: String? = nil
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                Text(key)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .foregroundStyle(Color.white.opacity(disabled ? 0.35 : (isHovered ? 1.0 : 0.9)))
+            .background(isHovered && !disabled ? Color.white.opacity(0.15) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { isHovered = $0 }
+        .help(help.map { "\($0) (\(key))" } ?? "\(title) (\(key))")
+        .accessibilityLabel(title)
     }
 }
 

@@ -23,6 +23,27 @@ final class MyShotAppTests: XCTestCase {
         original.reveal_after_save = true
         original.language = .en
         original.hotkeys.capture_area = "Cmd + Shift + 4"
+        original.hotkeys.capture_full_screen = "Opt + F"
+        original.default_annotation_color = .blue
+        original.default_font_size = 28
+        original.default_mosaic_mode = .frostedGlass
+        original.default_mosaic_block_size = 16
+        original.remember_annotation_style = false
+        original.record_quality = .compact
+        original.record_retina = false
+        original.record_countdown_seconds = 0
+        original.record_gif_max_width = 640
+        original.record_save_dir = "/tmp/recordings"
+        original.record_show_cursor = false
+        original.show_capture_thumbnail = false
+        original.thumbnail_corner = .topLeft
+        original.thumbnail_duration_seconds = 10
+        original.lossy_quality = 0.7
+        original.pin_double_click_closes = false
+        original.overlay_dim_opacity = 0.6
+        original.play_capture_sound = true
+        original.hide_desktop_icons = true
+        original.hide_menu_bar_icon = true
 
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(AppConfigModel.self, from: data)
@@ -48,6 +69,105 @@ final class MyShotAppTests: XCTestCase {
         // Configs written before the setting existed keep confirmations on.
         XCTAssertTrue(decoded.show_action_feedback)
         XCTAssertFalse(decoded.reveal_after_save)
+        // Settings added later start at their defaults.
+        XCTAssertEqual(decoded.hotkeys.capture_full_screen, "")
+        XCTAssertEqual(decoded.default_annotation_color, .red)
+        XCTAssertTrue(decoded.remember_annotation_style)
+        XCTAssertEqual(decoded.record_quality, .high)
+        XCTAssertTrue(decoded.record_retina)
+        XCTAssertEqual(decoded.record_countdown_seconds, 3)
+        XCTAssertTrue(decoded.record_show_cursor)
+        XCTAssertEqual(decoded.effectiveRecordSaveDir, decoded.save_dir)
+        XCTAssertTrue(decoded.show_capture_thumbnail)
+        XCTAssertEqual(decoded.thumbnail_corner, .bottomRight)
+        XCTAssertEqual(decoded.thumbnail_duration_seconds, 6)
+        XCTAssertEqual(decoded.lossy_quality, 0.9)
+        XCTAssertTrue(decoded.pin_double_click_closes)
+        XCTAssertEqual(decoded.overlay_dim_opacity, 0.45)
+        XCTAssertFalse(decoded.play_capture_sound)
+        XCTAssertFalse(decoded.hide_desktop_icons)
+        XCTAssertFalse(decoded.hide_menu_bar_icon)
+    }
+
+    func testSettingsSearchFindsPagesInEitherLanguage() {
+        XCTAssertEqual(PrefCategory.allCases.filter { $0.matches(search: "") }.count, PrefCategory.allCases.count)
+        XCTAssertTrue(PrefCategory.output.matches(search: "Watermark"))
+        XCTAssertTrue(PrefCategory.output.matches(search: "水印"))
+        XCTAssertTrue(PrefCategory.record.matches(search: "倒计时"))
+        XCTAssertTrue(PrefCategory.capture.matches(search: "dim"))
+        XCTAssertTrue(PrefCategory.general.matches(search: "menu bar"))
+        XCTAssertFalse(PrefCategory.pin.matches(search: "watermark"))
+        XCTAssertTrue(PrefCategory.allCases.filter { $0.matches(search: "zzqx") }.isEmpty)
+    }
+
+    func testAnnotationStyleIsRememberedUntilADefaultChanges() {
+        let saved = UserDefaults.standard.data(forKey: AnnotationStyleMemory.storageKey)
+        defer {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: AnnotationStyleMemory.storageKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: AnnotationStyleMemory.storageKey)
+            }
+        }
+        var config = AppConfigModel.defaultConfig()
+        config.remember_annotation_style = true
+
+        let first = OverlayToolbarState()
+        first.restoreRemembered(config: config)
+        first.selectedColor = .green
+        first.fontSize = 40
+        first.remember(config: config)
+        // Stored for the next launch, too.
+        XCTAssertNotNil(UserDefaults.standard.data(forKey: AnnotationStyleMemory.storageKey))
+
+        let second = OverlayToolbarState()
+        second.restoreRemembered(config: config)
+        XCTAssertEqual(second.selectedColor, .green)
+        XCTAssertEqual(second.fontSize, 40)
+
+        // A changed default wins over the remembered style.
+        config.default_annotation_color = .purple
+        let third = OverlayToolbarState()
+        third.restoreRemembered(config: config)
+        XCTAssertEqual(third.selectedColor, .purple)
+        XCTAssertEqual(third.fontSize, config.default_font_size)
+
+        // Turned off: every capture starts from the defaults, and nothing is kept.
+        config.remember_annotation_style = false
+        third.remember(config: config)
+        XCTAssertNil(AnnotationStyleMemory.lastUsed)
+        let fourth = OverlayToolbarState()
+        fourth.restoreRemembered(config: config)
+        XCTAssertEqual(fourth.selectedColor, .purple)
+    }
+
+    func testRecordQualityBitratesAndFullScreenAutomation() throws {
+        XCTAssertGreaterThan(RecordQuality.high.bitrate(width: 2880, height: 1800), RecordQuality.standard.bitrate(width: 2880, height: 1800))
+        XCTAssertGreaterThan(RecordQuality.standard.bitrate(width: 2880, height: 1800), RecordQuality.compact.bitrate(width: 2880, height: 1800))
+        // Small areas still get a usable floor.
+        XCTAssertEqual(RecordQuality.compact.bitrate(width: 10, height: 10), 1_200_000)
+
+        XCTAssertEqual(
+            AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://capture-fullscreen"))),
+            .captureFullScreen
+        )
+        var hotkeys = HotkeyConfigModel()
+        XCTAssertEqual(hotkeys[.captureFullScreen], "")
+        hotkeys[.captureFullScreen] = "Opt + F"
+        XCTAssertEqual(hotkeys.capture_full_screen, "Opt + F")
+    }
+
+    func testOverlayShortcutSheetListsEveryTool() {
+        let rows = OverlayShortcutSheet.columns().flatMap { $0 }.flatMap(\.rows)
+        XCTAssertFalse(rows.isEmpty)
+        for row in rows {
+            XCTAssertFalse(row.key.isEmpty)
+            XCTAssertFalse(row.text.isEmpty)
+        }
+        let keys = rows.map(\.key).joined(separator: " ")
+        for tool in ["V", "R", "E", "A", "P", "M", "H", "X", "N"] {
+            XCTAssertTrue(keys.contains(tool), "missing \(tool)")
+        }
     }
 
     func testLocalizationHelper() {
@@ -257,8 +377,13 @@ final class MyShotAppTests: XCTestCase {
             .openPreferences(tab: "record")
         )
         XCTAssertEqual(PrefCategory.fromAutomationTab("record"), .record)
-        XCTAssertEqual(PrefCategory.fromAutomationTab(" Quick-Start "), .quickStart)
-        XCTAssertEqual(PrefCategory.fromAutomationTab("hotkeys"), .capture)
+        // Quick Start became the welcome window, shown from General.
+        XCTAssertEqual(PrefCategory.fromAutomationTab(" Quick-Start "), .general)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("hotkeys"), .hotkeys)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("shortcuts"), .hotkeys)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("watermark"), .output)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("save"), .output)
+        XCTAssertEqual(PrefCategory.fromAutomationTab("shadow"), .beautify)
         XCTAssertEqual(PrefCategory.fromAutomationTab("frames"), .beautify)
         XCTAssertEqual(PrefCategory.fromAutomationTab("privacy"), .general)
         XCTAssertNil(PrefCategory.fromAutomationTab("nope"))
@@ -367,6 +492,52 @@ final class MyShotAppTests: XCTestCase {
 
         // An image without a usable RGB space renders as sRGB.
         XCTAssertEqual(ImageExportEngine.renderingColorSpace(for: nil).name as String?, CGColorSpace.sRGB as String)
+    }
+
+    func testDropShadowIsOnlyAddedToWindowCaptures() throws {
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 120,
+            height: 80,
+            bitsPerComponent: 8,
+            bytesPerRow: 120 * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
+        let source = try XCTUnwrap(ctx.makeImage())
+
+        var config = AppConfigModel.defaultConfig()
+        config.add_shadow = true
+        config.shadow_size_px = 18
+        config.auto_round_corners = false
+        config.watermark_enabled = false
+
+        // An area capture keeps the exact size of the selection: no transparent shadow margin.
+        let area = try XCTUnwrap(ImageExportEngine.renderExport(
+            source: source,
+            cropPx: CGRect(x: 10, y: 10, width: 80, height: 50),
+            annotations: [],
+            scale: 1,
+            config: config,
+            beautifyOverride: false
+        ))
+        XCTAssertEqual(area.width, 80)
+        XCTAssertEqual(area.height, 50)
+
+        // A window capture gets the shadow, which makes the image larger.
+        let window = try XCTUnwrap(ImageExportEngine.renderExport(
+            source: source,
+            cropPx: CGRect(x: 10, y: 10, width: 80, height: 50),
+            annotations: [],
+            scale: 1,
+            config: config,
+            beautifyOverride: false,
+            isWindowCapture: true
+        ))
+        XCTAssertGreaterThan(window.width, 80)
+        XCTAssertGreaterThan(window.height, 50)
     }
 
     func testWatermarkRenderingAndConfigRoundTrip() throws {
@@ -1237,6 +1408,41 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(OverlayHint.shouldShow(defaults: defaults, now: start.addingTimeInterval(100_000)))
     }
 
+    func testHistoryIsGroupedByDateAndArrowKeysCrossHeadings() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        func date(_ y: Int, _ m: Int, _ d: Int) throws -> Date {
+            try XCTUnwrap(calendar.date(from: DateComponents(year: y, month: m, day: d, hour: 10)))
+        }
+        struct Entry: Identifiable { let id = UUID(); let date: Date }
+        let now = try date(2026, 6, 15)
+        let entries = [
+            Entry(date: try date(2026, 6, 15)), Entry(date: try date(2026, 6, 15)),
+            Entry(date: try date(2026, 6, 14)),
+            Entry(date: try date(2026, 6, 11)),
+            Entry(date: try date(2026, 5, 25)),
+            Entry(date: try date(2026, 2, 3)),
+            Entry(date: try date(2025, 2, 3)),
+        ]
+        let sections = HistoryDateSection.group(entries, date: \.date, isEnglish: true, now: now, calendar: calendar)
+        XCTAssertEqual(sections.map(\.title).prefix(4), ["Today", "Yesterday", "Previous 7 Days", "Previous 30 Days"])
+        XCTAssertEqual(sections.map(\.items.count), [2, 1, 1, 1, 1, 1])
+        XCTAssertEqual(sections[4].title, "February")
+        XCTAssertTrue(sections[5].title.contains("2025"))
+        XCTAssertEqual(HistoryExportName.timestamp(for: try date(2026, 6, 15)), "2026-06-15 at 10.00.00")
+
+        // Sections of 5 and 2 entries, 3 columns: rows [0 1 2] [3 4] | [5 6].
+        let sizes = [5, 2]
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 1, down: true, sectionSizes: sizes, columns: 3), 4)
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 2, down: true, sectionSizes: sizes, columns: 3), 4)
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 4, down: true, sectionSizes: sizes, columns: 3), 6)
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 3, down: true, sectionSizes: sizes, columns: 3), 5)
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 6, down: true, sectionSizes: sizes, columns: 3), 6)
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 6, down: false, sectionSizes: sizes, columns: 3), 4)
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 5, down: false, sectionSizes: sizes, columns: 3), 3)
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 4, down: false, sectionSizes: sizes, columns: 3), 1)
+        XCTAssertEqual(HistoryGridNavigation.verticalTarget(from: 0, down: false, sectionSizes: sizes, columns: 3), 0)
+    }
+
     func testHistoryDatesAreRelativeAndShowTheYearOnlyWhenNeeded() throws {
         let calendar = Calendar(identifier: .gregorian)
         func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 10) throws -> Date {
@@ -1302,11 +1508,11 @@ final class MyShotAppTests: XCTestCase {
         let saved = UserDefaults.standard.string(forKey: "preferencesLastCategory")
         defer { UserDefaults.standard.set(saved, forKey: "preferencesLastCategory") }
         UserDefaults.standard.removeObject(forKey: "preferencesLastCategory")
-        XCTAssertEqual(PrefCategory.lastViewed, .quickStart)
+        XCTAssertEqual(PrefCategory.lastViewed, .general)
         PrefCategory.lastViewed = .pin
         XCTAssertEqual(PrefCategory.lastViewed, .pin)
         UserDefaults.standard.set("gone", forKey: "preferencesLastCategory")
-        XCTAssertEqual(PrefCategory.lastViewed, .quickStart)
+        XCTAssertEqual(PrefCategory.lastViewed, .general)
     }
 
     func testOCRLanguagesTellVisionWhatToExpect() {

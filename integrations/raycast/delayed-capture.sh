@@ -8,7 +8,7 @@
 # Optional parameters:
 # @raycast.icon ⏱️
 # @raycast.packageName myShot
-# @raycast.description Start a myShot capture after a countdown (default from Preferences)
+# @raycast.description Start a myShot capture after a countdown (default from Settings)
 # @raycast.argument1 { "type": "text", "placeholder": "Seconds (optional)", "optional": true }
 
 seconds="${1:-}"

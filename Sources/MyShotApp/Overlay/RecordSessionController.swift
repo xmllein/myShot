@@ -238,12 +238,18 @@ final class RecordSessionController {
         configStore.config.record_mic_device_uid = state.selectedMicDeviceUID
         configStore.config.record_camera_pip = state.cameraPipEnabled
         configStore.config.record_input_highlights = state.showInputHighlights
+        configStore.config.record_show_cursor = state.showCursor
 
-        // Hide setup bar during 3-second countdown centered inside the recording region
+        // Hide the setup bar during the countdown, centered inside the recording region.
         controlPanel.orderOut(nil)
+        let countdown = configStore.config.record_countdown_seconds
+        guard countdown > 0 else {
+            beginActualRecording()
+            return
+        }
         let appKitSel = appKitSelectionRect
         countdownHUD = CountdownHUDController(
-            seconds: 3,
+            seconds: countdown,
             centerIn: appKitSel,
             accentColor: .red,
             subtitle: L10n.t("即将开始录屏", "Recording")
@@ -315,7 +321,10 @@ final class RecordSessionController {
                 preferredMicDeviceUID: self.state.selectedMicDeviceUID,
                 showCursor: self.state.showCursor,
                 includedWindowIDs: includedIDs,
-                outputDirectory: self.configStore.config.save_dir
+                outputDirectory: self.configStore.config.effectiveRecordSaveDir,
+                quality: self.configStore.config.record_quality,
+                retina: self.configStore.config.record_retina,
+                gifMaxWidth: self.configStore.config.record_gif_max_width
             )
 
             do {

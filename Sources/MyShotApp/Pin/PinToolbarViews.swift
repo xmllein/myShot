@@ -54,7 +54,7 @@ struct PinHoverBarView: View {
                     .foregroundStyle(state.isAnnotating ? .white : .primary)
             }
             .buttonStyle(.plain)
-            .iconToggleHelp(L10n.t("直接标注贴图 (A)", "Annotate Pin Directly (A)"), isOn: state.isAnnotating)
+            .iconToggleHelp(L10n.t("标注 (A)", "Annotate (A)"), isOn: state.isAnnotating)
 
             Button(action: onToggleCompare) {
                 Image(systemName: "square.on.square.intersection.dashed")
@@ -64,7 +64,7 @@ struct PinHoverBarView: View {
                     .foregroundStyle(state.isCompareMode ? .white : .primary)
             }
             .buttonStyle(.plain)
-            .iconHelp(L10n.t("半透明 UI 像素对比模式 (C)", "Translucent UI Pixel Compare Mode (C)"))
+            .iconHelp(L10n.t("对比：半透明叠加 (C)", "Compare: Translucent Overlay (C)"))
 
             if !state.isCompactWidth {
                 Divider().frame(height: 14)

@@ -99,7 +99,7 @@ struct PinFromClipboardAppIntent: AppIntent {
 @available(macOS 13.0, *)
 struct FrameClipboardImageAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Frame Clipboard Image"
-    static var description = IntentDescription("Put the clipboard image in a device frame, as set in myShot Preferences.")
+    static var description = IntentDescription("Put the clipboard image in a device frame, as set in myShot Settings.")
     static var openAppWhenRun: Bool = true
 
     @MainActor

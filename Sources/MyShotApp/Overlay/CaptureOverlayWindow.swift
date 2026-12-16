@@ -157,14 +157,59 @@ enum OverlayHint {
     }
 }
 
+/// The keys of the capture overlay, shown over it with `?`.
+enum OverlayShortcutSheet {
+    struct Section {
+        let title: String
+        let rows: [(key: String, text: String)]
+    }
+
+    /// Left column first (before selecting, finishing), then the right one (annotating).
+    static func columns() -> [[Section]] {
+        let selecting = Section(title: L10n.t("框选前", "Before selecting"), rows: [
+            (L10n.t("拖拽", "Drag"), L10n.t("框选区域", "Select an area")),
+            (L10n.t("单击", "Click"), L10n.t("选择窗口", "Pick a window")),
+            (L10n.t("⇧ 单击", "⇧ Click"), L10n.t("选择多个窗口", "Pick several windows")),
+            (L10n.t("⇧ 拖拽", "⇧ Drag"), L10n.t("正方形选区", "Square selection")),
+            ("H ⇧H R", L10n.t("复制颜色", "Copy the color"))
+        ])
+        let finishing = Section(title: L10n.t("完成", "Finish"), rows: [
+            ("Enter", L10n.t("复制", "Copy")),
+            ("Space", L10n.t("保存", "Save")),
+            ("T", L10n.t("贴图", "Pin")),
+            ("S  W", L10n.t("长截图、录屏", "Scroll capture, record")),
+            ("O  I", L10n.t("识别文字、自动打码", "Recognize text, redact")),
+            ("Esc", L10n.t("退一步，最后退出", "Step back, then quit"))
+        ])
+        let annotating = Section(title: L10n.t("标注", "Annotate"), rows: [
+            ("V", L10n.t("选择标注", "Select annotations")),
+            ("R E A", L10n.t("矩形、椭圆、箭头", "Rectangle, ellipse, arrow")),
+            ("P M H", L10n.t("画笔、马赛克、高亮", "Pen, mosaic, highlight")),
+            ("X N", L10n.t("文字、序号", "Text, step number")),
+            (L10n.t("滚轮", "Scroll"), L10n.t("粗细、字号", "Width, font size")),
+            (L10n.t("⇧ 拖拽", "⇧ Drag"), L10n.t("正方形、45° 箭头", "Square, 45° arrow")),
+            (L10n.t("方向键", "Arrows"), L10n.t("移动 1 px，⇧ 10 px", "Move 1 px, ⇧ 10 px")),
+            (L10n.t("⌥ 方向键", "⌥ Arrows"), L10n.t("调整选区大小", "Resize the selection")),
+            ("⌫", L10n.t("删除标注", "Delete annotation")),
+            ("⌘Z ⌘⇧Z", L10n.t("撤销、重做", "Undo, redo"))
+        ])
+        return [[selecting, finishing], [annotating]]
+    }
+
+    /// Whether `event` asks for the sheet: "?" on any layout, half- or full-width.
+    static func isToggleKey(_ event: NSEvent) -> Bool {
+        let chars = event.characters ?? ""
+        return chars == "?" || chars == "？"
+    }
+}
+
 /// Receives the system color panel's changes for the capture overlay.
 private final class ColorPanelTarget: NSObject {
     var onChange: ((FfiRgbaColor) -> Void)?
 
     @objc func colorChanged(_ sender: NSColorPanel) {
-        guard let rgb = sender.color.usingColorSpace(.sRGB) else { return }
-        func byte(_ v: CGFloat) -> UInt8 { UInt8((min(1, max(0, v)) * 255).rounded()) }
-        onChange?(FfiRgbaColor(r: byte(rgb.redComponent), g: byte(rgb.greenComponent), b: byte(rgb.blueComponent), a: 255))
+        guard let color = FfiRgbaColor(opaque: sender.color) else { return }
+        onChange?(color)
     }
 }
 
@@ -205,6 +250,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private let colorPanelTarget = ColorPanelTarget()
     private var ownsColorPanel = false
     private let showsSelectionHint: Bool
+    /// The list of keys, toggled with `?`.
+    private var showsShortcutSheet = false
     private let ocrMode: Bool
     private let recordMode: Bool
     /// Started from "Scrolling Capture" in the menu: the first selection goes straight to scroll capture.
@@ -302,7 +349,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         self.sampleBitmap = NSBitmapImageRep(cgImage: capture.image)
         super.init(frame: frame)
 
-        toolbarState.restoreRemembered(strokeWidthDefault: config.default_stroke_width)
+        toolbarState.restoreRemembered(config: config)
         toolbarState.beautifyEnabled = beautifyMode || config.beautify_enabled
         toolbarState.frameStyle = config.beautify_frame_style
         toolbarState.beautifyPreset = config.beautify_preset
@@ -377,6 +424,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         resetToolbarDragTracking()
         toolbarState.detectedBarcodes = []
         toolbarState.isSmartRedacting = false
+        toolbarState.showsMoreActions = false
         toolbarState.statusToast = nil
         toolbarState.canUndo = false
         toolbarState.canRedo = false
@@ -655,7 +703,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func finishWithAction(_ kind: ExportKind) {
-        toolbarState.remember(strokeWidthDefault: config.default_stroke_width)
+        toolbarState.remember(config: config)
         barcodeTask?.cancel()
         smartRedactTask?.cancel()
         commitActiveTextField()
@@ -689,6 +737,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             // OCR runs on clean unframed & unwatermarked pixels for maximum text accuracy
             let beautify = (kind == .ocr) ? false : toolbarState.beautifyEnabled
             let watermarkOverride: Bool? = (kind == .ocr) ? false : nil
+            // A selection that is exactly a window (picked by clicking it) gets the window shadow.
+            let isWindowCapture = windows.contains { $0.rectTopLeft == sel }
             exported = ImageExportEngine.renderExport(
                 source: capture.image,
                 cropPx: cropPx,
@@ -696,7 +746,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 scale: avgScale,
                 config: config,
                 beautifyOverride: beautify,
-                watermarkOverride: watermarkOverride
+                watermarkOverride: watermarkOverride,
+                isWindowCapture: isWindowCapture
             )
             outSel = sel
         } else {
@@ -1051,6 +1102,18 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let keyCode = event.keyCode
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
+        // ? shows or hides the list of keys; Esc hides it before doing anything else.
+        if OverlayShortcutSheet.isToggleKey(event) {
+            showsShortcutSheet.toggle()
+            needsDisplay = true
+            return
+        }
+        if showsShortcutSheet && keyCode == 53 {
+            showsShortcutSheet = false
+            needsDisplay = true
+            return
+        }
+
         // Delete / Forward Delete -> remove selected annotation
         if (keyCode == 51 || keyCode == 117), selectedAnnotationIndex != nil {
             deleteSelectedAnnotation()
@@ -1257,6 +1320,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
         window?.makeFirstResponder(self)
+        if showsShortcutSheet {
+            showsShortcutSheet = false
+            needsDisplay = true
+        }
         let pt = convert(event.locationInWindow, from: nil)
         if let host = toolbarHost, !host.isHidden, host.frame.contains(pt) {
             return
@@ -1803,7 +1870,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         ctx.restoreGState()
 
         let accent = NSColor.controlAccentColor
-        let scrimColor = NSColor(white: 0, alpha: 0.45)
+        let scrimColor = NSColor(white: 0, alpha: CGFloat(min(0.8, max(0.1, config.overlay_dim_opacity))))
 
         if let sel = selection {
             drawFourQuadrantScrim(ctx: ctx, cutout: sel, color: scrimColor)
@@ -1940,6 +2007,87 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 drawSelectionHint(near: pos)
             }
         }
+
+        if showsShortcutSheet {
+            drawShortcutSheet()
+        }
+    }
+
+    /// The list of keys, centered over the overlay (`?` toggles it, Esc or a click closes it).
+    private func drawShortcutSheet() {
+        let columns = OverlayShortcutSheet.columns()
+        let titleAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold),
+            .foregroundColor: NSColor(white: 0.62, alpha: 1)
+        ]
+        let keyAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold),
+            .foregroundColor: NSColor(red: 0.51, green: 0.76, blue: 1.0, alpha: 1)
+        ]
+        let textAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .regular),
+            .foregroundColor: NSColor.white
+        ]
+        let headerAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ]
+        let footAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            .foregroundColor: NSColor(white: 0.62, alpha: 1)
+        ]
+
+        let pad: CGFloat = 20
+        let rowH: CGFloat = 19
+        let titleH: CGFloat = 20
+        let sectionGap: CGFloat = 10
+        let keyColW: CGFloat = 88
+        let textColW: CGFloat = 176
+        let colGap: CGFloat = 28
+        let headerH: CGFloat = 28
+        let footerH: CGFloat = 24
+
+        func columnHeight(_ sections: [OverlayShortcutSheet.Section]) -> CGFloat {
+            sections.reduce(0) { $0 + titleH + CGFloat($1.rows.count) * rowH } + CGFloat(max(0, sections.count - 1)) * sectionGap
+        }
+        let bodyH = columns.map(columnHeight).max() ?? 0
+        let width = pad * 2 + CGFloat(columns.count) * (keyColW + textColW) + CGFloat(max(0, columns.count - 1)) * colGap
+        let height = pad * 2 + headerH + bodyH + footerH
+        let panel = CGRect(
+            x: (bounds.width - width) * 0.5,
+            y: max(8, (bounds.height - height) * 0.5),
+            width: width,
+            height: height
+        )
+        let path = NSBezierPath(roundedRect: panel, xRadius: 12, yRadius: 12)
+        NSColor(white: 0.08, alpha: 0.94).setFill()
+        path.fill()
+        NSColor(white: 1, alpha: 0.14).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+
+        let header = L10n.t("快捷键", "Keyboard Shortcuts")
+        (header as NSString).draw(at: CGPoint(x: panel.minX + pad, y: panel.minY + pad - 2), withAttributes: headerAttrs)
+
+        for (colIndex, sections) in columns.enumerated() {
+            let colX = panel.minX + pad + CGFloat(colIndex) * (keyColW + textColW + colGap)
+            var y = panel.minY + pad + headerH
+            for (sectionIndex, section) in sections.enumerated() {
+                if sectionIndex > 0 { y += sectionGap }
+                (section.title as NSString).draw(at: CGPoint(x: colX, y: y + 2), withAttributes: titleAttrs)
+                y += titleH
+                for row in section.rows {
+                    let key = Self.truncatedToWidth(row.key, maxWidth: keyColW - 8, attributes: keyAttrs)
+                    let text = Self.truncatedToWidth(row.text, maxWidth: textColW - 4, attributes: textAttrs)
+                    (key as NSString).draw(at: CGPoint(x: colX, y: y + 1), withAttributes: keyAttrs)
+                    (text as NSString).draw(at: CGPoint(x: colX + keyColW, y: y), withAttributes: textAttrs)
+                    y += rowH
+                }
+            }
+        }
+
+        let foot = L10n.t("拖动工具栏可以移动它 · 再按 ? 或 Esc 关闭", "Drag the toolbar to move it · Press ? or Esc to close")
+        (foot as NSString).draw(at: CGPoint(x: panel.minX + pad, y: panel.maxY - pad - 12), withAttributes: footAttrs)
     }
 
     /// Creating the selection or dragging one of its edges or corners (not moving it whole).
@@ -1956,8 +2104,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// selection exists. Shown for a user's first captures only (see `OverlayHint`).
     private func drawSelectionHint(near pos: CGPoint) {
         let text = L10n.t(
-            "拖拽框选 · 单击选窗口 · ⇧ 单击多选 · H 复制色值 · Esc 退出",
-            "Drag to select · Click a window · ⇧-click for several · H copies the color · Esc quits"
+            "拖拽框选 · 单击选窗口 · ⇧ 单击多选 · H 复制色值 · ? 全部快捷键 · Esc 退出",
+            "Drag to select · Click a window · ⇧-click for several · H copies the color · ? all keys · Esc quits"
         )
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
@@ -2037,10 +2185,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func drawMagnifierLoupe(ctx: CGContext, pos: CGPoint, showsColorKeys: Bool) {
-        let loupeW: CGFloat = 140
+        let loupeW: CGFloat = 160
         let headerH: CGFloat = 20
-        let previewH: CGFloat = 84
-        let footerH: CGFloat = 34
+        let previewH: CGFloat = 100
+        let footerH: CGFloat = 40
         let totalH = headerH + previewH + footerH
         let offset: CGFloat = 18
 
@@ -2068,17 +2216,21 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             withAttributes: hAttrs
         )
 
-        // Zoomed pixel preview
+        // Zoomed pixel preview: an odd number of pixels across, so one pixel sits in the middle.
         let previewRect = CGRect(x: card.minX + 2, y: card.minY + headerH, width: loupeW - 4, height: previewH)
         let (px, py, rgb) = samplePixel(at: pos)
-        let halfW = Int(11 * capture.scaleFactor)
-        let halfH = Int(7 * capture.scaleFactor)
+        let halfW = max(3, Int((7 * capture.scaleFactor).rounded()))
+        let halfH = max(2, Int((CGFloat(halfW) * previewRect.height / previewRect.width).rounded()))
+        let cols = halfW * 2 + 1
+        let rows = halfH * 2 + 1
         let cropRect = CGRect(
-            x: max(0, min(capture.image.width - halfW * 2, px - halfW)),
-            y: max(0, min(capture.image.height - halfH * 2, py - halfH)),
-            width: halfW * 2,
-            height: halfH * 2
+            x: max(0, min(capture.image.width - cols, px - halfW)),
+            y: max(0, min(capture.image.height - rows, py - halfH)),
+            width: cols,
+            height: rows
         )
+        let cellW = previewRect.width / CGFloat(cols)
+        let cellH = previewRect.height / CGFloat(rows)
         if let sub = capture.image.cropping(to: cropRect) {
             ctx.saveGState()
             ctx.interpolationQuality = .none
@@ -2088,35 +2240,76 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             ctx.restoreGState()
         }
 
-        // Crosshair inside loupe
-        ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
-        ctx.setLineWidth(1)
-        ctx.move(to: CGPoint(x: previewRect.minX, y: previewRect.midY))
-        ctx.addLine(to: CGPoint(x: previewRect.maxX, y: previewRect.midY))
-        ctx.move(to: CGPoint(x: previewRect.midX, y: previewRect.minY))
-        ctx.addLine(to: CGPoint(x: previewRect.midX, y: previewRect.maxY))
-        ctx.strokePath()
+        // Pixel grid, when the pixels are large enough to tell apart.
+        if cellW >= 5 {
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor(white: 1, alpha: 0.10).cgColor)
+            ctx.setLineWidth(0.5)
+            for c in 1..<cols {
+                let gx = previewRect.minX + CGFloat(c) * cellW
+                ctx.move(to: CGPoint(x: gx, y: previewRect.minY))
+                ctx.addLine(to: CGPoint(x: gx, y: previewRect.maxY))
+            }
+            for r in 1..<rows {
+                let gy = previewRect.minY + CGFloat(r) * cellH
+                ctx.move(to: CGPoint(x: previewRect.minX, y: gy))
+                ctx.addLine(to: CGPoint(x: previewRect.maxX, y: gy))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
 
-        // Footer: coords + RGB + HEX [H/R]
-        let fTop = card.minY + headerH + previewH + 4
+        // The sampled pixel, outlined (where it lands in the crop, which is clamped at image edges).
+        let centerCell = CGRect(
+            x: previewRect.minX + CGFloat(px - Int(cropRect.minX)) * cellW,
+            y: previewRect.minY + CGFloat(py - Int(cropRect.minY)) * cellH,
+            width: cellW,
+            height: cellH
+        )
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.stroke(centerCell.insetBy(dx: -1, dy: -1))
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.6).cgColor)
+        ctx.setLineWidth(0.75)
+        ctx.stroke(centerCell.insetBy(dx: -2.25, dy: -2.25))
+
+        // Footer: coordinates and RGB, then a swatch of the color with its HEX and the copy keys.
+        let fTop = card.minY + headerH + previewH + 5
         let fAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .regular),
+            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular),
             .foregroundColor: NSColor(white: 0.86, alpha: 1.0)
         ]
-        ("\(px),\(py)" as NSString).draw(at: CGPoint(x: card.minX + 6, y: fTop), withAttributes: fAttrs)
+        ("\(px),\(py)" as NSString).draw(at: CGPoint(x: card.minX + 7, y: fTop), withAttributes: fAttrs)
 
         let rgbText = "\(rgb.0),\(rgb.1),\(rgb.2)"
         let rgbSz = (rgbText as NSString).size(withAttributes: fAttrs)
-        (rgbText as NSString).draw(at: CGPoint(x: card.maxX - 6 - rgbSz.width, y: fTop), withAttributes: fAttrs)
+        (rgbText as NSString).draw(at: CGPoint(x: card.maxX - 7 - rgbSz.width, y: fTop), withAttributes: fAttrs)
 
-        // H copies #HEX, ⇧H copies HEX without #, R copies rgb().
-        let hexText = String(format: "#%02X%02X%02X", rgb.0, rgb.1, rgb.2) + (showsColorKeys ? "  H ⇧H R" : "")
+        let line2 = fTop + 16
+        let swatch = CGRect(x: card.minX + 7, y: line2 + 1, width: 12, height: 12)
+        ctx.setFillColor(NSColor(srgbRed: CGFloat(rgb.0) / 255, green: CGFloat(rgb.1) / 255, blue: CGFloat(rgb.2) / 255, alpha: 1).cgColor)
+        ctx.fill(swatch)
+        ctx.setStrokeColor(NSColor(white: 1, alpha: 0.45).cgColor)
+        ctx.setLineWidth(1)
+        ctx.stroke(swatch.insetBy(dx: -0.5, dy: -0.5))
+
+        let hexText = String(format: "#%02X%02X%02X", rgb.0, rgb.1, rgb.2)
         let hexAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 9.5, weight: .medium),
+            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
             .foregroundColor: NSColor(red: 0.51, green: 0.76, blue: 1.0, alpha: 1.0)
         ]
-        let hexSz = (hexText as NSString).size(withAttributes: hexAttrs)
-        (hexText as NSString).draw(at: CGPoint(x: card.maxX - 6 - hexSz.width, y: fTop + 13), withAttributes: hexAttrs)
+        (hexText as NSString).draw(at: CGPoint(x: swatch.maxX + 6, y: line2), withAttributes: hexAttrs)
+
+        // H copies #HEX, ⇧H copies HEX without #, R copies rgb().
+        if showsColorKeys {
+            let keyAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 10, weight: .medium),
+                .foregroundColor: NSColor(white: 0.62, alpha: 1.0)
+            ]
+            let keys = "H ⇧H R"
+            let keySz = (keys as NSString).size(withAttributes: keyAttrs)
+            (keys as NSString).draw(at: CGPoint(x: card.maxX - 7 - keySz.width, y: line2 + 1), withAttributes: keyAttrs)
+        }
     }
 
     /// Shortens `text` with a trailing "…" so it fits `maxWidth`; CJK and Latin titles get the same room.

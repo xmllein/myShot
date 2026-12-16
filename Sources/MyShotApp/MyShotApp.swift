@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusItem: NSStatusItem?
     private var recordMenuItem: NSMenuItem?
     private var closePinsMenuItem: NSMenuItem?
+    private var reopenPinMenuItem: NSMenuItem?
+    /// The pin closed last (image with annotations, and where it was), for *Reopen Closed Pin*.
+    private var lastClosedPin: (image: CGImage, displayID: CGDirectDisplayID?, rectTopLeft: CGRect?)?
     private var recentMenuItem: NSMenuItem?
     private var hotkeyManager: HotkeyManager?
     private var preferencesWindow: NSWindow?
@@ -146,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         configStore.onLanguageChanged = { [weak self] in
             self?.setupMainMenu()
             self?.rebuildMenuBarMenu()
-            self?.preferencesWindow?.title = L10n.t("myShot 偏好设置", "myShot Preferences")
+            self?.preferencesWindow?.title = L10n.t("myShot 设置", "myShot Settings")
             self?.historyWindow?.title = L10n.t("myShot 截图历史", "myShot Screenshot History")
         }
         setupMainMenu()
@@ -228,6 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // Triggered by a URL (another app or a web page) and finishes without any overlay:
             // always confirm visibly that the clipboard was replaced.
             captureWindowUnderCursor(confirmVisibly: true)
+        case .captureFullScreen:
+            captureFullScreen(delayMs: 80)
         case let .delayedCapture(seconds):
             startDelayedCapture(overrideSeconds: seconds)
         case .captureOCR:
@@ -287,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         // AppKit treats the first submenu as the application menu.
         let appMenu = submenu("myShot")
-        add(appMenu, L10n.t("偏好设置…", "Settings…"), #selector(openPreferences), ",", target: self)
+        add(appMenu, L10n.t("设置…", "Settings…"), #selector(openPreferences), ",", target: self)
 
         let editMenu = submenu(L10n.t("编辑", "Edit"))
         add(editMenu, L10n.t("撤销", "Undo"), Selector(("undo:")), "z")
@@ -318,6 +323,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         self.statusItem = item
         rebuildMenuBarMenu()
+        applyMenuBarIconVisibility()
+        configStore.onMenuBarIconVisibilityChanged = { [weak self] in
+            self?.applyMenuBarIconVisibility()
+        }
+    }
+
+    /// The icon can be hidden in Settings; it still shows while recording, where it is the timer
+    /// and the way to stop.
+    private func applyMenuBarIconVisibility() {
+        let recording = activeRecordSession?.isCurrentlyRecording == true
+        statusItem?.isVisible = !configStore.config.hide_menu_bar_icon || recording
+    }
+
+    /// Opening myShot again (Finder, Spotlight) while it runs shows Settings, the way back when
+    /// the menu bar icon is hidden. Pins count as visible windows, so `flag` is not consulted.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openPreferences()
+        return false
     }
 
     private func rebuildMenuBarMenu() {
@@ -342,6 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add("截图", "Capture", #selector(menuCaptureArea), hotkey: hotkeys.capture_area)
         add("截取上次区域", "Capture Last Area", #selector(menuCaptureLastArea), hotkey: hotkeys.capture_last_area)
         add("截取光标下窗口", "Capture Window Under Cursor", #selector(menuCaptureWindowUnderCursor), hotkey: hotkeys.capture_window_under_cursor)
+        add("全屏截图", "Capture Full Screen", #selector(menuCaptureFullScreen), hotkey: hotkeys.capture_full_screen)
         add("延时截图", "Delayed Capture", #selector(menuDelayedCapture), hotkey: hotkeys.capture_delayed)
         add("长截图", "Scrolling Capture", #selector(menuScrollCapture), hotkey: hotkeys.scroll_capture)
 
@@ -352,6 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add("从剪贴板贴图", "Pin from Clipboard", #selector(menuPinFromClipboard), hotkey: hotkeys.pin_from_clipboard)
         add("给剪贴板图片加壳", "Frame Clipboard Image", #selector(menuBeautifyClipboard), hotkey: hotkeys.frame_clipboard)
         closePinsMenuItem = add("关闭全部贴图", "Close All Pins", #selector(closeAllPins))
+        reopenPinMenuItem = add("重新打开关闭的贴图", "Reopen Closed Pin", #selector(reopenLastClosedPin))
 
         menu.addItem(.separator())
 
@@ -364,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         menu.addItem(.separator())
 
-        let prefs = NSMenuItem(title: L10n.t("偏好设置…", "Settings…"), action: #selector(openPreferences), keyEquivalent: ",")
+        let prefs = NSMenuItem(title: L10n.t("设置…", "Settings…"), action: #selector(openPreferences), keyEquivalent: ",")
         prefs.target = self
         menu.addItem(prefs)
         add("检查更新…", "Check for Updates…", #selector(menuCheckForUpdates))
@@ -389,6 +414,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             : L10n.t("开始录屏", "Start Recording")
         closePinsMenuItem?.isHidden = pins.isEmpty
         closePinsMenuItem?.title = L10n.t("关闭全部贴图（\(pins.count)）", "Close All Pins (\(pins.count))")
+        reopenPinMenuItem?.isHidden = lastClosedPin == nil
         refreshRecentCapturesMenu()
     }
 
@@ -464,6 +490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// so the recording is visible (and stoppable from the menu) even when its control bar is not.
     private func updateStatusItemForRecording(elapsedSeconds: Int?) {
         guard let item = statusItem, let button = item.button else { return }
+        item.isVisible = !configStore.config.hide_menu_bar_icon || elapsedSeconds != nil
         if let seconds = elapsedSeconds {
             item.length = NSStatusItem.variableLength
             button.image = NSImage(
@@ -509,6 +536,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.startCapture(initialSelection: nil, delayMs: 0, scrollMode: true)
             case .frameClipboard:
                 self.beautifyClipboardImage()
+            case .captureFullScreen:
+                self.captureFullScreen(delayMs: 0)
             }
         }
         self.hotkeyManager = manager
@@ -579,7 +608,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             onOpenSaveDir: { [weak self] in
                 self?.openSaveDir()
             },
-            onOpenHistory: { [weak self] in self?.openHistoryGallery() }
+            onOpenHistory: { [weak self] in self?.openHistoryGallery() },
+            onShowWelcome: { [weak self] in self?.showWelcome() }
         )
 
         let win = NSWindow(
@@ -588,7 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             backing: .buffered,
             defer: false
         )
-        win.title = L10n.t("myShot 偏好设置", "myShot Preferences")
+        win.title = L10n.t("myShot 设置", "myShot Settings")
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.toolbarStyle = .unified
@@ -742,6 +772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             format: config.default_format,
             filenameTemplate: config.filename_template,
             appName: appName,
+            lossyQuality: config.lossy_quality,
             completion: completion
         )
     }
@@ -753,7 +784,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// After a capture is copied or saved: a thumbnail in the corner that can be dragged into
     /// another app, edited again, pinned, or shown in Finder. It replaces the plain confirmation,
-    /// so it follows the same setting ("Show a confirmation when done").
+    /// so it follows the same setting ("Show a confirmation when done"); with the thumbnail
+    /// turned off, the plain confirmation shows instead.
     /// - Parameter editable: the unannotated image and its annotations, when the capture can be edited again.
     private func showCaptureThumbnail(
         _ image: CGImage,
@@ -768,6 +800,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         activeThumbnail?.close()
         activeThumbnail = nil
         guard configStore.config.show_action_feedback else { return }
+        guard configStore.config.show_capture_thumbnail else {
+            showFeedback(message)
+            return
+        }
         activeToast?.close()
         activeToast = nil
         activeThumbnail = CaptureThumbnailController(
@@ -783,6 +819,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             onPin: { [weak self] in
                 self?.spawnPin(cgImage: image, targetDisplayID: pinAnchor?.displayID, anchorRectTopLeft: pinAnchor?.rect)
             },
+            corner: configStore.config.thumbnail_corner,
+            visibleDuration: TimeInterval(configStore.config.thumbnail_duration_seconds),
             onRevealOrSave: { [weak self] in
                 guard let self else { return }
                 if let savedURL, FileManager.default.fileExists(atPath: savedURL.path) {
@@ -804,9 +842,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// A finished recording, like a capture: drag the file out, play it, or show it in Finder.
     private func showRecordingThumbnail(_ poster: CGImage, url: URL, message: String) {
+        activeThumbnail?.close()
+        activeThumbnail = nil
+        guard configStore.config.show_capture_thumbnail else {
+            showFeedback(message)
+            return
+        }
         activeToast?.close()
         activeToast = nil
-        activeThumbnail?.close()
         activeThumbnail = CaptureThumbnailController(
             image: poster,
             scaleFactor: 1,
@@ -815,6 +858,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             onEdit: nil,
             onPin: nil,
             onOpen: { _ = NSWorkspace.shared.open(url) },
+            corner: configStore.config.thumbnail_corner,
+            visibleDuration: TimeInterval(configStore.config.thumbnail_duration_seconds),
             onRevealOrSave: { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         )
     }
@@ -839,12 +884,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: - Menu Actions
 
+    /// The system screenshot sound, loaded the first time it is needed.
+    private lazy var captureSound: NSSound? = {
+        let systemSound = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif"
+        return NSSound(contentsOfFile: systemSound, byReference: true) ?? NSSound(named: "Pop")
+    }()
+
+    private func playCaptureSoundIfEnabled() {
+        guard configStore.config.play_capture_sound, let sound = captureSound else { return }
+        sound.stop()
+        sound.play()
+    }
+
     @objc private func menuCaptureArea() {
         startCapture(initialSelection: nil, delayMs: 180)
     }
 
     @objc private func menuCaptureLastArea() {
         startCapture(initialSelection: lastSelection, delayMs: 180)
+    }
+
+    @objc private func menuCaptureFullScreen() {
+        captureFullScreen(delayMs: 180)
+    }
+
+    /// Opens the capture overlay with the whole display under the pointer already selected,
+    /// ready to annotate, or to finish at once with Enter, Space, or T.
+    private func captureFullScreen(delayMs: Int) {
+        guard let screen = ScreenCaptureService.screenUnderCursor() ?? NSScreen.main else { return }
+        let displayID = ScreenCaptureService.displayID(for: screen)
+        startCapture(
+            initialSelection: (displayID: displayID, rect: CGRect(origin: .zero, size: screen.frame.size)),
+            delayMs: delayMs
+        )
     }
 
     @objc private func menuCaptureWindowUnderCursor() {
@@ -1021,7 +1093,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             Task { @MainActor in
                 guard let self else { return }
                 let showCursor = self.configStore.config.capture_cursor
-                let captures = await ScreenCaptureService.captureAllDisplays(showCursor: showCursor)
+                let captures = await ScreenCaptureService.captureAllDisplays(
+                    showCursor: showCursor,
+                    hidesDesktopIcons: self.configStore.config.hide_desktop_icons
+                )
                 guard !captures.isEmpty else {
                     self.showFeedback(L10n.t("截图失败，请检查录屏权限", "Capture failed — check Screen Recording permission"), isError: true)
                     return
@@ -1076,6 +1151,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func handleOverlayResult(_ result: CaptureOverlayResult) {
         closeAllOverlays()
+        switch result {
+        case .copy, .pin, .save:
+            playCaptureSoundIfEnabled()
+        default:
+            break
+        }
         let wasBeautifySession = activeBeautifySession
         activeBeautifySession = false
         switch result {
@@ -1386,7 +1467,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let cursor = ScreenCaptureService.currentCursorTopLeft()
         Task { @MainActor in
             let showCursor = self.configStore.config.capture_cursor
-            guard let capture = await ScreenCaptureService.captureDisplayUnderCursor(showCursor: showCursor) else {
+            guard let capture = await ScreenCaptureService.captureDisplayUnderCursor(
+                showCursor: showCursor,
+                hidesDesktopIcons: self.configStore.config.hide_desktop_icons
+            ) else {
                 self.showFeedback(L10n.t("截取窗口失败", "Failed to capture window"), isError: true)
                 return
             }
@@ -1411,9 +1495,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 cropPx: cropPx,
                 annotations: [],
                 scale: Float(geometry.averageScale),
-                config: self.configStore.config
+                config: self.configStore.config,
+                isWindowCapture: true
             ) {
                 ClipboardService.copyImage(exported, scaleFactor: capture.scaleFactor)
+                self.playCaptureSoundIfEnabled()
                 let name = target.title.isEmpty ? target.appName : target.title
                 self.recordToHistoryIfEnabled(
                     image: exported,
@@ -1540,11 +1626,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             },
             onCloseAll: { [weak self] in
                 self?.closeAllPins()
-            }
+            },
+            doubleClickCloses: configStore.config.pin_double_click_closes
         ) { [weak self] closedID in
-            self?.pins.removeValue(forKey: closedID)
+            guard let self, let closed = self.pins.removeValue(forKey: closedID) else { return }
+            // A pin closed by a stray double-click or Esc can be brought back from the menu bar menu.
+            self.lastClosedPin = closed.reopenSnapshot()
         }
         pins[controller.id] = controller
+        showPinHintIfNeeded()
+    }
+
+    /// The first pins say where their controls are: most of them are keys or the right-click menu.
+    private func showPinHintIfNeeded() {
+        let key = "pinHintShownCount"
+        let shown = UserDefaults.standard.integer(forKey: key)
+        guard shown < 2, configStore.config.show_action_feedback else { return }
+        UserDefaults.standard.set(shown + 1, forKey: key)
+        activeToast?.close()
+        activeToast = ToastHUDController(
+            message: L10n.t(
+                "贴图：滚轮缩放 · A 标注 · ⌥ 拖出图片 · 右键查看更多 · Esc 关闭",
+                "Pin: scroll to zoom · A to annotate · ⌥-drag the image out · right-click for more · Esc closes"
+            ),
+            symbol: "lightbulb.fill",
+            duration: 5
+        )
+    }
+
+    /// Opens the pin closed last again, where it was, with its annotations drawn into the image.
+    @objc private func reopenLastClosedPin() {
+        guard let closed = lastClosedPin else { return }
+        lastClosedPin = nil
+        spawnPin(cgImage: closed.image, targetDisplayID: closed.displayID, anchorRectTopLeft: closed.rectTopLeft)
     }
 
     @objc private func closeAllPins() {
