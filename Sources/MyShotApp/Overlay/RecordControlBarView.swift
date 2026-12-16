@@ -1,0 +1,352 @@
+import AppKit
+import CoreGraphics
+import SwiftUI
+
+// The recording setup bar and live recording pill, and the state they share with RecordSessionController.
+
+final class RecordSessionState: ObservableObject {
+    @Published var format: RecordFormat
+    @Published var fps: Int
+    @Published var captureSystemAudio: Bool
+    @Published var captureMicrophone: Bool
+    @Published var selectedMicDeviceUID: String?
+    @Published var availableMicDevices: [AudioInputDevice] = []
+    @Published var defaultMicName: String = ""
+    @Published var micLevel: Float = 0
+    @Published var cameraPipEnabled: Bool
+    @Published var showInputHighlights: Bool
+    @Published var showCursor: Bool
+    @Published var isRecording: Bool = false
+    @Published var isPaused: Bool = false
+    @Published var elapsedSeconds: Int = 0
+    /// Configured record hotkey, shown as symbols (e.g. "⌥W") in tooltips.
+    let recordHotkey: String
+    @Published var errorMessage: String? {
+        didSet {
+            if oldValue != errorMessage {
+                onLayoutChange?()
+            }
+        }
+    }
+    var onLayoutChange: (() -> Void)?
+
+    init(config: AppConfigModel) {
+        self.format = config.record_format
+        self.fps = config.record_fps
+        self.captureSystemAudio = config.record_system_audio
+        self.captureMicrophone = config.record_microphone
+        self.selectedMicDeviceUID = config.record_mic_device_uid
+        self.cameraPipEnabled = config.record_camera_pip
+        self.showInputHighlights = config.record_input_highlights
+        self.showCursor = config.capture_cursor
+        self.recordHotkey = HotkeyDisplay.symbols(config.hotkeys.capture_record)
+        refreshMicDevices()
+    }
+
+    func refreshMicDevices() {
+        self.availableMicDevices = AudioInputDeviceManager.listInputDevices()
+        self.defaultMicName = AudioInputDeviceManager.defaultInputDeviceName() ?? L10n.t("默认麦克风", "Default Mic")
+        if let uid = selectedMicDeviceUID, !availableMicDevices.contains(where: { $0.uid == uid }) {
+            selectedMicDeviceUID = nil
+        }
+    }
+
+    var activeMicDisplayName: String {
+        if let uid = selectedMicDeviceUID,
+           let dev = availableMicDevices.first(where: { $0.uid == uid }) {
+            return dev.name
+        }
+        return defaultMicName
+    }
+
+    var formattedTime: String {
+        let m = elapsedSeconds / 60
+        let s = elapsedSeconds % 60
+        return String(format: "%02d:%02d", m, s)
+    }
+}
+
+struct RecordControlBarView: View {
+    @ObservedObject var state: RecordSessionState
+    let onToggleCameraPip: () -> Void
+    let onStart: () -> Void
+    let onTogglePause: () -> Void
+    let onStop: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let err = state.errorMessage {
+                Text(err)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.red.opacity(0.88), in: Capsule())
+            }
+
+            if !state.isRecording {
+                // Pre-recording setup bar (iShot "先设置、后录制")
+                HStack(spacing: 10) {
+                    Picker("", selection: $state.format) {
+                        ForEach(RecordFormat.allCases) { fmt in
+                            Text(fmt.displayName).tag(fmt)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 126)
+                    .onChange(of: state.format) { newFmt in
+                        if newFmt == .gif {
+                            state.fps = 15
+                        } else if state.fps == 15 {
+                            state.fps = 30
+                        }
+                    }
+
+                    Picker("", selection: $state.fps) {
+                        Text("15 fps").tag(15)
+                        Text("30 fps").tag(30)
+                        if state.format != .gif {
+                            Text("60 fps").tag(60)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 78)
+
+                    Divider().frame(height: 18)
+
+                    Button {
+                        state.captureSystemAudio.toggle()
+                    } label: {
+                        Image(systemName: state.captureSystemAudio && state.format != .gif ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                            .font(.system(size: 13))
+                            .frame(width: 26, height: 26)
+                            .background(state.captureSystemAudio && state.format != .gif ? Color.accentColor.opacity(0.22) : Color.clear)
+                            .foregroundStyle(state.format == .gif ? Color.secondary.opacity(0.4) : (state.captureSystemAudio ? Color.accentColor : Color.secondary))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.format == .gif)
+                    .iconToggleHelp(
+                        state.format == .gif ? L10n.t("GIF 格式不含音频", "GIF does not include audio") : L10n.t("录制系统内音", "Capture system audio"),
+                        label: L10n.t("系统声音", "System audio"),
+                        isOn: state.captureSystemAudio && state.format != .gif
+                    )
+
+                    HStack(spacing: 1) {
+                        Button {
+                            state.refreshMicDevices()
+                            state.captureMicrophone.toggle()
+                        } label: {
+                            Image(systemName: state.captureMicrophone && state.format != .gif ? "mic.fill" : "mic.slash.fill")
+                                .font(.system(size: 13))
+                                .frame(width: 24, height: 26)
+                                .background(state.captureMicrophone && state.format != .gif ? Color.accentColor.opacity(0.22) : Color.clear)
+                                .foregroundStyle(state.format == .gif ? Color.secondary.opacity(0.4) : (state.captureMicrophone ? Color.accentColor : Color.secondary))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.format == .gif)
+                        .iconToggleHelp(
+                            state.format == .gif
+                                ? L10n.t("GIF 格式不含音频", "GIF does not include audio")
+                                : L10n.t("录制麦克风：\(state.activeMicDisplayName)", "Record microphone: \(state.activeMicDisplayName)"),
+                            isOn: state.captureMicrophone && state.format != .gif
+                        )
+
+                        if state.format != .gif {
+                            Menu {
+                                Button {
+                                    state.selectedMicDeviceUID = nil
+                                    state.captureMicrophone = true
+                                } label: {
+                                    if state.selectedMicDeviceUID == nil {
+                                        Label(L10n.t("跟随系统默认 (\(state.defaultMicName))", "System Default (\(state.defaultMicName))"), systemImage: "checkmark")
+                                    } else {
+                                        Text(L10n.t("跟随系统默认 (\(state.defaultMicName))", "System Default (\(state.defaultMicName))"))
+                                    }
+                                }
+                                if !state.availableMicDevices.isEmpty {
+                                    Divider()
+                                    ForEach(state.availableMicDevices) { dev in
+                                        Button {
+                                            state.selectedMicDeviceUID = dev.uid
+                                            state.captureMicrophone = true
+                                        } label: {
+                                            if state.selectedMicDeviceUID == dev.uid {
+                                                Label(dev.name, systemImage: "checkmark")
+                                            } else {
+                                                Text(dev.name)
+                                            }
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .frame(width: 14, height: 26)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .iconHelp(L10n.t("选择麦克风", "Choose microphone"))
+                        }
+                    }
+
+                    Button(action: onToggleCameraPip) {
+                        Image(systemName: state.cameraPipEnabled ? "person.crop.circle.fill" : "person.crop.circle")
+                            .font(.system(size: 13.5))
+                            .frame(width: 26, height: 26)
+                            .background(state.cameraPipEnabled ? Color.accentColor.opacity(0.22) : Color.clear)
+                            .foregroundStyle(state.cameraPipEnabled ? Color.accentColor : .secondary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .iconToggleHelp(
+                        L10n.t("摄像头画中画：拖动移动，滚轮缩放，双击换形状", "Camera PiP: drag to move, scroll to resize, double-click to change shape"),
+                        label: L10n.t("摄像头画中画", "Camera picture-in-picture"),
+                        isOn: state.cameraPipEnabled
+                    )
+
+                    Button {
+                        state.showInputHighlights.toggle()
+                        if state.showInputHighlights && !RecordInputHighlightController.hasInputMonitoringPermission() {
+                            RecordInputHighlightController.requestInputMonitoringPermission()
+                            state.errorMessage = L10n.t(
+                                "全局按键提示需在「系统设置 > 隐私与安全性 > 输入监控」中授权 myShot",
+                                "Global keystroke HUD requires Input Monitoring permission in System Settings"
+                            )
+                        } else if !state.showInputHighlights {
+                            state.errorMessage = nil
+                        }
+                    } label: {
+                        Image(systemName: "command.circle.fill")
+                            .font(.system(size: 13.5))
+                            .frame(width: 26, height: 26)
+                            .background(state.showInputHighlights ? Color.accentColor.opacity(0.22) : Color.clear)
+                            .foregroundStyle(state.showInputHighlights ? Color.accentColor : .secondary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .iconToggleHelp(L10n.t("按键与鼠标点击高亮提示", "Keystroke & Mouse Click Highlights"), isOn: state.showInputHighlights)
+
+                    Button {
+                        state.showCursor.toggle()
+                    } label: {
+                        Image(systemName: "cursorarrow")
+                            .font(.system(size: 13))
+                            .frame(width: 26, height: 26)
+                            .background(state.showCursor ? Color.accentColor.opacity(0.22) : Color.clear)
+                            .foregroundStyle(state.showCursor ? Color.accentColor : .secondary)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .iconToggleHelp(L10n.t("录制鼠标光标", "Show mouse cursor"), isOn: state.showCursor)
+
+                    Divider().frame(height: 18)
+
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark")
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .iconHelp(L10n.t("取消 (Esc)", "Cancel (Esc)"), label: L10n.t("取消", "Cancel"))
+
+                    Button(action: onStart) {
+                        HStack(spacing: 5) {
+                            Circle().fill(Color.white).frame(width: 7, height: 7)
+                            Text(L10n.t("开始录制", "Start")).font(.system(size: 12, weight: .semibold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.red)
+                        .foregroundStyle(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("开始录制 (Enter)", "Start Recording (Enter)"))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
+                .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+            } else {
+                // Active recording compact pill
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(state.isPaused ? Color.orange : Color.red)
+                        .frame(width: 8, height: 8)
+                    Text(state.formattedTime)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    Text("\(state.format.displayName) • \(state.fps)fps")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+
+                    if state.captureMicrophone && state.format != .gif {
+                        HStack(spacing: 3) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(state.micLevel > 0.03 ? Color.green : Color.secondary)
+                            Capsule()
+                                .fill(Color.secondary.opacity(0.25))
+                                .frame(width: 24, height: 5)
+                                .overlay(alignment: .leading) {
+                                    Capsule()
+                                        .fill(state.micLevel > 0.7 ? Color.orange : Color.green)
+                                        .frame(width: max(3, CGFloat(min(1.0, state.micLevel * 2.2)) * 24), height: 5)
+                                }
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .iconHelp(L10n.t("麦克风已开启：\(state.activeMicDisplayName)", "Microphone on: \(state.activeMicDisplayName)"))
+                    }
+
+                    if state.captureSystemAudio && state.format != .gif {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .iconHelp(L10n.t("正在录制系统声音", "Recording system audio"))
+                    }
+
+                    if state.cameraPipEnabled {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.green)
+                            .iconHelp(L10n.t("摄像头已开启", "Camera on"))
+                    }
+
+                    Divider().frame(height: 16)
+
+                    Button(action: onTogglePause) {
+                        Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
+                            .font(.system(size: 12))
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .iconHelp(state.isPaused ? L10n.t("继续录制", "Resume") : L10n.t("暂停录制", "Pause"))
+
+                    Button(action: onStop) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "stop.fill").font(.system(size: 10))
+                            Text(L10n.t("停止", "Stop")).font(.system(size: 12, weight: .semibold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.red)
+                        .foregroundStyle(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("停止并保存 (\(state.recordHotkey))", "Stop & Save (\(state.recordHotkey))"))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.red.opacity(0.45), lineWidth: 1))
+                .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
+            }
+        }
+    }
+}
