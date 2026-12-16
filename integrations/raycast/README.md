@@ -10,6 +10,7 @@ Ready-to-use [Raycast](https://www.raycast.com/) Script Commands powered by the 
    - `Capture Area / Window` (`myshot://capture`)
    - `Capture Last Area` (`myshot://capture-last`)
    - `Capture Window Under Cursor` (`myshot://capture-window`)
+   - `Capture Full Screen` (`myshot://capture-fullscreen`)
    - `Delayed Capture` (`myshot://delayed?seconds=…`, seconds optional)
    - `Offline OCR Capture` (`myshot://ocr`)
    - `Toggle Screen Recording / GIF` (`myshot://record`)
