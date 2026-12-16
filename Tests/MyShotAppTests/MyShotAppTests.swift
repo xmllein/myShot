@@ -4,6 +4,7 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import ImageIO
+import ScreenCaptureKit
 import XCTest
 @testable import MyShotApp
 
@@ -1009,5 +1010,25 @@ final class MyShotAppTests: XCTestCase {
             shouldInterpolate: false,
             intent: .defaultIntent
         )
+    }
+
+    func testRecordStreamInterruptionClassifiesScreenCaptureKitErrors() {
+        func interruption(code: Int, domain: String = SCStreamErrorDomain) -> RecordStreamInterruption {
+            RecordStreamInterruption(error: NSError(domain: domain, code: code, userInfo: [
+                NSLocalizedDescriptionKey: "stream failed (\(code))"
+            ]))
+        }
+
+        XCTAssertEqual(interruption(code: RecordStreamInterruption.userStoppedCode), .stoppedByUser)
+        XCTAssertEqual(interruption(code: RecordStreamInterruption.noCaptureSourceCode), .displayUnavailable)
+        XCTAssertEqual(interruption(code: RecordStreamInterruption.systemStoppedStreamCode), .stoppedBySystem)
+        // Unknown ScreenCaptureKit codes and other domains keep the system's own description.
+        XCTAssertEqual(interruption(code: -3811), .other("stream failed (-3811)"))
+        XCTAssertEqual(interruption(code: -3817, domain: NSCocoaErrorDomain), .other("stream failed (-3817)"))
+
+        for reason in [RecordStreamInterruption.stoppedByUser, .displayUnavailable, .stoppedBySystem] {
+            XCTAssertFalse(reason.localizedReason.isEmpty)
+        }
+        XCTAssertEqual(RecordStreamInterruption.other("boom").localizedReason, "boom")
     }
 }

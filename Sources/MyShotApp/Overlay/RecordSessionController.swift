@@ -356,13 +356,23 @@ private final class RecordBorderView: NSView {
     }
 }
 
+/// How a recording session ended, reported once through `onFinished`.
+enum RecordSessionOutcome {
+    case saved(URL)
+    case cancelled
+    /// Stopping finished but no file could be written (no frames yet, or the writer failed).
+    case failed
+    /// The system ended the stream; the part recorded until then is in `savedURL` if it could be kept.
+    case interrupted(RecordStreamInterruption, savedURL: URL?)
+}
+
 final class RecordSessionController {
     private let displayID: CGDirectDisplayID
     private let screenFrame: NSRect
     private let selectionTopLeft: CGRect
     private let scaleFactor: CGFloat
     private let configStore: AppConfigStore
-    private let onFinished: (URL?) -> Void
+    private let onFinished: (RecordSessionOutcome) -> Void
 
     private let state: RecordSessionState
     private let recorder = ScreenRecorderService()
@@ -378,6 +388,8 @@ final class RecordSessionController {
     private var stopRequested = false
     /// Set by `cancel()`, so a recorder start that is still in flight is stopped and discarded.
     private var cancelRequested = false
+    /// Set when ScreenCaptureKit ends the stream by itself; the recording is then saved as it stands.
+    private var interruption: RecordStreamInterruption?
     /// Wall-clock bookkeeping for the elapsed time, so pauses and timer drift do not skew it.
     private var recordingStartedAt: Date?
     private var pausedSince: Date?
@@ -395,7 +407,7 @@ final class RecordSessionController {
         selectionTopLeft: CGRect,
         scaleFactor: CGFloat,
         configStore: AppConfigStore,
-        onFinished: @escaping (URL?) -> Void
+        onFinished: @escaping (RecordSessionOutcome) -> Void
     ) {
         self.displayID = displayID
         self.screenFrame = screen.frame
@@ -577,6 +589,11 @@ final class RecordSessionController {
                 stateForLevel.micLevel = peak
             }
         }
+        // A failed earlier start may have left one behind; only this attempt's stream counts.
+        interruption = nil
+        recorder.onStreamInterrupted = { [weak self] reason in
+            self?.handleStreamInterruption(reason)
+        }
         recorder.onGIFFrameLimit = { [weak self] event in
             guard let self, self.state.isRecording else { return }
             switch event {
@@ -641,6 +658,11 @@ final class RecordSessionController {
                 self.pausedDuration = 0
                 self.onElapsedChange?(0)
                 self.borderView.isRecording = true
+                if self.interruption != nil {
+                    // The stream already ended while the recorder was starting: keep what it has.
+                    self.stopAndSave()
+                    return
+                }
 
                 // Show compact active recording pill after SwiftUI updates fittingSize
                 self.repositionControlPanelAsync()
@@ -696,7 +718,24 @@ final class RecordSessionController {
         Task { @MainActor in
             let url = await recorder.stop()
             teardown()
-            onFinished(url)
+            if let interruption {
+                onFinished(.interrupted(interruption, savedURL: url))
+            } else if let url {
+                onFinished(.saved(url))
+            } else {
+                onFinished(.failed)
+            }
+        }
+    }
+
+    /// The stream ended without the user pressing Stop (menu bar indicator, display unplugged,
+    /// permission revoked). Save what was recorded instead of leaving the bar counting on.
+    private func handleStreamInterruption(_ reason: RecordStreamInterruption) {
+        guard interruption == nil, !stopRequested, !cancelRequested else { return }
+        interruption = reason
+        // Before `isRecording` is set, the start path checks `interruption` and saves from there.
+        if state.isRecording {
+            stopAndSave()
         }
     }
 
@@ -712,11 +751,11 @@ final class RecordSessionController {
                     try? FileManager.default.removeItem(at: url)
                 }
                 teardown()
-                onFinished(nil)
+                onFinished(.cancelled)
             }
         } else {
             teardown()
-            onFinished(nil)
+            onFinished(.cancelled)
         }
     }
 

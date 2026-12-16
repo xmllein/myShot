@@ -898,7 +898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             selectionTopLeft: selectionTopLeft,
             scaleFactor: scaleFactor,
             configStore: configStore
-        ) { [weak self] savedURL in
+        ) { [weak self] outcome in
             guard let self else { return }
             self.activeRecordSession = nil
             self.updateStatusItemForRecording(elapsedSeconds: nil)
@@ -906,13 +906,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.completePendingTermination()
                 return
             }
-            if let url = savedURL {
+            switch outcome {
+            case let .saved(url):
                 self.confirmSaved(url, message: L10n.t(
                     "录屏已保存：\(url.lastPathComponent)",
                     "Recording saved: \(url.lastPathComponent)"
                 ))
-            } else {
+            case .cancelled:
                 self.configStore.statusMessage = L10n.t("已取消录屏", "Recording cancelled")
+            case .failed:
+                self.showFeedback(L10n.t("录屏未能保存", "The recording could not be saved"), isError: true)
+            case let .interrupted(reason, savedURL):
+                let message: String
+                if let url = savedURL {
+                    message = L10n.t(
+                        "录屏已中断：\(reason.localizedReason)\n已保存录到的部分：\(url.lastPathComponent)",
+                        "Recording interrupted: \(reason.localizedReason)\nSaved what was recorded: \(url.lastPathComponent)"
+                    )
+                } else {
+                    message = L10n.t(
+                        "录屏已中断：\(reason.localizedReason)\n没有可保存的内容",
+                        "Recording interrupted: \(reason.localizedReason)\nNothing was recorded to save."
+                    )
+                }
+                // Always shown, even with confirmations turned off: the user did not stop this recording.
+                self.showFeedback(message, isError: true)
+                if let url = savedURL, self.configStore.config.reveal_after_save {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
             }
         }
         activeRecordSession?.onElapsedChange = { [weak self] seconds in
