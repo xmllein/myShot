@@ -56,6 +56,7 @@ cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/myshot"
 chmod +x "$APP_BUNDLE/Contents/MacOS/myshot"
 cp "$ROOT_DIR/assets/macos/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$ROOT_DIR/assets/macos/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+cp -R "$ROOT_DIR/assets/macos/en.lproj" "$ROOT_DIR/assets/macos/zh-Hans.lproj" "$APP_BUNDLE/Contents/Resources/"
 
 # Sync bundle version with release tag
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$APP_BUNDLE/Contents/Info.plist"

@@ -1,0 +1,4 @@
+/* 显示在 macOS 权限弹窗中。 */
+"NSScreenCaptureUsageDescription" = "用于截图和录屏。画面只保存在你的 Mac 上，不会上传。";
+"NSMicrophoneUsageDescription" = "仅在录屏并开启麦克风时使用，录音只保存在本机。";
+"NSCameraUsageDescription" = "仅在录屏并开启画中画时使用，画面只保存在本机。";

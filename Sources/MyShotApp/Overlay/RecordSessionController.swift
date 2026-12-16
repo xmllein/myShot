@@ -17,6 +17,8 @@ final class RecordSessionState: ObservableObject {
     @Published var isRecording: Bool = false
     @Published var isPaused: Bool = false
     @Published var elapsedSeconds: Int = 0
+    /// Configured record hotkey, shown as symbols (e.g. "⌥W") in tooltips.
+    let recordHotkey: String
     @Published var errorMessage: String? {
         didSet {
             if oldValue != errorMessage {
@@ -35,6 +37,7 @@ final class RecordSessionState: ObservableObject {
         self.cameraPipEnabled = config.record_camera_pip
         self.showInputHighlights = config.record_input_highlights
         self.showCursor = config.capture_cursor
+        self.recordHotkey = HotkeyDisplay.symbols(config.hotkeys.capture_record)
         refreshMicDevices()
     }
 
@@ -283,7 +286,21 @@ struct RecordControlBarView: View {
                                         .frame(width: max(3, CGFloat(min(1.0, state.micLevel * 2.2)) * 24), height: 5)
                                 }
                         }
-                        .help(state.activeMicDisplayName)
+                        .help(L10n.t("麦克风已开启：\(state.activeMicDisplayName)", "Microphone on: \(state.activeMicDisplayName)"))
+                    }
+
+                    if state.captureSystemAudio && state.format != .gif {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .help(L10n.t("正在录制系统声音", "Recording system audio"))
+                    }
+
+                    if state.cameraPipEnabled {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.green)
+                            .help(L10n.t("摄像头已开启", "Camera on"))
                     }
 
                     Divider().frame(height: 16)
@@ -308,7 +325,7 @@ struct RecordControlBarView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("停止并保存 (⌥W)", "Stop & Save (⌥W)"))
+                    .help(L10n.t("停止并保存 (\(state.recordHotkey))", "Stop & Save (\(state.recordHotkey))"))
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)

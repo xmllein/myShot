@@ -385,7 +385,7 @@ struct OverlayToolbarView: View {
                     isSelected: state.isSmartRedacting,
                     activeColor: Color.cyan,
                     disabled: state.isSmartRedacting,
-                    help: L10n.t("自动打码邮箱、手机号和 Token (I)", "Auto-Redact Emails, Phones & Tokens (I)"),
+                    help: L10n.t("自动打码邮箱、手机号和 Token，本机识别 (I)", "Auto-Redact Emails, Phones & Tokens on this Mac (I)"),
                     action: onSmartRedact
                 )
                 ToolbarIconButton(

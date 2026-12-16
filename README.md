@@ -11,7 +11,7 @@
 [![macOS 13+](https://img.shields.io/badge/macOS-13.0%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift 5.10](https://img.shields.io/badge/Swift-5.10%2B-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![License: MIT / Apache-2.0](https://img.shields.io/badge/License-MIT%20%2F%20Apache--2.0-blue.svg)](#license)
-[![Local-First](https://img.shields.io/badge/Privacy-100%25%20Local--First-2EA44F)](#privacy--local-first)
+[![Offline by default](https://img.shields.io/badge/Privacy-Offline%20by%20default-2EA44F)](#privacy--local-first)
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -21,8 +21,8 @@
 
 ## Why myShot?
 
+- **Private by Default**: Offline by default — no account, no telemetry, no uploads. Screenshots, recordings, and Chinese/English OCR run entirely on your Mac. The only network request is an optional update check, off by default.
 - **100% Native Apple Stack**: Built purely with `SwiftUI`, `AppKit`, `ScreenCaptureKit`, `CoreImage`, `Vision`, and `AVFoundation` — zero Electron overhead, tiny binary (~1–3 MB release build), instant startup.
-- **Local-First & Private**: Zero telemetry, zero accounts, zero cloud uploads. Screenshots, recordings, and Chinese/English OCR run completely on-device.
 - **Keyboard-Driven Workflow**: Every capture mode, annotation tool, color format, and export action is reachable via clean single-key or global shortcuts.
 - **Bilingual Native UI**: Built-in English and Simplified Chinese interface switching (`Follow System` / `English` / `简体中文`) with a guided Quick Start dashboard.
 
@@ -140,7 +140,7 @@ The script compiles `myshot`, bundles `myShot.app` under `.build/<config>/myShot
 ### macOS Permissions
 
 1. **Screen & System Audio Recording** *(Required)*:
-   Open **System Settings → Privacy & Security → Screen & System Audio Recording**, enable **myShot**, and relaunch the app. You can check and trigger this directly from **Preferences → Quick Start**.
+   Open **System Settings → Privacy & Security → Screen & System Audio Recording**, enable **myShot**, and relaunch the app. You can check and trigger this directly from **Preferences → General**.
 2. **Accessibility** *(Optional)*:
    Only required if you use **Auto-Scroll** during Scrolling Capture or **Keystroke Highlights** during Screen Recording. Manual scrolling works without Accessibility permission.
 3. **Microphone & Camera** *(Optional)*:
@@ -238,7 +238,16 @@ Configuration is stored locally at:
 
 ## Privacy & Local-First
 
-myShot makes **no network requests by default** (the optional GitHub Releases update check is turned off by default and only connects when manually triggered or explicitly enabled). All screenshots, recordings, OCR text recognition, and configuration files remain strictly on your Mac.
+myShot is **offline by default**. What that means in practice:
+
+- **No account, no telemetry, no analytics.**
+- **Everything runs on your Mac**: capture, recording, OCR, QR / barcode detection, and smart redaction all use on-device Apple frameworks.
+- **One optional network request**: the update check. It is off by default, connects to GitHub only when you enable it or click *Check Now*, and sends only the app version.
+- **History stays local** in `~/Library/Application Support/io.myshot.myShot/`. Redacted captures are stored flattened, without the unredacted original. Clear it anytime from *Preferences → History*.
+- **Clipboard is read only when you ask** (pin or frame from clipboard); myShot never watches it in the background.
+- **Microphone and camera** are used only while recording with those options turned on, and the recording bar shows when they are active.
+
+Open *Preferences → General → Privacy* to see this summary in the app and open the data folder.
 
 ---
 

@@ -110,11 +110,11 @@ const I18N = {
     'oss.eyebrow': '开源与隐私承诺',
     'oss.title': '代码完全透明，数据绝不离开你的 Mac',
     'oss.desc':
-      'myShot 采用 MIT 与 Apache-2.0 双协议开源，无账号、无订阅、无广告、无后台网络请求。你可以直接审阅全部 Swift 源码，或自行编译签名。',
-    'oss.localPill': '零网络请求',
-    'oss.c1.title': '零遥测与本地优先',
+      'myShot 采用 MIT 与 Apache-2.0 双协议开源，无账号、无订阅、无广告，默认不联网。你可以直接审阅全部 Swift 源码，或自行编译签名。',
+    'oss.localPill': '默认不联网',
+    'oss.c1.title': '无遥测，默认不联网',
     'oss.c1.desc':
-      '截图、录屏、Apple Vision OCR 文本识别与配置文件（config.json）全部保存在本地，不向任何服务器发送数据。',
+      '截图、录屏、OCR 与配置文件都只保存在本机。唯一的网络请求是可选的检查更新：默认关闭，只发送版本号。',
     'oss.c2.title': '纯原生 Apple 技术栈',
     'oss.c2.desc':
       '无第三方重型运行时依赖，仅链接系统内置 SwiftUI、AppKit、ScreenCaptureKit、CoreImage、Vision 与 AVFoundation。',
@@ -236,13 +236,13 @@ const I18N = {
     'sc.dblClick': 'Double-Click',
 
     'oss.eyebrow': 'Open Source & Privacy',
-    'oss.title': '100% transparent code. Zero cloud uploads.',
+    'oss.title': '100% transparent code. Nothing leaves your Mac.',
     'oss.desc':
-      'Dual-licensed under MIT and Apache-2.0. No accounts, no subscriptions, no ads, and zero network requests. Inspect every line of Swift or build and sign it yourself.',
-    'oss.localPill': 'Zero Network Calls',
-    'oss.c1.title': 'Local-First & Private',
+      'Dual-licensed under MIT and Apache-2.0. No accounts, no subscriptions, no ads, and offline by default. Inspect every line of Swift or build and sign it yourself.',
+    'oss.localPill': 'Offline by Default',
+    'oss.c1.title': 'No Telemetry, Offline by Default',
     'oss.c1.desc':
-      'All screenshots, recordings, Apple Vision OCR results, and local settings (config.json) stay strictly on your Mac.',
+      'Screenshots, recordings, OCR results, and settings stay on your Mac. The only network request is an optional update check: off by default, and it sends only the app version.',
     'oss.c2.title': 'Pure Native Apple Stack',
     'oss.c2.desc':
       'No heavy cross-platform runtimes — links only native SwiftUI, AppKit, ScreenCaptureKit, CoreImage, Vision, and AVFoundation.',

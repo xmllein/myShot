@@ -49,7 +49,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .colorPicker:
             return L10n.t("截图时复制像素颜色", "Copy pixel colors while capturing", isEnglish: isEnglish)
         case .general:
-            return L10n.t("语言、权限、更新和自动化", "Language, permissions, updates, and automation", isEnglish: isEnglish)
+            return L10n.t("隐私、语言、权限和更新", "Privacy, language, permissions, and updates", isEnglish: isEnglish)
         case .about:
             return L10n.t("开源的 macOS 截图工具", "Open-source screenshot tool for macOS", isEnglish: isEnglish)
         }
@@ -240,6 +240,13 @@ struct PreferencesView: View {
     private var quickStartPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                Label(
+                    L10n.t("所有处理都在本机完成，不上传任何内容。", "Everything is processed on your Mac. Nothing is uploaded.", isEnglish: en),
+                    systemImage: "lock.shield.fill"
+                )
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.green)
+
                 // Quick Actions Grid (2x2)
                 VStack(alignment: .leading, spacing: 10) {
                     sectionTitle(
@@ -1118,6 +1125,27 @@ struct PreferencesView: View {
     private var generalPage: some View {
         Form {
             Section {
+                privacyRow("person.crop.circle.badge.xmark", L10n.t("不需要账号，没有遥测。", "No account, no telemetry.", isEnglish: en))
+                privacyRow("desktopcomputer", L10n.t("截图、录屏、文字识别都在本机完成。", "Capture, recording, and text recognition run on your Mac.", isEnglish: en))
+                privacyRow("network", L10n.t("唯一的网络请求是检查更新，默认关闭。", "The only network request is the update check, which is off by default.", isEnglish: en))
+                privacyRow("internaldrive", L10n.t("截图历史只存在本机，可随时清空。", "History stays on your Mac and can be cleared anytime.", isEnglish: en))
+
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button(L10n.t("管理截图历史", "Manage History", isEnglish: en)) {
+                        selectedCategory = .history
+                    }
+                    .controlSize(.small)
+                    Button(L10n.t("打开数据文件夹", "Open Data Folder", isEnglish: en)) {
+                        openDataFolder()
+                    }
+                    .controlSize(.small)
+                }
+            } header: {
+                Text(L10n.t("隐私", "Privacy", isEnglish: en))
+            }
+
+            Section {
                 Picker(L10n.t("语言", "Language", isEnglish: en), selection: $store.config.language) {
                     ForEach(AppLanguage.allCases) { lang in
                         Text(lang.displayName(isEnglish: en)).tag(lang)
@@ -1159,7 +1187,7 @@ struct PreferencesView: View {
                 Toggle(isOn: $store.config.check_updates_automatically) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("启动时检查更新", "Check for updates on launch", isEnglish: en))
-                        Text(L10n.t("默认关闭，关闭时不联网", "Off by default; no network access while off", isEnglish: en))
+                        Text(L10n.t("默认关闭。只在开启或手动检查时连接 GitHub，只发送版本号。", "Off by default. Connects to GitHub only when on or when you check manually, and sends only the app version.", isEnglish: en))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1268,8 +1296,8 @@ struct PreferencesView: View {
                     HStack(spacing: 8) {
                         let appVersion = AppVersion.current
                         statusPill(text: "v\(appVersion)", color: .blue)
+                        statusPill(text: L10n.t("默认不联网 · 无遥测", "Offline by default · No telemetry", isEnglish: en), color: .green)
                         statusPill(text: "MIT / Apache-2.0", color: .teal)
-                        statusPill(text: "Native Swift", color: .indigo)
                     }
                     .padding(.top, 2)
                 }
@@ -1281,7 +1309,7 @@ struct PreferencesView: View {
                         icon: "lock.shield.fill",
                         color: .green,
                         title: L10n.t("本地运行", "Runs Locally", isEnglish: en),
-                        detail: L10n.t("无遥测，不上传。截图、录屏和 OCR 都在本机完成。", "No telemetry, no uploads. Capture, recording, and OCR stay on your Mac.", isEnglish: en)
+                        detail: L10n.t("默认不联网，无遥测，不上传。截图、录屏和 OCR 都在本机完成。", "Offline by default. No telemetry, no uploads. Capture, recording, and OCR stay on your Mac.", isEnglish: en)
                     )
                     Divider()
                     aboutInfoRow(
@@ -1500,6 +1528,22 @@ struct PreferencesView: View {
         store.config.watermark_presets.append(preset)
         newWatermarkPresetName = ""
         store.statusMessage = L10n.t("已保存预设「\(name)」", "Saved preset \"\(name)\"")
+    }
+
+    private func privacyRow(_ symbol: String, _ text: String) -> some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: symbol)
+                .foregroundStyle(.green)
+        }
+    }
+
+    /// Opens the folder holding config.json and the history archive, creating it if needed.
+    private func openDataFolder() {
+        let dir = ScreenshotHistoryStore.defaultDirectoryURL().deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
     }
 
     private func chooseSaveDir() {
