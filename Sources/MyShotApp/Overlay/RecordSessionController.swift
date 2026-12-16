@@ -378,6 +378,13 @@ final class RecordSessionController {
     private var stopRequested = false
     /// Set by `cancel()`, so a recorder start that is still in flight is stopped and discarded.
     private var cancelRequested = false
+    /// Wall-clock bookkeeping for the elapsed time, so pauses and timer drift do not skew it.
+    private var recordingStartedAt: Date?
+    private var pausedSince: Date?
+    private var pausedDuration: TimeInterval = 0
+
+    /// Elapsed recording seconds while recording (for the menu bar), nil once it ends.
+    var onElapsedChange: ((Int?) -> Void)?
     private var keyMonitor: Any?
 
     var isCurrentlyRecording: Bool { state.isRecording }
@@ -629,16 +636,19 @@ final class RecordSessionController {
                 self.state.isRecording = true
                 self.state.isPaused = false
                 self.state.elapsedSeconds = 0
+                self.recordingStartedAt = Date()
+                self.pausedSince = nil
+                self.pausedDuration = 0
+                self.onElapsedChange?(0)
                 self.borderView.isRecording = true
 
                 // Show compact active recording pill after SwiftUI updates fittingSize
                 self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
 
-                self.timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                self.timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                     Task { @MainActor [weak self] in
-                        guard let self, !self.state.isPaused else { return }
-                        self.state.elapsedSeconds += 1
+                        self?.updateElapsed()
                     }
                 }
             } catch {
@@ -656,6 +666,24 @@ final class RecordSessionController {
         state.isPaused.toggle()
         recorder.setPaused(state.isPaused)
         inputHighlightController?.isPaused = state.isPaused
+        if state.isPaused {
+            pausedSince = Date()
+        } else if let since = pausedSince {
+            pausedDuration += Date().timeIntervalSince(since)
+            pausedSince = nil
+        }
+        updateElapsed()
+    }
+
+    private func updateElapsed() {
+        guard let start = recordingStartedAt else { return }
+        let now = Date()
+        let paused = pausedDuration + (pausedSince.map { now.timeIntervalSince($0) } ?? 0)
+        let seconds = max(0, Int(now.timeIntervalSince(start) - paused))
+        if seconds != state.elapsedSeconds {
+            state.elapsedSeconds = seconds
+            onElapsedChange?(seconds)
+        }
     }
 
     func stopAndSave() {
@@ -692,6 +720,8 @@ final class RecordSessionController {
     }
 
     private func teardown() {
+        recordingStartedAt = nil
+        onElapsedChange?(nil)
         countdownHUD?.cancel()
         countdownHUD = nil
         cameraPipInitTask?.cancel()

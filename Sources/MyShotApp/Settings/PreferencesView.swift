@@ -108,6 +108,9 @@ struct PreferencesView: View {
     @State private var selectedCategory: PrefCategory = .quickStart
     @State private var showResetConfirm: Bool = false
     @State private var newWatermarkPresetName: String = ""
+    @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
+    @State private var launchAtLoginNeedsApproval: Bool = LaunchAtLoginService.needsApproval
+    @State private var launchAtLoginError: String?
 
     private var en: Bool { store.isEnglish }
     private var captureKey: String { HotkeyDisplay.symbols(store.config.hotkeys.capture_area) }
@@ -412,16 +415,16 @@ struct PreferencesView: View {
                     Divider()
                         .gridCellUnsizedAxes(.horizontal)
 
-                    captureTableRow(L10n.t("截图", "Capture", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_area)) {
+                    hotkeyTableRow(.captureArea) {
                         tryButton(onTriggerCapture)
                     }
-                    captureTableRow(L10n.t("截取上次区域", "Capture Last Area", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_last_area)) {
+                    hotkeyTableRow(.captureLastArea) {
                         EmptyView()
                     }
-                    captureTableRow(L10n.t("截取光标下窗口", "Capture Window Under Cursor", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_window_under_cursor)) {
+                    hotkeyTableRow(.captureWindowUnderCursor) {
                         EmptyView()
                     }
-                    captureTableRow(L10n.t("延时截图", "Delayed Capture", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_delayed)) {
+                    hotkeyTableRow(.captureDelayed) {
                         HStack(spacing: 8) {
                             Picker("", selection: $store.config.delay_seconds) {
                                 Text(L10n.t("1 秒", "1 sec", isEnglish: en)).tag(UInt32(1))
@@ -434,16 +437,16 @@ struct PreferencesView: View {
                             tryButton(onTriggerDelayed)
                         }
                     }
-                    captureTableRow(L10n.t("截图 OCR", "Capture Text (OCR)", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_ocr)) {
+                    hotkeyTableRow(.captureOCR) {
                         tryButton(onTriggerOCR)
                     }
-                    captureTableRow(L10n.t("开始 / 停止录屏", "Start / Stop Recording", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.capture_record)) {
+                    hotkeyTableRow(.captureRecord) {
                         tryButton(onTriggerRecord)
                     }
-                    captureTableRow(L10n.t("从剪贴板贴图", "Pin from Clipboard", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.pin_from_clipboard)) {
+                    hotkeyTableRow(.pinFromClipboard) {
                         tryButton(onTriggerPin)
                     }
-                    captureTableRow(L10n.t("截图历史", "History", isEnglish: en), key: HotkeyDisplay.symbols(store.config.hotkeys.open_history)) {
+                    hotkeyTableRow(.openHistory) {
                         Button(L10n.t("打开", "Open", isEnglish: en)) { selectedCategory = .history }
                             .controlSize(.small)
                     }
@@ -457,7 +460,19 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("截图模式", "Capture Modes", isEnglish: en))
             } footer: {
-                Text(L10n.t("快捷键在任何应用中都能用。", "Hotkeys work in any app.", isEnglish: en))
+                HStack(alignment: .firstTextBaseline) {
+                    Text(L10n.t(
+                        "快捷键在任何应用中都能用。点击快捷键后按下新的组合即可修改，需包含 ⌘、⌥ 或 ⌃；按 Esc 取消。",
+                        "Hotkeys work in any app. Click one and press a new combination with ⌘, ⌥, or ⌃ to change it; Esc cancels.",
+                        isEnglish: en
+                    ))
+                    Spacer()
+                    Button(L10n.t("恢复默认快捷键", "Restore Default Hotkeys", isEnglish: en)) {
+                        store.config.hotkeys = HotkeyConfigModel()
+                    }
+                    .controlSize(.small)
+                    .disabled(store.config.hotkeys == HotkeyConfigModel())
+                }
             }
 
             Section {
@@ -1147,6 +1162,33 @@ struct PreferencesView: View {
             }
 
             Section {
+                Toggle(L10n.t("登录时启动", "Open at login", isEnglish: en), isOn: Binding(
+                    get: { launchAtLogin },
+                    set: { setLaunchAtLogin($0) }
+                ))
+                if launchAtLoginNeedsApproval {
+                    HStack {
+                        Text(L10n.t("需要在系统设置的“登录项”中允许 myShot。", "Allow myShot in System Settings → Login Items.", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button(L10n.t("打开登录项", "Open Login Items", isEnglish: en)) {
+                            LaunchAtLoginService.openLoginItemsSettings()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                if let launchAtLoginError {
+                    Text(launchAtLoginError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text(L10n.t("启动", "Startup", isEnglish: en))
+            }
+            .onAppear { refreshLaunchAtLogin() }
+
+            Section {
                 Picker(L10n.t("语言", "Language", isEnglish: en), selection: $store.config.language) {
                     ForEach(AppLanguage.allCases) { lang in
                         Text(lang.displayName(isEnglish: en)).tag(lang)
@@ -1433,6 +1475,56 @@ struct PreferencesView: View {
         }
     }
 
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LaunchAtLoginService.setEnabled(enabled)
+            launchAtLoginError = nil
+        } catch {
+            launchAtLoginError = L10n.t(
+                "无法更改登录项：\(error.localizedDescription)",
+                "Couldn’t change Login Items: \(error.localizedDescription)",
+                isEnglish: en
+            )
+        }
+        refreshLaunchAtLogin()
+    }
+
+    /// Re-reads the system state: the user may have changed it in System Settings meanwhile.
+    private func refreshLaunchAtLogin() {
+        launchAtLogin = LaunchAtLoginService.isEnabled || LaunchAtLoginService.needsApproval
+        launchAtLoginNeedsApproval = LaunchAtLoginService.needsApproval
+    }
+
+    private func hotkeyTableRow<Options: View>(_ action: HotkeyAction, @ViewBuilder options: () -> Options) -> some View {
+        GridRow {
+            Text(action.displayName(isEnglish: en))
+            HotkeyRecorderField(
+                spec: store.config.hotkeys[action],
+                problem: hotkeyProblem(for: action),
+                isEnglish: en,
+                onChange: { store.config.hotkeys[action] = $0 },
+                onRecordingChange: { store.onHotkeyRecordingChanged?($0) }
+            )
+            options()
+        }
+    }
+
+    /// Why `action`'s hotkey does not work, or nil when it does.
+    private func hotkeyProblem(for action: HotkeyAction) -> String? {
+        let hotkeys = store.config.hotkeys
+        if HotkeyManager.duplicateActions(in: hotkeys).contains(action) {
+            let others = HotkeyAction.allCases
+                .filter { $0 != action && HotkeyDisplay.symbols(hotkeys[$0]) == HotkeyDisplay.symbols(hotkeys[action]) }
+                .map { $0.displayName(isEnglish: en) }
+                .joined(separator: L10n.t("、", ", ", isEnglish: en))
+            return L10n.t("与「\(others)」重复", "Same as \(others)", isEnglish: en)
+        }
+        if store.failedHotkeys.contains(action) {
+            return L10n.t("已被系统或其他应用占用，请换一个", "Taken by macOS or another app — pick another", isEnglish: en)
+        }
+        return nil
+    }
+
     private func tryButton(_ action: @escaping () -> Void) -> some View {
         Button(L10n.t("试一下", "Try", isEnglish: en), action: action)
             .controlSize(.small)
@@ -1555,6 +1647,80 @@ struct PreferencesView: View {
         panel.directoryURL = URL(fileURLWithPath: store.config.save_dir)
         if panel.runModal() == .OK, let url = panel.url {
             store.config.save_dir = url.path
+        }
+    }
+}
+
+/// Shows a hotkey as a key cap; click it, then press a new combination to change it.
+/// Esc cancels. Keys without ⌘, ⌥ or ⌃, and keys other than letters and digits, are refused.
+private struct HotkeyRecorderField: View {
+    let spec: String
+    let problem: String?
+    let isEnglish: Bool
+    let onChange: (String) -> Void
+    let onRecordingChange: (Bool) -> Void
+
+    @State private var isRecording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button {
+                if isRecording { stopRecording() } else { startRecording() }
+            } label: {
+                Text(isRecording ? L10n.t("按下组合键…", "Press keys…", isEnglish: isEnglish) : HotkeyDisplay.symbols(spec))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(isRecording ? Color.accentColor : Color.primary)
+                    .frame(minWidth: 70)
+            }
+            .controlSize(.small)
+            .help(L10n.t("点击后按下新的快捷键", "Click, then press a new hotkey", isEnglish: isEnglish))
+            .accessibilityLabel(L10n.t("快捷键 \(HotkeyDisplay.symbols(spec))", "Hotkey \(HotkeyDisplay.symbols(spec))", isEnglish: isEnglish))
+
+            if let problem {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help(problem)
+                    .accessibilityLabel(problem)
+            }
+        }
+        .onDisappear { stopRecording() }
+    }
+
+    private func startRecording() {
+        guard monitor == nil else { return }
+        isRecording = true
+        onRecordingChange(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { // Esc
+                stopRecording()
+                return nil
+            }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if let newSpec = HotkeyManager.spec(
+                keyCode: event.keyCode,
+                control: flags.contains(.control),
+                option: flags.contains(.option),
+                shift: flags.contains(.shift),
+                command: flags.contains(.command)
+            ) {
+                onChange(newSpec)
+                stopRecording()
+            } else {
+                NSSound.beep()
+            }
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+        if isRecording {
+            isRecording = false
+            onRecordingChange(false)
         }
     }
 }

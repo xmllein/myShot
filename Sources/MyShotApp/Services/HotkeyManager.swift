@@ -32,37 +32,42 @@ final class HotkeyManager {
         }
     }
 
-    func registerAll(from config: HotkeyConfigModel) {
+    /// Registers every hotkey in `config` (an unparsable spec falls back to that action's default)
+    /// and returns the actions that could not be registered, usually because another app owns
+    /// the combination or two actions share one.
+    @discardableResult
+    func registerAll(from config: HotkeyConfigModel) -> Set<HotkeyAction> {
         unregisterAll()
-        register(action: .captureArea, spec: config.capture_area, fallbackCode: UInt32(kVK_ANSI_A), fallbackMods: UInt32(optionKey))
-        register(action: .captureLastArea, spec: config.capture_last_area, fallbackCode: UInt32(kVK_ANSI_L), fallbackMods: UInt32(optionKey))
-        register(action: .captureWindowUnderCursor, spec: config.capture_window_under_cursor, fallbackCode: UInt32(kVK_ANSI_Z), fallbackMods: UInt32(optionKey))
-        register(action: .pinFromClipboard, spec: config.pin_from_clipboard, fallbackCode: UInt32(kVK_ANSI_S), fallbackMods: UInt32(optionKey))
-        register(action: .captureDelayed, spec: config.capture_delayed, fallbackCode: UInt32(kVK_ANSI_D), fallbackMods: UInt32(optionKey))
-        register(action: .captureOCR, spec: config.capture_ocr, fallbackCode: UInt32(kVK_ANSI_O), fallbackMods: UInt32(optionKey))
-        register(action: .captureRecord, spec: config.capture_record, fallbackCode: UInt32(kVK_ANSI_W), fallbackMods: UInt32(optionKey))
-        register(action: .openHistory, spec: config.open_history, fallbackCode: UInt32(kVK_ANSI_H), fallbackMods: UInt32(optionKey))
+        let defaults = HotkeyConfigModel()
+        var failed: Set<HotkeyAction> = []
+        for action in HotkeyAction.allCases {
+            let spec = config[action]
+            guard let parsed = HotkeyManager.parse(spec) ?? HotkeyManager.parse(defaults[action]) else {
+                failed.insert(action)
+                continue
+            }
+            var hotKeyRef: EventHotKeyRef?
+            let hotKeyID = EventHotKeyID(signature: OSType(0x4D534854), id: action.rawValue) // 'MSHT'
+            let status = RegisterEventHotKey(parsed.0, parsed.1, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
+            if status == noErr {
+                hotKeyRefs.append(hotKeyRef)
+            } else {
+                failed.insert(action)
+                NSLog("[myShot] Failed to register hotkey \(spec) (status=\(status))")
+            }
+        }
+        return failed
     }
 
-    private func unregisterAll() {
+    /// Releases every hotkey, e.g. while Preferences records a new one, so pressing the
+    /// current combination does not start a capture.
+    func unregisterAll() {
         for ref in hotKeyRefs {
             if let ref {
                 UnregisterEventHotKey(ref)
             }
         }
         hotKeyRefs.removeAll()
-    }
-
-    private func register(action: HotkeyAction, spec: String, fallbackCode: UInt32, fallbackMods: UInt32) {
-        let parsed = HotkeyManager.parse(spec) ?? (fallbackCode, fallbackMods)
-        var hotKeyRef: EventHotKeyRef?
-        let hotKeyID = EventHotKeyID(signature: OSType(0x4D534854), id: action.rawValue) // 'MSHT'
-        let status = RegisterEventHotKey(parsed.0, parsed.1, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
-        if status == noErr {
-            hotKeyRefs.append(hotKeyRef)
-        } else {
-            NSLog("[myShot] Failed to register hotkey \(spec) (status=\(status))")
-        }
     }
 
     private func installHandler() {
@@ -89,6 +94,20 @@ final class HotkeyManager {
         InstallEventHandler(GetApplicationEventTarget(), callback, 1, &eventType, nil, &eventHandlerRef)
     }
 
+    /// Key tokens a hotkey spec may use, with their (layout-independent) ANSI key codes.
+    static let keyCodesByToken: [String: UInt32] = [
+        "a": UInt32(kVK_ANSI_A), "b": UInt32(kVK_ANSI_B), "c": UInt32(kVK_ANSI_C), "d": UInt32(kVK_ANSI_D),
+        "e": UInt32(kVK_ANSI_E), "f": UInt32(kVK_ANSI_F), "g": UInt32(kVK_ANSI_G), "h": UInt32(kVK_ANSI_H),
+        "i": UInt32(kVK_ANSI_I), "j": UInt32(kVK_ANSI_J), "k": UInt32(kVK_ANSI_K), "l": UInt32(kVK_ANSI_L),
+        "m": UInt32(kVK_ANSI_M), "n": UInt32(kVK_ANSI_N), "o": UInt32(kVK_ANSI_O), "p": UInt32(kVK_ANSI_P),
+        "q": UInt32(kVK_ANSI_Q), "r": UInt32(kVK_ANSI_R), "s": UInt32(kVK_ANSI_S), "t": UInt32(kVK_ANSI_T),
+        "u": UInt32(kVK_ANSI_U), "v": UInt32(kVK_ANSI_V), "w": UInt32(kVK_ANSI_W), "x": UInt32(kVK_ANSI_X),
+        "y": UInt32(kVK_ANSI_Y), "z": UInt32(kVK_ANSI_Z),
+        "0": UInt32(kVK_ANSI_0), "1": UInt32(kVK_ANSI_1), "2": UInt32(kVK_ANSI_2), "3": UInt32(kVK_ANSI_3),
+        "4": UInt32(kVK_ANSI_4), "5": UInt32(kVK_ANSI_5), "6": UInt32(kVK_ANSI_6), "7": UInt32(kVK_ANSI_7),
+        "8": UInt32(kVK_ANSI_8), "9": UInt32(kVK_ANSI_9)
+    ]
+
     static func parse(_ spec: String) -> (UInt32, UInt32)? {
         var mods: UInt32 = 0
         var keyCode: UInt32?
@@ -100,46 +119,39 @@ final class HotkeyManager {
             case "cmd", "command", "super", "meta", "⌘": mods |= UInt32(cmdKey)
             case "ctrl", "control", "⌃": mods |= UInt32(controlKey)
             case "shift", "⇧": mods |= UInt32(shiftKey)
-            case "a": keyCode = UInt32(kVK_ANSI_A)
-            case "b": keyCode = UInt32(kVK_ANSI_B)
-            case "c": keyCode = UInt32(kVK_ANSI_C)
-            case "d": keyCode = UInt32(kVK_ANSI_D)
-            case "e": keyCode = UInt32(kVK_ANSI_E)
-            case "f": keyCode = UInt32(kVK_ANSI_F)
-            case "g": keyCode = UInt32(kVK_ANSI_G)
-            case "h": keyCode = UInt32(kVK_ANSI_H)
-            case "i": keyCode = UInt32(kVK_ANSI_I)
-            case "j": keyCode = UInt32(kVK_ANSI_J)
-            case "k": keyCode = UInt32(kVK_ANSI_K)
-            case "l": keyCode = UInt32(kVK_ANSI_L)
-            case "m": keyCode = UInt32(kVK_ANSI_M)
-            case "n": keyCode = UInt32(kVK_ANSI_N)
-            case "o": keyCode = UInt32(kVK_ANSI_O)
-            case "p": keyCode = UInt32(kVK_ANSI_P)
-            case "q": keyCode = UInt32(kVK_ANSI_Q)
-            case "r": keyCode = UInt32(kVK_ANSI_R)
-            case "s": keyCode = UInt32(kVK_ANSI_S)
-            case "t": keyCode = UInt32(kVK_ANSI_T)
-            case "u": keyCode = UInt32(kVK_ANSI_U)
-            case "v": keyCode = UInt32(kVK_ANSI_V)
-            case "w": keyCode = UInt32(kVK_ANSI_W)
-            case "x": keyCode = UInt32(kVK_ANSI_X)
-            case "y": keyCode = UInt32(kVK_ANSI_Y)
-            case "z": keyCode = UInt32(kVK_ANSI_Z)
-            case "0": keyCode = UInt32(kVK_ANSI_0)
-            case "1": keyCode = UInt32(kVK_ANSI_1)
-            case "2": keyCode = UInt32(kVK_ANSI_2)
-            case "3": keyCode = UInt32(kVK_ANSI_3)
-            case "4": keyCode = UInt32(kVK_ANSI_4)
-            case "5": keyCode = UInt32(kVK_ANSI_5)
-            case "6": keyCode = UInt32(kVK_ANSI_6)
-            case "7": keyCode = UInt32(kVK_ANSI_7)
-            case "8": keyCode = UInt32(kVK_ANSI_8)
-            case "9": keyCode = UInt32(kVK_ANSI_9)
-            default: break
+            default:
+                if let code = keyCodesByToken[token] {
+                    keyCode = code
+                }
             }
         }
         guard let code = keyCode else { return nil }
         return (code, mods)
+    }
+
+    /// Spec ("Ctrl + Opt + Shift + Cmd + A") for a key press, or nil when the key is not a letter
+    /// or digit, or when no ⌘, ⌥ or ⌃ is held (⇧ alone would steal ordinary typing).
+    static func spec(keyCode: UInt16, control: Bool, option: Bool, shift: Bool, command: Bool) -> String? {
+        guard control || option || command,
+              let token = keyCodesByToken.first(where: { $0.value == UInt32(keyCode) })?.key else {
+            return nil
+        }
+        var parts: [String] = []
+        if control { parts.append("Ctrl") }
+        if option { parts.append("Opt") }
+        if shift { parts.append("Shift") }
+        if command { parts.append("Cmd") }
+        parts.append(token.uppercased())
+        return parts.joined(separator: " + ")
+    }
+
+    /// Actions whose hotkey is the same combination as another action's.
+    static func duplicateActions(in config: HotkeyConfigModel) -> Set<HotkeyAction> {
+        var byCombo: [String: [HotkeyAction]] = [:]
+        for action in HotkeyAction.allCases {
+            guard let parsed = parse(config[action]) else { continue }
+            byCombo["\(parsed.0)-\(parsed.1)", default: []].append(action)
+        }
+        return Set(byCombo.values.filter { $0.count > 1 }.flatMap { $0 })
     }
 }

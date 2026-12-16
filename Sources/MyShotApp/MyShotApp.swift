@@ -13,11 +13,13 @@ struct MyShotMain {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let configStore = AppConfigStore()
     private let historyStore = ScreenshotHistoryStore()
     private let updateChecker = UpdateCheckerService()
     private var statusItem: NSStatusItem?
+    private var recordMenuItem: NSMenuItem?
+    private var closePinsMenuItem: NSMenuItem?
     private var hotkeyManager: HotkeyManager?
     private var preferencesWindow: NSWindow?
     private var historyWindow: NSWindow?
@@ -268,7 +270,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let menu = NSMenu()
         let hotkeys = configStore.config.hotkeys
 
-        func add(_ zh: String, _ en: String, _ action: Selector, hotkey: String? = nil) {
+        @discardableResult
+        func add(_ zh: String, _ en: String, _ action: Selector, hotkey: String? = nil) -> NSMenuItem {
             let menuItem = NSMenuItem(title: L10n.t(zh, en), action: action, keyEquivalent: "")
             if let hotkey, let equivalent = HotkeyDisplay.menuKeyEquivalent(hotkey) {
                 menuItem.keyEquivalent = equivalent.key
@@ -276,6 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             menuItem.target = self
             menu.addItem(menuItem)
+            return menuItem
         }
 
         let prefs = NSMenuItem(title: L10n.t("偏好设置…", "Settings…"), action: #selector(openPreferences), keyEquivalent: ",")
@@ -293,8 +297,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(.separator())
 
         add("截图 OCR", "Capture Text (OCR)", #selector(menuCaptureOCR), hotkey: hotkeys.capture_ocr)
-        add("开始 / 停止录屏", "Start / Stop Recording", #selector(menuRecordScreen), hotkey: hotkeys.capture_record)
+        recordMenuItem = add("开始录屏", "Start Recording", #selector(menuRecordScreen), hotkey: hotkeys.capture_record)
         add("从剪贴板贴图", "Pin from Clipboard", #selector(menuPinFromClipboard), hotkey: hotkeys.pin_from_clipboard)
+        closePinsMenuItem = add("关闭全部贴图", "Close All Pins", #selector(closeAllPins))
 
         menu.addItem(.separator())
 
@@ -307,7 +312,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         quit.target = self
         menu.addItem(quit)
 
+        menu.delegate = self
         item.menu = menu
+        refreshDynamicMenuItems()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        refreshDynamicMenuItems()
+    }
+
+    /// Items whose text or visibility follows what is going on right now.
+    private func refreshDynamicMenuItems() {
+        let recording = activeRecordSession?.isCurrentlyRecording == true
+        recordMenuItem?.title = recording
+            ? L10n.t("停止录屏", "Stop Recording")
+            : L10n.t("开始录屏", "Start Recording")
+        closePinsMenuItem?.isHidden = pins.isEmpty
+        closePinsMenuItem?.title = L10n.t("关闭全部贴图（\(pins.count)）", "Close All Pins (\(pins.count))")
+    }
+
+    /// While recording, the menu bar shows a red dot and the elapsed time instead of the app icon,
+    /// so the recording is visible (and stoppable from the menu) even when its control bar is not.
+    private func updateStatusItemForRecording(elapsedSeconds: Int?) {
+        guard let item = statusItem, let button = item.button else { return }
+        if let seconds = elapsedSeconds {
+            item.length = NSStatusItem.variableLength
+            button.image = NSImage(
+                systemSymbolName: "record.circle.fill",
+                accessibilityDescription: L10n.t("正在录屏", "Recording")
+            )
+            button.contentTintColor = .systemRed
+            button.imagePosition = .imageLeading
+            button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            button.title = String(format: " %d:%02d", seconds / 60, seconds % 60)
+            button.toolTip = L10n.t("正在录屏，可在此菜单中停止", "Recording — stop it from this menu")
+        } else {
+            item.length = NSStatusItem.squareLength
+            button.image = AppBrandIcon.menuBarIcon()
+            button.contentTintColor = nil
+            button.imagePosition = .imageOnly
+            button.title = ""
+            button.toolTip = "myShot"
+        }
     }
 
     private func setupHotkeys() {
@@ -332,8 +378,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.openHistoryGallery()
             }
         }
-        manager.registerAll(from: configStore.config.hotkeys)
         self.hotkeyManager = manager
+        applyHotkeys()
+
+        configStore.onHotkeysChanged = { [weak self] in
+            self?.applyHotkeys()
+            self?.rebuildMenuBarMenu()
+        }
+        configStore.onHotkeyRecordingChanged = { [weak self] isRecording in
+            guard let self else { return }
+            if isRecording {
+                self.hotkeyManager?.unregisterAll()
+            } else {
+                self.applyHotkeys()
+            }
+        }
+    }
+
+    private func applyHotkeys() {
+        guard let manager = hotkeyManager else { return }
+        configStore.failedHotkeys = manager.registerAll(from: configStore.config.hotkeys)
     }
 
     // MARK: - Preferences Window
@@ -735,7 +799,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         case let .pin(payload):
             lastSelection = (payload.displayID, payload.selection)
-            spawnPin(cgImage: payload.image, targetDisplayID: payload.displayID)
+            spawnPin(cgImage: payload.image, targetDisplayID: payload.displayID, anchorRectTopLeft: payload.selection)
             recordToHistoryIfEnabled(
                 image: payload.image,
                 rawImage: payload.rawCroppedImage,
@@ -821,6 +885,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ) { [weak self] savedURL in
             guard let self else { return }
             self.activeRecordSession = nil
+            self.updateStatusItemForRecording(elapsedSeconds: nil)
             if self.terminationPendingOnRecording {
                 self.completePendingTermination()
                 return
@@ -834,6 +899,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else {
                 self.configStore.statusMessage = L10n.t("已取消录屏", "Recording cancelled")
             }
+        }
+        activeRecordSession?.onElapsedChange = { [weak self] seconds in
+            self?.updateStatusItemForRecording(elapsedSeconds: seconds)
         }
     }
 
@@ -885,7 +953,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     ))
                 }
             case let .pin(img, sf):
-                self.spawnPin(cgImage: img, targetDisplayID: displayID)
+                self.spawnPin(cgImage: img, targetDisplayID: displayID, anchorRectTopLeft: selectionTopLeft)
                 self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
                 self.configStore.statusMessage = L10n.t(
                     "已贴图长截图（\(img.width)×\(img.height)）",
@@ -1031,15 +1099,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         configStore.statusMessage = L10n.t("已从剪贴板贴图", "Pinned from clipboard")
     }
 
-    private func spawnPin(cgImage: CGImage, targetDisplayID: CGDirectDisplayID?) {
+    private func spawnPin(cgImage: CGImage, targetDisplayID: CGDirectDisplayID?, anchorRectTopLeft: CGRect? = nil) {
         let controller = PinWindowController(
             cgImage: cgImage,
             targetDisplayID: targetDisplayID,
-            defaultOpacity: configStore.config.pin_default_opacity
+            anchorRectTopLeft: anchorRectTopLeft,
+            defaultOpacity: configStore.config.pin_default_opacity,
+            onSave: { [weak self] image in
+                self?.saveImageToConfiguredFolder(image, appName: "Pin") { [weak self] url in
+                    guard let self else { return }
+                    guard let url else {
+                        self.showFeedback(L10n.t("保存贴图失败", "Failed to save pin"), isError: true)
+                        return
+                    }
+                    self.showFeedback(L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"))
+                }
+            },
+            onCopied: { [weak self] in
+                self?.showFeedback(L10n.t("已复制贴图", "Copied pin"))
+            }
         ) { [weak self] closedID in
             self?.pins.removeValue(forKey: closedID)
         }
         pins[controller.id] = controller
+    }
+
+    @objc private func closeAllPins() {
+        let open = pins.values
+        pins.removeAll()
+        for pin in open {
+            pin.close()
+        }
     }
 
     private func startDelayedCapture(

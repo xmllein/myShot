@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// Annotation style last used in this session, so the next capture starts with the same color
+/// and sizes instead of the defaults. Kept in memory only. The stroke width is reused only while
+/// the Preferences default it started from is unchanged, so editing that default still applies.
+struct AnnotationStyleMemory {
+    var color: FfiRgbaColor
+    var strokeWidth: Float
+    var strokeWidthDefault: Float
+    var fontSize: Float
+    var mosaicBlockSize: UInt32
+    var mosaicMode: MosaicMode
+    var textBold: Bool
+    var textBackground: Bool
+    var curvedArrow: Bool
+
+    static var lastUsed: AnnotationStyleMemory?
+
+    /// Ranges shared by the toolbar sliders and the scroll wheel.
+    static let strokeWidthRange: ClosedRange<Float> = 1...16
+    static let fontSizeRange: ClosedRange<Float> = 12...72
+    static let mosaicBlockSizeRange: ClosedRange<UInt32> = 4...30
+}
+
 final class OverlayToolbarState: ObservableObject {
     var isSyncingSelection: Bool = false
 
@@ -117,6 +139,38 @@ final class OverlayToolbarState: ObservableObject {
     var onTextStyleChange: (() -> Void)?
     var onStyleChange: (() -> Void)?
 
+    func remember(strokeWidthDefault: Float) {
+        AnnotationStyleMemory.lastUsed = AnnotationStyleMemory(
+            color: selectedColor,
+            strokeWidth: strokeWidth,
+            strokeWidthDefault: strokeWidthDefault,
+            fontSize: fontSize,
+            mosaicBlockSize: mosaicBlockSize,
+            mosaicMode: mosaicMode,
+            textBold: textBold,
+            textBackground: textBackground,
+            curvedArrow: curvedArrow
+        )
+    }
+
+    /// Restores the last-used style without touching any annotation (nothing is selected yet).
+    func restoreRemembered(strokeWidthDefault: Float) {
+        isSyncingSelection = true
+        defer { isSyncingSelection = false }
+        strokeWidth = strokeWidthDefault
+        guard let memory = AnnotationStyleMemory.lastUsed else { return }
+        selectedColor = memory.color
+        if memory.strokeWidthDefault == strokeWidthDefault {
+            strokeWidth = memory.strokeWidth
+        }
+        fontSize = memory.fontSize
+        mosaicBlockSize = memory.mosaicBlockSize
+        mosaicMode = memory.mosaicMode
+        textBold = memory.textBold
+        textBackground = memory.textBackground
+        curvedArrow = memory.curvedArrow
+    }
+
     var effectiveSubPanelTool: AnnotationToolKind {
         if activeTool != .select {
             return activeTool
@@ -161,8 +215,8 @@ struct OverlayToolbarView: View {
         ]
     }
 
-    private let paletteRow1: [FfiRgbaColor] = [.red, .orange, .yellow, .green]
-    private let paletteRow2: [FfiRgbaColor] = [.cyan, .blue, .purple, .white]
+    private let paletteRow1 = Array(FfiRgbaColor.annotationPalette.prefix(5))
+    private let paletteRow2 = Array(FfiRgbaColor.annotationPalette.dropFirst(5))
     private let textSizePresets: [Float] = [14, 20, 28, 40]
 
     var body: some View {
@@ -462,7 +516,7 @@ struct OverlayToolbarView: View {
                                 get: { Double(state.fontSize) },
                                 set: { state.fontSize = Float($0.rounded()) }
                             ),
-                            in: 12...72
+                            in: Double(AnnotationStyleMemory.fontSizeRange.lowerBound)...Double(AnnotationStyleMemory.fontSizeRange.upperBound)
                         )
                         .controlSize(.mini)
                         .frame(width: 96)
@@ -507,7 +561,7 @@ struct OverlayToolbarView: View {
                                 get: { Double(state.mosaicBlockSize) },
                                 set: { state.mosaicBlockSize = UInt32($0.rounded()) }
                             ),
-                            in: 4...30
+                            in: Double(AnnotationStyleMemory.mosaicBlockSizeRange.lowerBound)...Double(AnnotationStyleMemory.mosaicBlockSizeRange.upperBound)
                         )
                         .controlSize(.mini)
                         .frame(width: 96)
@@ -549,7 +603,7 @@ struct OverlayToolbarView: View {
                                 get: { Double(state.strokeWidth) },
                                 set: { state.strokeWidth = Float($0.rounded()) }
                             ),
-                            in: 1...16
+                            in: Double(AnnotationStyleMemory.strokeWidthRange.lowerBound)...Double(AnnotationStyleMemory.strokeWidthRange.upperBound)
                         )
                         .controlSize(.mini)
                         .frame(width: 96)
@@ -582,7 +636,7 @@ struct OverlayToolbarView: View {
                 }
             }
 
-            // 2. Compact 2x4 Color Palette (hidden for Mosaic)
+            // 2. Compact 2x5 Color Palette (hidden for Mosaic)
             if tool != .mosaic {
                 barDivider
 
@@ -693,6 +747,7 @@ struct OverlayToolbarView: View {
             ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
                 ColorSwatchButton(
                     color: color,
+                    name: color.paletteName ?? "",
                     isSelected: state.selectedColor == color
                 ) {
                     state.selectedColor = color
@@ -759,6 +814,7 @@ private struct ToolbarIconButton: View {
 
 private struct ColorSwatchButton: View {
     let color: FfiRgbaColor
+    let name: String
     let isSelected: Bool
     let action: () -> Void
 
@@ -784,6 +840,9 @@ private struct ColorSwatchButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

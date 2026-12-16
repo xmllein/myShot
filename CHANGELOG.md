@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Privacy section** in *Preferences → General* summarizing what stays on the Mac, with buttons to manage history and open the data folder.
 - Recording bar now shows when the microphone, system audio, or camera is in use.
 - **Confirmation HUD** after copy, save, color pick, QR copy, history copy, and scrolling capture, plus visible errors when saving fails, the clipboard holds no image, or Screen Recording permission is missing. Confirmations can be turned off in *Preferences → Capture* (“Show a confirmation when done”); errors always show.
+- **Editable hotkeys** in *Preferences → Capture*: click a hotkey and press a new combination (it needs ⌘, ⌥, or ⌃). Changes apply at once without relaunching, duplicates and combinations taken by macOS or another app are flagged, and *Restore Default Hotkeys* resets them.
+- **Open at login** toggle in *Preferences → General*, using the system's Login Items.
+- **Capture overlay keyboard and modifier controls**: arrow keys move the selected annotation, or the selection, by 1 px (10 px with ⇧); ⌥ + arrow resizes the selection; ⇧ while dragging makes squares and circles and snaps arrows to 45°; ⌘C copies like Enter.
+- **Black and gray** in the annotation palette (now 2 × 5), with color names as tooltips and for VoiceOver. Pins get black too.
+- The annotation color and sizes you last used carry over to the next capture in the same session.
+- **Recording in the menu bar**: while recording, the menu bar icon turns into a red dot with the elapsed time, and the menu item reads *Stop Recording*.
+- *Close All Pins* in the menu bar menu while pins are open; *Save As…* in the pin's right-click menu.
 - Hidden main menu so ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z work in text fields (OCR result, annotation text, Preferences, history search) and ⌘W closes windows. It has no Quit item, so ⌘Q cannot end a capture or recording by accident.
 
 ### Changed
@@ -19,10 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Menu items and hotkey hints follow the configured hotkeys instead of a hardcoded `⌥A`.
 - Permission prompts now say where captures, audio, and video go, and are localized in English, Simplified Chinese, and Traditional Chinese.
 - README rewritten: install first, shorter feature list, privacy details, and links to all three languages.
+- **Pins open where you captured them** instead of in the middle of the screen (pins from the clipboard or history still open centered), and wheel zoom keeps the point under the cursor in place.
+- Saving a pin (⌘S) uses the configured folder, format, and file name instead of a PNG-only save dialog; copying or saving a pin is confirmed on screen.
+- The scroll wheel uses the same size ranges as the toolbar sliders, changes the selected annotation in Select mode, and on a trackpad moves one step per 12 points instead of one per event.
+- OCR window: Return inserts a line break while editing; *Copy All* moved to ⌘↩. Closing the window from the title bar now ends the OCR session properly.
 - **Esc steps back one layer** in the capture overlay: it first deselects the selected annotation, then returns to the Select tool, and only then cancels the capture.
 
 ### Fixed
 - Taking a screenshot while recording no longer stops the recording (and no longer leaves its file behind while reporting it as cancelled). Starting a second recording from the overlay while one is running is refused with a message.
+- Very thin images are no longer stretched to an 80 pt minimum when pinned, which also misaligned pin annotations.
+- The recording timer follows the real elapsed time and pauses accurately instead of counting timer ticks.
 - Cancelling a recording deletes the partly written file, including when the cancel lands while the recorder is still starting.
 - Clicking outside the selection while it has annotations no longer starts a new selection that silently discards every annotation; a hint explains how to select again (undo the annotations first).
 - The update-check description no longer claims there is no network access while it is off; a manual check also contacts GitHub.

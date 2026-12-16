@@ -70,6 +70,8 @@ Requires **macOS 13** or later (macOS 14+ recommended).
 
 ### Global hotkeys
 
+Change any of them in *Preferences → Capture*: click the hotkey, then press a new combination.
+
 | Action | Shortcut |
 | :--- | :--- |
 | Capture | `⌥ A` |
