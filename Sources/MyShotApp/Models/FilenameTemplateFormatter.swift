@@ -137,6 +137,22 @@ enum FilenameTemplateFormatter {
         if trimmed.count > 120 {
             trimmed = String(trimmed.prefix(120))
         }
+        // macOS allows 255 bytes of UTF-8 in a file name, and a Chinese character takes three:
+        // 120 of them would not save. Cut on a character boundary, with room for "_9999.webp".
+        if trimmed.utf8.count > maxBaseNameBytes {
+            var cut = ""
+            var bytes = 0
+            for character in trimmed {
+                let size = String(character).utf8.count
+                if bytes + size > maxBaseNameBytes { break }
+                cut.append(character)
+                bytes += size
+            }
+            trimmed = cut.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        }
         return trimmed
     }
+
+    /// Longest base name in UTF-8 bytes (the system limit is 255 for the whole name).
+    static let maxBaseNameBytes = 200
 }

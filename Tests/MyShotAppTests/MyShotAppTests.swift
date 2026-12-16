@@ -488,6 +488,21 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(secondURL.lastPathComponent, "shot_800x600_1.png")
     }
 
+    func testLongChineseFileNamesStayWithinTheSystemLimit() throws {
+        let long = String(repeating: "截图", count: 60) // 120 characters, 360 bytes
+        let base = FilenameTemplateFormatter.sanitize(long)
+        XCTAssertLessThanOrEqual(base.utf8.count, FilenameTemplateFormatter.maxBaseNameBytes)
+        XCTAssertEqual(base.count, FilenameTemplateFormatter.maxBaseNameBytes / 3)
+        XCTAssertTrue(long.hasPrefix(base))
+        // Latin names under the limit are untouched.
+        XCTAssertEqual(FilenameTemplateFormatter.sanitize("myShot_2026-12-15"), "myShot_2026-12-15")
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-longname-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 16, height: 16, scrollOffset: 0))
+        XCTAssertNotNil(ClipboardService.saveImage(img, directory: tempDir.path, format: .Png, filenameTemplate: long))
+    }
+
     func testExportKeepsTheCaptureColorSpace() throws {
         let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
         let ctx = try XCTUnwrap(CGContext(
