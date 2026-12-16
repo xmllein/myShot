@@ -512,6 +512,19 @@ final class AppConfigStore: ObservableObject {
     /// Preferences started (true) or finished (false) recording a hotkey; global hotkeys are
     /// released meanwhile so the combination being recorded does not trigger its action.
     var onHotkeyRecordingChanged: ((Bool) -> Void)?
+    /// Called on the main queue when the config file cannot be read or written, with a message for the user.
+    var onProblem: ((String) -> Void)? {
+        didSet {
+            if let problem = unreportedProblem, let onProblem {
+                unreportedProblem = nil
+                onProblem(problem)
+            }
+        }
+    }
+    /// A problem found before `onProblem` was set (for example a damaged config at launch).
+    private var unreportedProblem: String?
+    /// Save queue only: whether the last write failed, so a failing disk is reported once, not on every change.
+    private var writeFailing = false
 
     var isEnglish: Bool {
         config.language.resolvedIsEnglish
@@ -526,9 +539,10 @@ final class AppConfigStore: ObservableObject {
     private static let saveDebounce: DispatchTimeInterval = .milliseconds(400)
 
     init() {
-        let loaded = AppConfigStore.loadFromDisk()
+        let (loaded, problem) = AppConfigStore.load(from: AppConfigStore.configURL)
         L10n.sync(language: loaded.language)
         self.config = loaded
+        self.unreportedProblem = problem
         self.hasScreenPermission = CGPreflightScreenCaptureAccess()
         self.statusMessage = L10n.t("按 \(HotkeyDisplay.symbols(loaded.hotkeys.capture_area)) 截图", "Press \(HotkeyDisplay.symbols(loaded.hotkeys.capture_area)) to capture")
     }
@@ -541,20 +555,47 @@ final class AppConfigStore: ObservableObject {
             .appendingPathComponent("config.json")
     }
 
-    static func loadFromDisk() -> AppConfigModel {
-        guard let data = try? Data(contentsOf: configURL),
-              let decoded = try? JSONDecoder().decode(AppConfigModel.self, from: data) else {
-            return AppConfigModel.defaultConfig()
+    /// Reads the config at `url`. A missing file means defaults and no problem. A file that is not
+    /// valid JSON is moved aside (so the next save does not overwrite the user's settings) and the
+    /// returned problem says where it went. Unknown or invalid single fields fall back to their
+    /// defaults inside the decoder and are not a problem.
+    static func load(from url: URL) -> (config: AppConfigModel, problem: String?) {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return (AppConfigModel.defaultConfig(), nil)
         }
-        return decoded
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            NSLog("[myShot] Config could not be read: \(error)")
+            return (AppConfigModel.defaultConfig(), L10n.t(
+                "无法读取配置文件，本次使用默认设置",
+                "Could not read the settings file — using default settings for now"
+            ))
+        }
+        do {
+            return (try JSONDecoder().decode(AppConfigModel.self, from: data), nil)
+        } catch {
+            NSLog("[myShot] Config could not be decoded: \(error)")
+            if let backupURL = DamagedFile.moveAside(url) {
+                return (AppConfigModel.defaultConfig(), L10n.t(
+                    "配置文件已损坏，已备份为 \(backupURL.lastPathComponent) 并恢复默认设置",
+                    "The settings file was damaged. It was kept as \(backupURL.lastPathComponent) and defaults are in use"
+                ))
+            }
+            return (AppConfigModel.defaultConfig(), L10n.t(
+                "配置文件已损坏，本次使用默认设置",
+                "The settings file is damaged — using default settings for now"
+            ))
+        }
     }
 
     /// Schedules a debounced background write of the current config.
     func scheduleSave() {
         pendingSave?.cancel()
         let snapshot = config
-        let work = DispatchWorkItem {
-            AppConfigStore.write(snapshot)
+        let work = DispatchWorkItem { [weak self] in
+            self?.write(snapshot)
         }
         pendingSave = work
         saveQueue.asyncAfter(deadline: .now() + Self.saveDebounce, execute: work)
@@ -567,7 +608,7 @@ final class AppConfigStore: ObservableObject {
         pendingSave = nil
         let snapshot = config
         saveQueue.sync {
-            AppConfigStore.write(snapshot)
+            write(snapshot)
         }
     }
 
@@ -583,18 +624,45 @@ final class AppConfigStore: ObservableObject {
         pendingSave?.cancel()
         pendingSave = nil
         isLoading = true
-        config = AppConfigStore.loadFromDisk()
+        let (loaded, problem) = AppConfigStore.load(from: AppConfigStore.configURL)
+        config = loaded
         isLoading = false
+        if let problem {
+            reportProblem(problem)
+        }
     }
 
-    private static func write(_ config: AppConfigModel) {
-        let url = configURL
-        let dir = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    /// Save queue only.
+    private func write(_ config: AppConfigModel) {
+        do {
+            try AppConfigStore.write(config, to: AppConfigStore.configURL)
+            writeFailing = false
+        } catch {
+            NSLog("[myShot] Failed to save the config: \(error)")
+            guard !writeFailing else { return }
+            writeFailing = true
+            DispatchQueue.main.async { [weak self] in
+                self?.reportProblem(L10n.t(
+                    "无法保存设置，请检查磁盘空间和文件夹权限",
+                    "Could not save settings — check free disk space and folder permissions"
+                ))
+            }
+        }
+    }
+
+    static func write(_ config: AppConfigModel, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(config) {
-            try? data.write(to: url, options: .atomic)
+        try encoder.encode(config).write(to: url, options: .atomic)
+    }
+
+    /// Main queue only.
+    private func reportProblem(_ message: String) {
+        if let onProblem {
+            onProblem(message)
+        } else {
+            unreportedProblem = message
         }
     }
 

@@ -4,6 +4,7 @@ import CoreGraphics
 import CoreImage
 import Foundation
 import ImageIO
+import ScreenCaptureKit
 import XCTest
 @testable import MyShotApp
 
@@ -309,6 +310,94 @@ final class MyShotAppTests: XCTestCase {
         store.clearAll()
         XCTAssertEqual(store.items.count, 0)
         XCTAssertEqual(store.totalBytes, 0)
+    }
+
+    func testHistoryThumbnailLoadsOffMainAndIsShared() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-thumb-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        guard let img = makePatternImage(width: 1200, height: 800, scrollOffset: 0),
+              let item = recordAndWait(store, image: img, actionKind: .copy) else {
+            return XCTFail("Failed to record a history entry")
+        }
+        XCTAssertNil(store.cachedThumbnail(for: item), "Nothing is decoded until a card asks for it")
+
+        // Two cards asking at once share one decode and both get the image.
+        let first = expectation(description: "first thumbnail")
+        let second = expectation(description: "second thumbnail")
+        var images: [NSImage?] = []
+        store.loadThumbnail(for: item) { image in
+            XCTAssertTrue(Thread.isMainThread)
+            images.append(image)
+            first.fulfill()
+        }
+        store.loadThumbnail(for: item) { image in
+            images.append(image)
+            second.fulfill()
+        }
+        wait(for: [first, second], timeout: 10)
+
+        XCTAssertEqual(images.count, 2)
+        guard let thumb = images.first ?? nil else { return XCTFail("Thumbnail was not decoded") }
+        XCTAssertTrue(images.last ?? nil === thumb)
+        XCTAssertLessThanOrEqual(max(thumb.size.width, thumb.size.height), 520)
+        XCTAssertTrue(store.cachedThumbnail(for: item) === thumb)
+    }
+
+    func testHistoryKeepsDamagedIndexAndReportsIt() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-index-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let indexURL = tempDir.appendingPathComponent("history.json")
+        try Data("{ not json".utf8).write(to: indexURL)
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: indexURL.path), "The damaged index is moved aside, not overwritten")
+        let backups = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+            .filter { $0.hasPrefix("history.damaged-") && $0.hasSuffix(".json") }
+        XCTAssertEqual(backups.count, 1)
+        if let backup = backups.first {
+            let kept = try Data(contentsOf: tempDir.appendingPathComponent(backup))
+            XCTAssertEqual(String(decoding: kept, as: UTF8.self), "{ not json")
+        }
+
+        // Found before anyone listened: reported as soon as a handler is set, and only once.
+        var messages: [String] = []
+        store.onProblem = { messages.append($0) }
+        store.onProblem = { messages.append($0) }
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertTrue(messages.first?.contains("history.damaged-") == true)
+    }
+
+    func testConfigKeepsDamagedFileAndReportsIt() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-config-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let configURL = tempDir.appendingPathComponent("config.json")
+
+        // No file yet: defaults, nothing to report.
+        let missing = AppConfigStore.load(from: configURL)
+        XCTAssertNil(missing.problem)
+        XCTAssertEqual(missing.config.save_dir, AppConfigModel.defaultConfig().save_dir)
+
+        // A saved config reads back as written.
+        var custom = AppConfigModel.defaultConfig()
+        custom.save_dir = "/tmp/myshot-custom"
+        try AppConfigStore.write(custom, to: configURL)
+        let saved = AppConfigStore.load(from: configURL)
+        XCTAssertNil(saved.problem)
+        XCTAssertEqual(saved.config.save_dir, "/tmp/myshot-custom")
+
+        // Not valid JSON: defaults, the file is kept aside, and the problem names the backup.
+        try Data("{ \"save_dir\": ".utf8).write(to: configURL)
+        let damaged = AppConfigStore.load(from: configURL)
+        XCTAssertEqual(damaged.config.save_dir, AppConfigModel.defaultConfig().save_dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: configURL.path), "The damaged config is moved aside, not overwritten")
+        let backups = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+            .filter { $0.hasPrefix("config.damaged-") && $0.hasSuffix(".json") }
+        XCTAssertEqual(backups.count, 1)
+        XCTAssertTrue(damaged.problem?.contains(backups.first ?? "-") == true)
     }
 
     func testHistoryNeverStoresUnredactedRawImage() throws {
@@ -908,6 +997,31 @@ final class MyShotAppTests: XCTestCase {
         }
     }
 
+    func testDisplayLayoutFindsRemovedResizedAndMovedDisplays() {
+        let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let external = CGRect(x: 1512, y: -200, width: 2560, height: 1440)
+        let expected: [CGDirectDisplayID: CGRect] = [1: main, 2: external]
+
+        XCTAssertTrue(DisplayLayout.changedDisplays(expected: expected, current: expected).isEmpty)
+        // A display added later does not affect what was captured.
+        XCTAssertTrue(DisplayLayout.changedDisplays(
+            expected: expected,
+            current: [1: main, 2: external, 3: CGRect(x: -1920, y: 0, width: 1920, height: 1080)]
+        ).isEmpty)
+        // Unplugged.
+        XCTAssertEqual(DisplayLayout.changedDisplays(expected: expected, current: [1: main]), [2])
+        // Resolution changed.
+        XCTAssertEqual(DisplayLayout.changedDisplays(
+            expected: expected,
+            current: [1: CGRect(x: 0, y: 0, width: 1800, height: 1169), 2: external]
+        ), [1])
+        // Rearranged in System Settings.
+        XCTAssertEqual(DisplayLayout.changedDisplays(
+            expected: expected,
+            current: [1: main, 2: CGRect(x: -2560, y: 0, width: 2560, height: 1440)]
+        ), [2])
+    }
+
     func testCaptureGeometryRetinaScalingAndClamping() {
         // 1440×900 pt display captured at 2× (2880×1800 px).
         let retina = CaptureGeometry(imageWidth: 2880, imageHeight: 1800, logicalSize: CGSize(width: 1440, height: 900))
@@ -1009,5 +1123,25 @@ final class MyShotAppTests: XCTestCase {
             shouldInterpolate: false,
             intent: .defaultIntent
         )
+    }
+
+    func testRecordStreamInterruptionClassifiesScreenCaptureKitErrors() {
+        func interruption(code: Int, domain: String = SCStreamErrorDomain) -> RecordStreamInterruption {
+            RecordStreamInterruption(error: NSError(domain: domain, code: code, userInfo: [
+                NSLocalizedDescriptionKey: "stream failed (\(code))"
+            ]))
+        }
+
+        XCTAssertEqual(interruption(code: RecordStreamInterruption.userStoppedCode), .stoppedByUser)
+        XCTAssertEqual(interruption(code: RecordStreamInterruption.noCaptureSourceCode), .displayUnavailable)
+        XCTAssertEqual(interruption(code: RecordStreamInterruption.systemStoppedStreamCode), .stoppedBySystem)
+        // Unknown ScreenCaptureKit codes and other domains keep the system's own description.
+        XCTAssertEqual(interruption(code: -3811), .other("stream failed (-3811)"))
+        XCTAssertEqual(interruption(code: -3817, domain: NSCocoaErrorDomain), .other("stream failed (-3817)"))
+
+        for reason in [RecordStreamInterruption.stoppedByUser, .displayUnavailable, .stoppedBySystem] {
+            XCTAssertFalse(reason.localizedReason.isEmpty)
+        }
+        XCTAssertEqual(RecordStreamInterruption.other("boom").localizedReason, "boom")
     }
 }

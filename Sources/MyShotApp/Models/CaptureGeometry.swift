@@ -1,5 +1,19 @@
 import CoreGraphics
 
+/// Detects display changes (unplugged, resized, rearranged) that a capture session did not plan for.
+enum DisplayLayout {
+    /// The displays in `expected` (their CoreGraphics bounds when the session began) that are gone
+    /// from `current` or whose bounds differ now.
+    static func changedDisplays(
+        expected: [CGDirectDisplayID: CGRect],
+        current: [CGDirectDisplayID: CGRect]
+    ) -> Set<CGDirectDisplayID> {
+        Set(expected.compactMap { id, bounds in
+            current[id] == bounds ? nil : id
+        })
+    }
+}
+
 /// Conversion between a display's logical (point) coordinates and the pixel coordinates of its
 /// captured image. Both use a top-left origin. On Retina displays one point covers several pixels,
 /// and the factor is taken from the actual image size rather than `backingScaleFactor`, because

@@ -22,7 +22,14 @@ jobs:
         run: swift --version
 
       - name: Build
-        run: swift build
+        run: |
+          set -o pipefail
+          swift build --build-tests 2>&1 | tee build.log
+
+      # Annotates every compiler warning on its line and lists them in the job summary.
+      # Add .github/warning-budget (a number) to fail the job when warnings go above it.
+      - name: Check compiler warnings
+        run: ./scripts/check-warnings.sh build.log
 
       - name: Run unit tests
-        run: swift test
+        run: swift test --skip-build

@@ -1,0 +1,8 @@
+/* Siri 与聚焦搜索中可用的 myShot 快捷指令短语。${applicationName} 会替换为 App 名称。 */
+"Capture area with ${applicationName}" = "用${applicationName}截取区域";
+"Take a screenshot with ${applicationName}" = "用${applicationName}截图";
+"Extract text with ${applicationName}" = "用${applicationName}识别文字";
+"OCR screen with ${applicationName}" = "用${applicationName}识别屏幕文字";
+"Record screen with ${applicationName}" = "用${applicationName}录屏";
+"Pin clipboard with ${applicationName}" = "用${applicationName}贴图剪贴板";
+"Open history in ${applicationName}" = "打开${applicationName}截图历史";

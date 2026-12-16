@@ -1,0 +1,8 @@
+/* Siri 與 Spotlight 中可用的 myShot 捷徑片語。${applicationName} 會換成 App 名稱。 */
+"Capture area with ${applicationName}" = "用${applicationName}截取區域";
+"Take a screenshot with ${applicationName}" = "用${applicationName}截圖";
+"Extract text with ${applicationName}" = "用${applicationName}辨識文字";
+"OCR screen with ${applicationName}" = "用${applicationName}辨識螢幕文字";
+"Record screen with ${applicationName}" = "用${applicationName}錄影";
+"Pin clipboard with ${applicationName}" = "用${applicationName}貼圖剪貼簿";
+"Open history in ${applicationName}" = "打開${applicationName}截圖歷史";

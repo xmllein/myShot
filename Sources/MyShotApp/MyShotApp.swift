@@ -128,6 +128,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             configStore.reloadFromDisk()
             historyStore.reloadFromDisk()
         }
+        historyStore.onProblem = { [weak self] message in
+            self?.showFeedback(message, isError: true)
+        }
+        configStore.onProblem = { [weak self] message in
+            self?.showFeedback(message, isError: true)
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleScreenParametersChanged(_:)),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
         configStore.onLanguageChanged = { [weak self] in
             self?.setupMainMenu()
             self?.rebuildMenuBarMenu()
@@ -698,6 +710,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
     }
 
+    /// A display was unplugged, resized, or rearranged. Captures laid out for the old geometry are
+    /// closed instead of being left on the wrong screen or at the wrong size. A recording in progress
+    /// is left alone: if its display goes away, the recorder saves it and reports the interruption.
+    @objc private func handleScreenParametersChanged(_ notification: Notification) {
+        let current = ScreenCaptureService.activeDisplayBounds()
+        // An empty list means the display list could not be read right now; do not act on it.
+        guard !current.isEmpty else { return }
+        func hasChanged(_ displayID: CGDirectDisplayID, _ bounds: CGRect) -> Bool {
+            !DisplayLayout.changedDisplays(expected: [displayID: bounds], current: current).isEmpty
+        }
+
+        let affectedOverlays = activeOverlays.filter { hasChanged($0.displayID, $0.cgBounds) }
+        if !affectedOverlays.isEmpty {
+            if affectedOverlays.count == activeOverlays.count || affectedOverlays.contains(where: \.hasSelection) {
+                handleOverlayResult(.cancel)
+                showFeedback(L10n.t(
+                    "显示器布局已变化，已取消截图，请重新截图",
+                    "The display layout changed, so the capture was cancelled. Please capture again."
+                ), isError: true)
+            } else {
+                // Nothing selected there: drop only those screens and keep the selection elsewhere.
+                for overlay in affectedOverlays {
+                    overlay.close()
+                }
+                activeOverlays.removeAll { overlay in affectedOverlays.contains { $0 === overlay } }
+            }
+        }
+
+        if let scroll = activeScrollCapture, hasChanged(scroll.displayID, scroll.cgBounds) {
+            scroll.cancel()
+            showFeedback(L10n.t(
+                "显示器布局已变化，已取消长截图，请重新开始",
+                "The display layout changed, so the scrolling capture was cancelled. Please start again."
+            ), isError: true)
+        }
+
+        if let rec = activeRecordSession, !rec.isCurrentlyRecording, hasChanged(rec.displayID, rec.displayBounds) {
+            rec.cancel()
+            showFeedback(L10n.t(
+                "显示器布局已变化，已取消录屏设置，请重新选择区域",
+                "The display layout changed, so recording setup was cancelled. Please select the area again."
+            ), isError: true)
+        }
+    }
+
     private func closeAllOverlays() {
         for ov in activeOverlays {
             ov.close()
@@ -898,7 +955,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             selectionTopLeft: selectionTopLeft,
             scaleFactor: scaleFactor,
             configStore: configStore
-        ) { [weak self] savedURL in
+        ) { [weak self] outcome in
             guard let self else { return }
             self.activeRecordSession = nil
             self.updateStatusItemForRecording(elapsedSeconds: nil)
@@ -906,13 +963,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.completePendingTermination()
                 return
             }
-            if let url = savedURL {
+            switch outcome {
+            case let .saved(url):
                 self.confirmSaved(url, message: L10n.t(
                     "录屏已保存：\(url.lastPathComponent)",
                     "Recording saved: \(url.lastPathComponent)"
                 ))
-            } else {
+            case .cancelled:
                 self.configStore.statusMessage = L10n.t("已取消录屏", "Recording cancelled")
+            case .failed:
+                self.showFeedback(L10n.t("录屏未能保存", "The recording could not be saved"), isError: true)
+            case let .interrupted(reason, savedURL):
+                let message: String
+                if let url = savedURL {
+                    message = L10n.t(
+                        "录屏已中断：\(reason.localizedReason)\n已保存录到的部分：\(url.lastPathComponent)",
+                        "Recording interrupted: \(reason.localizedReason)\nSaved what was recorded: \(url.lastPathComponent)"
+                    )
+                } else {
+                    message = L10n.t(
+                        "录屏已中断：\(reason.localizedReason)\n没有可保存的内容",
+                        "Recording interrupted: \(reason.localizedReason)\nNothing was recorded to save."
+                    )
+                }
+                // Always shown, even with confirmations turned off: the user did not stop this recording.
+                self.showFeedback(message, isError: true)
+                if let url = savedURL, self.configStore.config.reveal_after_save {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
             }
         }
         activeRecordSession?.onElapsedChange = { [weak self] seconds in

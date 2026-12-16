@@ -53,6 +53,8 @@ final class CaptureOverlayPanel: NSPanel {
 
 final class CaptureOverlayController {
     let displayID: CGDirectDisplayID
+    /// The display's CoreGraphics bounds when it was captured, to notice it being resized or removed.
+    let cgBounds: CGRect
     private let screenFrame: NSRect
     private let panel: CaptureOverlayPanel
     private let canvasView: CaptureCanvasView
@@ -72,6 +74,7 @@ final class CaptureOverlayController {
         onFinish: @escaping (CaptureOverlayResult) -> Void
     ) {
         self.displayID = capture.displayID
+        self.cgBounds = capture.cgBounds
         self.screenFrame = capture.screenFrame
         let panel = CaptureOverlayPanel(
             contentRect: capture.screenFrame,
@@ -121,6 +124,9 @@ final class CaptureOverlayController {
     func clearSelection() {
         canvasView.clearSelection()
     }
+
+    /// Whether the user has selected an area or windows on this display.
+    var hasSelection: Bool { canvasView.hasSelection }
 
     func close() {
         panel.orderOut(nil)
@@ -184,6 +190,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private var selection: CGRect?
     private var selectedWindows: [DetectedWindow] = []
+    var hasSelection: Bool { selection != nil || !selectedWindows.isEmpty }
     private var hoveredWindow: DetectedWindow?
     private var pointerPos: CGPoint?
     private var hoveredResizeHandlePoint: CGPoint?

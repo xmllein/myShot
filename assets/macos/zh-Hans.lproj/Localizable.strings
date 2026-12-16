@@ -1,0 +1,23 @@
+/* 快捷指令 App 中显示的 myShot 操作名称与说明（键为 MyShotAppIntents.swift 中的英文原文）。 */
+"Capture Area or Window" = "截取区域或窗口";
+"Start myShot interactive area and window capture." = "开始用 myShot 框选区域或窗口截图。";
+"Capture Last Area" = "截取上次区域";
+"Re-open myShot capture with the previous selection region." = "用上次的选区重新开始 myShot 截图。";
+"Capture Window Under Cursor" = "截取鼠标下的窗口";
+"Instantly capture the window beneath the mouse cursor." = "立即截取鼠标指针下方的窗口。";
+"Delayed Screenshot" = "延时截图";
+"Start a countdown before capturing the screen with myShot." = "倒计时结束后再用 myShot 截图。";
+"Delay (Seconds)" = "延时（秒）";
+"Capture Text (OCR)" = "识别文字 (OCR)";
+"Select an area of the screen and recognize its text." = "框选屏幕区域并识别其中的文字。";
+"Toggle Screen Recording" = "开始或停止录屏";
+"Start or stop myShot screen recording (MP4 / MOV / GIF)." = "开始或停止 myShot 录屏（MP4 / MOV / GIF）。";
+"Pin Image from Clipboard" = "贴图剪贴板图片";
+"Float the current clipboard image above all windows." = "把剪贴板中的图片置顶显示在所有窗口之上。";
+"Open Screenshot History" = "打开截图历史";
+"Open myShot screenshot history." = "打开 myShot 截图历史。";
+"Capture Area" = "截取区域";
+"Capture Text" = "识别文字";
+"Record Screen" = "录屏";
+"Pin Clipboard" = "贴图剪贴板";
+"Screenshot History" = "截图历史";

@@ -585,6 +585,49 @@ enum GIFFrameLimitEvent: Equatable {
     case reached
 }
 
+/// Why ScreenCaptureKit ended a recording stream that myShot did not stop itself.
+enum RecordStreamInterruption: Equatable {
+    /// Stopped from the system's screen-sharing indicator in the menu bar.
+    case stoppedByUser
+    /// The captured display went away (unplugged, or the Mac went to sleep).
+    case displayUnavailable
+    /// The system ended the stream, e.g. Screen Recording permission was revoked.
+    case stoppedBySystem
+    case other(String)
+
+    // Raw `SCStreamError.Code` values, compared as numbers so no case needs a newer SDK.
+    static let noCaptureSourceCode = -3815      // SCStreamErrorNoCaptureSource
+    static let userStoppedCode = -3817          // SCStreamErrorUserStopped
+    static let systemStoppedStreamCode = -3821  // SCStreamErrorSystemStoppedStream
+
+    init(error: Error) {
+        let nsError = error as NSError
+        guard nsError.domain == SCStreamErrorDomain else {
+            self = .other(nsError.localizedDescription)
+            return
+        }
+        switch nsError.code {
+        case Self.userStoppedCode: self = .stoppedByUser
+        case Self.noCaptureSourceCode: self = .displayUnavailable
+        case Self.systemStoppedStreamCode: self = .stoppedBySystem
+        default: self = .other(nsError.localizedDescription)
+        }
+    }
+
+    var localizedReason: String {
+        switch self {
+        case .stoppedByUser:
+            return L10n.t("已在系统菜单栏中停止屏幕录制", "Screen recording was stopped from the menu bar")
+        case .displayUnavailable:
+            return L10n.t("正在录制的显示器已断开或进入睡眠", "The recorded display was disconnected or went to sleep")
+        case .stoppedBySystem:
+            return L10n.t("系统停止了屏幕录制，请检查录屏权限", "macOS stopped the recording — check Screen Recording permission")
+        case let .other(description):
+            return description
+        }
+    }
+}
+
 /// Decides which captured frames go into a GIF and with what delay.
 ///
 /// ImageIO keeps every frame added to a GIF `CGImageDestination` in memory until it is finalized,
@@ -684,8 +727,13 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var options: RecordOptions?
     private var isPaused: Bool = false
     private var isStopping: Bool = false
+    /// Set on `queue` when ScreenCaptureKit ended the stream on its own, so `stop()` skips `stopCapture()`.
+    private var streamEndedBySystem = false
 
     var onMicrophoneLevel: ((Float) -> Void)?
+    /// Called on the main queue when the stream ends without `stop()` being called.
+    /// Whatever was recorded until then can still be saved with `stop()`.
+    var onStreamInterrupted: ((RecordStreamInterruption) -> Void)?
     /// Called on the main queue when a GIF recording nears or hits its frame budget.
     var onGIFFrameLimit: ((GIFFrameLimitEvent) -> Void)?
 
@@ -699,6 +747,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.options = options
         self.isPaused = false
         self.isStopping = false
+        self.streamEndedBySystem = false
         self.sessionStarted = false
         self.sessionStartPTS = .invalid
         self.lastAppendedVideoPTS = .invalid
@@ -979,17 +1028,20 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     func stop() async -> URL? {
-        queue.sync {
+        let streamAlreadyEnded = queue.sync {
             isStopping = true
             audioPumpTimer?.cancel()
             audioPumpTimer = nil
+            return streamEndedBySystem
         }
 
         micCapturer.stop()
         onMicrophoneLevel?(0)
 
         if let s = stream {
-            try? await s.stopCapture()
+            if !streamAlreadyEnded {
+                try? await s.stopCapture()
+            }
             stream = nil
         }
 
@@ -1142,5 +1194,13 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         NSLog("[myShot] SCStream stopped with error: \(error.localizedDescription)")
+        let interruption = RecordStreamInterruption(error: error)
+        queue.async { [weak self] in
+            guard let self, !self.isStopping, !self.streamEndedBySystem else { return }
+            self.streamEndedBySystem = true
+            DispatchQueue.main.async { [weak self] in
+                self?.onStreamInterrupted?(interruption)
+            }
+        }
     }
 }

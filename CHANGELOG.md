@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Annotation tool buttons show their shortcut letter in the corner.
 - Hidden main menu so ⌘C / ⌘V / ⌘X / ⌘A / ⌘Z work in text fields (OCR result, annotation text, Preferences, history search) and ⌘W closes windows. It has no Quit item, so ⌘Q cannot end a capture or recording by accident.
 
+- **VoiceOver names for icon-only buttons** in the recording bar, pin toolbar, scrolling capture bar, history window, QR code navigation, and Preferences. On/off buttons (system audio, microphone, camera, highlights, cursor, annotate) also announce their state, and the selected pin tool, stroke width, and color are announced as selected.
+- Simplified and Traditional Chinese names, descriptions, and Siri phrases for myShot's Shortcuts actions (`Localizable.strings` and `AppShortcuts.strings` in each `.lproj`).
+- CI marks every compiler warning on its line and lists them in the job summary (`scripts/check-warnings.sh`); adding `.github/warning-budget` makes it fail when warnings go above that number.
+
 ### Changed
 - Shorter, consistent names across the menu bar, Preferences, status messages, history, OCR window, and automation. Recording settings moved to their own Preferences page, and capture modes are shown as an *Action | Hotkey | Options* table.
 - Menu items and hotkey hints follow the configured hotkeys instead of a hardcoded `⌥A`.
@@ -41,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Esc steps back one layer** in the capture overlay: it first deselects the selected annotation, then returns to the Select tool, and only then cancels the capture.
 
 ### Fixed
+- **Interrupted recordings are saved and explained.** When macOS ends a recording on its own (stopped from the screen-sharing indicator in the menu bar, the recorded display is unplugged or sleeps, or Screen Recording permission is revoked), myShot now saves what was recorded and shows why, instead of leaving the recording bar and menu bar timer counting on an empty stream. A recording that stops but cannot be written now reports a failure instead of “Recording cancelled”.
+- The history window no longer stalls while scrolling: thumbnails are decoded in the background, a few at a time, instead of on the main thread as each card appears.
+- History problems are no longer silent: if a capture cannot be added or the history index cannot be saved (full disk, folder permissions), an error is shown once. A damaged history index is kept as `history.damaged-<date>.json` instead of being overwritten by the next capture.
+- Settings are no longer reset without a word: a damaged `config.json` is kept as `config.damaged-<date>.json` and an error says so, instead of being replaced by defaults on the next change. An error is also shown once if settings cannot be saved.
+- Unplugging, resizing, or rearranging a display during a capture no longer leaves the capture overlay on the wrong screen or at the wrong size. Screens without a selection are closed and the capture continues; if the changed screen held the selection, the capture, scrolling capture, or recording setup is cancelled with a message asking to start again. A recording in progress keeps going.
 - Taking a screenshot while recording no longer stops the recording (and no longer leaves its file behind while reporting it as cancelled). Starting a second recording from the overlay while one is running is refused with a message.
 - The magnifier's window title is shortened to fit with an ellipsis instead of being cut at 13 characters.
 - Very thin images are no longer stretched to an 80 pt minimum when pinned, which also misaligned pin annotations.
