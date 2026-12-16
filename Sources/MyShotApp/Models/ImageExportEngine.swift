@@ -15,6 +15,17 @@ struct FfiRect: Codable {
     let max: FfiPoint
 }
 
+// In an extension so the struct keeps its memberwise `init(r:g:b:a:)`.
+extension FfiRgbaColor {
+    /// An opaque sRGB color from any `NSColor` (the color panel, a SwiftUI `ColorPicker`);
+    /// nil when it has no RGB form, such as a pattern.
+    init?(opaque color: NSColor) {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+        func byte(_ v: CGFloat) -> UInt8 { UInt8((min(1, max(0, v)) * 255).rounded()) }
+        self.init(r: byte(rgb.redComponent), g: byte(rgb.greenComponent), b: byte(rgb.blueComponent), a: 255)
+    }
+}
+
 struct FfiRgbaColor: Codable, Equatable {
     let r: UInt8
     let g: UInt8
@@ -62,14 +73,6 @@ struct FfiRgbaColor: Codable, Equatable {
             blue: CGFloat(b) / 255.0,
             alpha: CGFloat(a) / 255.0
         )
-    }
-
-    /// An opaque sRGB color from any `NSColor` (the color panel, a SwiftUI `ColorPicker`);
-    /// nil when it has no RGB form, such as a pattern.
-    init?(opaque color: NSColor) {
-        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
-        func byte(_ v: CGFloat) -> UInt8 { UInt8((min(1, max(0, v)) * 255).rounded()) }
-        self.init(r: byte(rgb.redComponent), g: byte(rgb.greenComponent), b: byte(rgb.blueComponent), a: 255)
     }
 
     func nsColor(opacity: Float) -> NSColor {
