@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Interrupted recordings are saved and explained.** When macOS ends a recording on its own (stopped from the screen-sharing indicator in the menu bar, the recorded display is unplugged or sleeps, or Screen Recording permission is revoked), myShot now saves what was recorded and shows why, instead of leaving the recording bar and menu bar timer counting on an empty stream. A recording that stops but cannot be written now reports a failure instead of “Recording cancelled”.
+- The history window no longer stalls while scrolling: thumbnails are decoded in the background, a few at a time, instead of on the main thread as each card appears.
+- History problems are no longer silent: if a capture cannot be added or the history index cannot be saved (full disk, folder permissions), an error is shown once. A damaged history index is kept as `history.damaged-<date>.json` instead of being overwritten by the next capture.
 - Taking a screenshot while recording no longer stops the recording (and no longer leaves its file behind while reporting it as cancelled). Starting a second recording from the overlay while one is running is refused with a message.
 - The magnifier's window title is shortened to fit with an ellipsis instead of being cut at 13 characters.
 - Very thin images are no longer stretched to an 80 pt minimum when pinned, which also misaligned pin annotations.

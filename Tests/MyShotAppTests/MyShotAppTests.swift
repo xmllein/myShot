@@ -312,6 +312,65 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(store.totalBytes, 0)
     }
 
+    func testHistoryThumbnailLoadsOffMainAndIsShared() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-thumb-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        guard let img = makePatternImage(width: 1200, height: 800, scrollOffset: 0),
+              let item = recordAndWait(store, image: img, actionKind: .copy) else {
+            return XCTFail("Failed to record a history entry")
+        }
+        XCTAssertNil(store.cachedThumbnail(for: item), "Nothing is decoded until a card asks for it")
+
+        // Two cards asking at once share one decode and both get the image.
+        let first = expectation(description: "first thumbnail")
+        let second = expectation(description: "second thumbnail")
+        var images: [NSImage?] = []
+        store.loadThumbnail(for: item) { image in
+            XCTAssertTrue(Thread.isMainThread)
+            images.append(image)
+            first.fulfill()
+        }
+        store.loadThumbnail(for: item) { image in
+            images.append(image)
+            second.fulfill()
+        }
+        wait(for: [first, second], timeout: 10)
+
+        XCTAssertEqual(images.count, 2)
+        guard let thumb = images.first ?? nil else { return XCTFail("Thumbnail was not decoded") }
+        XCTAssertTrue(images.last ?? nil === thumb)
+        XCTAssertLessThanOrEqual(max(thumb.size.width, thumb.size.height), 520)
+        XCTAssertTrue(store.cachedThumbnail(for: item) === thumb)
+    }
+
+    func testHistoryKeepsDamagedIndexAndReportsIt() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-index-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let indexURL = tempDir.appendingPathComponent("history.json")
+        try Data("{ not json".utf8).write(to: indexURL)
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: indexURL.path), "The damaged index is moved aside, not overwritten")
+        let backups = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+            .filter { $0.hasPrefix("history.damaged-") && $0.hasSuffix(".json") }
+        XCTAssertEqual(backups.count, 1)
+        if let backup = backups.first {
+            let kept = try Data(contentsOf: tempDir.appendingPathComponent(backup))
+            XCTAssertEqual(String(decoding: kept, as: UTF8.self), "{ not json")
+        }
+
+        // Found before anyone listened: reported as soon as a handler is set, and only once.
+        var messages: [String] = []
+        store.onProblem = { messages.append($0) }
+        store.onProblem = { messages.append($0) }
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertTrue(messages.first?.contains("history.damaged-") == true)
+    }
+
     func testHistoryNeverStoresUnredactedRawImage() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-history-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }

@@ -118,6 +118,30 @@ final class ScreenshotHistoryStore: ObservableObject {
     private let indexURL: URL
     private let thumbnailCache = NSCache<NSUUID, NSImage>()
     private let ioQueue = DispatchQueue(label: "io.myshot.history.io", qos: .utility)
+    /// Decodes thumbnails off the main thread, a few at a time, so scrolling the history stays smooth.
+    private let thumbnailQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "io.myshot.history.thumbnails"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = max(1, min(3, ProcessInfo.processInfo.activeProcessorCount - 1))
+        return queue
+    }()
+    /// Main queue only: callers waiting for a thumbnail that is being decoded, so each is decoded once.
+    private var thumbnailWaiters: [UUID: [(NSImage?) -> Void]] = [:]
+    /// IO queue only: whether the last index write failed, so a full disk is reported once, not on every capture.
+    private var indexWriteFailing = false
+    /// A problem found before `onProblem` was set (for example a damaged index at launch).
+    private var unreportedProblem: String?
+
+    /// Called on the main queue when history cannot be read or written, with a message for the user.
+    var onProblem: ((String) -> Void)? {
+        didSet {
+            if let problem = unreportedProblem, let onProblem {
+                unreportedProblem = nil
+                onProblem(problem)
+            }
+        }
+    }
     /// On-disk bytes per entry (final + raw PNG), kept so `totalBytes` never needs a full rescan.
     private var fileSizes: [UUID: UInt64] = [:]
     /// Entries removed by the last `delete(ids:)`, with their former positions. Their files stay on disk
@@ -173,7 +197,15 @@ final class ScreenshotHistoryStore: ObservableObject {
                 savedFilePath: savedFilePath
             )
             DispatchQueue.main.async {
-                guard let self, let entry else {
+                guard let self else {
+                    completion?(nil)
+                    return
+                }
+                guard let entry else {
+                    self.reportProblem(L10n.t(
+                        "无法把截图写入历史记录，请检查磁盘空间",
+                        "Could not add the capture to history — check free disk space"
+                    ))
                     completion?(nil)
                     return
                 }
@@ -266,24 +298,50 @@ final class ScreenshotHistoryStore: ObservableObject {
         return loadImage(for: item)
     }
 
-    func thumbnail(for item: ScreenshotHistoryItem) -> NSImage? {
-        let key = item.id as NSUUID
-        if let cached = thumbnailCache.object(forKey: key) {
-            return cached
+    /// The thumbnail if it has already been decoded. Never reads the disk, so it is cheap in a view body.
+    func cachedThumbnail(for item: ScreenshotHistoryItem) -> NSImage? {
+        thumbnailCache.object(forKey: item.id as NSUUID)
+    }
+
+    /// Main queue only. Decodes the thumbnail in the background and calls `completion` on the main queue
+    /// (at once if it is cached). Requests for an entry that is already being decoded share that work.
+    func loadThumbnail(for item: ScreenshotHistoryItem, completion: @escaping (NSImage?) -> Void) {
+        if let cached = cachedThumbnail(for: item) {
+            completion(cached)
+            return
         }
-        let url = directoryURL.appendingPathComponent(item.imageFileName)
+        let id = item.id
+        if thumbnailWaiters[id] != nil {
+            thumbnailWaiters[id]?.append(completion)
+            return
+        }
+        thumbnailWaiters[id] = [completion]
+        let url = imageURL(for: item)
+        thumbnailQueue.addOperation {
+            let image = Self.makeThumbnail(at: url)
+            DispatchQueue.main.async {
+                if let image {
+                    self.thumbnailCache.setObject(image, forKey: id as NSUUID)
+                }
+                let waiters = self.thumbnailWaiters.removeValue(forKey: id) ?? []
+                for waiter in waiters {
+                    waiter(image)
+                }
+            }
+        }
+    }
+
+    static func makeThumbnail(at url: URL, maxPixelSize: Int = 520) -> NSImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 520,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceCreateThumbnailWithTransform: true
         ]
         guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             return nil
         }
-        let img = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
-        thumbnailCache.setObject(img, forKey: key)
-        return img
+        return NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
     }
 
     func updateNote(id: UUID, note: String) {
@@ -381,11 +439,31 @@ final class ScreenshotHistoryStore: ObservableObject {
     // MARK: - Persistence Helpers
 
     private func loadFromDisk() {
-        guard let data = try? Data(contentsOf: indexURL),
-              let decoded = try? JSONDecoder().decode([ScreenshotHistoryItem].self, from: data) else {
+        // No index yet (first launch, or history was never used) is not a problem.
+        guard let data = try? Data(contentsOf: indexURL) else {
             items = []
             fileSizes = [:]
             updateTotalBytes()
+            return
+        }
+        let decoded: [ScreenshotHistoryItem]
+        do {
+            decoded = try JSONDecoder().decode([ScreenshotHistoryItem].self, from: data)
+        } catch {
+            // Keep the damaged index instead of overwriting it with the next capture, so the
+            // entries (whose images are still in the folder) can be recovered.
+            NSLog("[myShot] History index could not be read: \(error)")
+            let backupURL = Self.backupURL(forDamagedIndex: indexURL)
+            let movedAside = (try? FileManager.default.moveItem(at: indexURL, to: backupURL)) != nil
+            items = []
+            fileSizes = [:]
+            updateTotalBytes()
+            reportProblem(movedAside
+                ? L10n.t(
+                    "历史记录索引已损坏，已备份为 \(backupURL.lastPathComponent) 并重新开始记录",
+                    "The history index was damaged. It was kept as \(backupURL.lastPathComponent) and history starts over"
+                )
+                : L10n.t("历史记录索引已损坏，无法读取", "The history index is damaged and could not be read"))
             return
         }
         let fm = FileManager.default
@@ -435,16 +513,45 @@ final class ScreenshotHistoryStore: ObservableObject {
         }
     }
 
+    static func backupURL(forDamagedIndex indexURL: URL, date: Date = Date()) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let dir = indexURL.deletingLastPathComponent()
+        let base = indexURL.deletingPathExtension().lastPathComponent
+        return dir.appendingPathComponent("\(base).damaged-\(formatter.string(from: date)).json")
+    }
+
+    /// Main queue only.
+    private func reportProblem(_ message: String) {
+        if let onProblem {
+            onProblem(message)
+        } else {
+            unreportedProblem = message
+        }
+    }
+
     private func persistIndex() {
         let snapshot = items
         let targetURL = indexURL
         let dirURL = directoryURL
-        ioQueue.async {
-            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted]
-            if let data = try? encoder.encode(snapshot) {
-                try? data.write(to: targetURL, options: .atomic)
+        ioQueue.async { [weak self] in
+            do {
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted]
+                try encoder.encode(snapshot).write(to: targetURL, options: .atomic)
+                self?.indexWriteFailing = false
+            } catch {
+                NSLog("[myShot] Failed to save the history index: \(error)")
+                guard let self, !self.indexWriteFailing else { return }
+                self.indexWriteFailing = true
+                DispatchQueue.main.async {
+                    self.reportProblem(L10n.t(
+                        "无法保存历史记录索引，请检查磁盘空间和文件夹权限",
+                        "Could not save the history index — check free disk space and folder permissions"
+                    ))
+                }
             }
         }
     }

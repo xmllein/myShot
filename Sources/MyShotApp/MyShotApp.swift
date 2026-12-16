@@ -128,6 +128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             configStore.reloadFromDisk()
             historyStore.reloadFromDisk()
         }
+        historyStore.onProblem = { [weak self] message in
+            self?.showFeedback(message, isError: true)
+        }
         configStore.onLanguageChanged = { [weak self] in
             self?.setupMainMenu()
             self?.rebuildMenuBarMenu()

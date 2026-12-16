@@ -142,7 +142,10 @@ struct HistoryGalleryView: View {
                             ForEach(filtered) { item in
                                 HistoryItemCard(
                                     item: item,
-                                    thumbnail: historyStore.thumbnail(for: item),
+                                    cachedThumbnail: historyStore.cachedThumbnail(for: item),
+                                    loadThumbnail: { done in
+                                        historyStore.loadThumbnail(for: item, completion: done)
+                                    },
                                     imageURL: historyStore.imageURL(for: item),
                                     isSelected: selection.contains(item.id),
                                     isEnglish: isEnglish,
@@ -434,7 +437,9 @@ struct HistoryGalleryView: View {
 
 private struct HistoryItemCard: View {
     let item: ScreenshotHistoryItem
-    let thumbnail: NSImage?
+    /// Shown at once when the thumbnail is already decoded; otherwise `loadThumbnail` fetches it.
+    let cachedThumbnail: NSImage?
+    let loadThumbnail: (@escaping (NSImage?) -> Void) -> Void
     let imageURL: URL
     let isSelected: Bool
     let isEnglish: Bool
@@ -447,6 +452,9 @@ private struct HistoryItemCard: View {
     let onDelete: () -> Void
 
     @State private var isHovered = false
+    @State private var loadedThumbnail: NSImage? = nil
+
+    private var thumbnail: NSImage? { cachedThumbnail ?? loadedThumbnail }
 
     private var borderColor: Color {
         if isSelected { return .accentColor }
@@ -479,6 +487,12 @@ private struct HistoryItemCard: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .onAppear {
+                        guard thumbnail == nil else { return }
+                        loadThumbnail { image in
+                            loadedThumbnail = image
+                        }
+                    }
                     .onDrag {
                         // Drop into Finder, Mail, chat apps, and so on as a PNG file.
                         NSItemProvider(contentsOf: imageURL) ?? NSItemProvider()
