@@ -767,6 +767,38 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(messages.first?.contains("history.damaged-") == true)
     }
 
+    func testHistoryRemovesImagesNoEntryListsAtLaunch() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-orphans-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let kept = try XCTUnwrap(recordAndWait(store, image: img, rawImage: img, actionKind: .copy))
+        store.waitForPendingWrites()
+
+        // Left behind by a force-quit while a delete could still be undone.
+        let orphanID = UUID().uuidString
+        let fm = FileManager.default
+        for name in ["\(orphanID).png", "\(orphanID)_raw.png", "notes.txt", "holiday.png"] {
+            try Data([0x89, 0x50]).write(to: tempDir.appendingPathComponent(name))
+        }
+
+        let reopened = ScreenshotHistoryStore(directoryURL: tempDir)
+        reopened.waitForPendingWrites()
+        XCTAssertEqual(reopened.items.map(\.id), [kept.id])
+        XCTAssertFalse(fm.fileExists(atPath: tempDir.appendingPathComponent("\(orphanID).png").path))
+        XCTAssertFalse(fm.fileExists(atPath: tempDir.appendingPathComponent("\(orphanID)_raw.png").path))
+        // Listed images, the index, and files myShot did not name are left alone.
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent(kept.imageFileName).path))
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent(try XCTUnwrap(kept.rawImageFileName)).path))
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent("history.json").path))
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent("notes.txt").path))
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent("holiday.png").path))
+
+        XCTAssertTrue(ScreenshotHistoryStore.isHistoryImageFileName("\(orphanID)_raw.png"))
+        XCTAssertFalse(ScreenshotHistoryStore.isHistoryImageFileName("\(orphanID).jpg"))
+    }
+
     func testConfigKeepsDamagedFileAndReportsIt() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-config-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
