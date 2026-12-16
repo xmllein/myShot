@@ -5,6 +5,10 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum ClipboardService {
+    /// Serial queue for file exports: encoding a full-resolution image can take long enough to
+    /// stall the UI, and a serial queue keeps unique-filename checks free of races.
+    private static let saveQueue = DispatchQueue(label: "io.myshot.export.save", qos: .userInitiated)
+
     @discardableResult
     static func copyImage(_ cgImage: CGImage, scaleFactor: CGFloat = 2.0) -> Bool {
         let pb = NSPasteboard.general
@@ -58,29 +62,86 @@ enum ClipboardService {
         let dirURL = URL(fileURLWithPath: directory, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
+        // Extension and encoder come from the same resolved format, so a WebP choice on a Mac
+        // without a WebP encoder produces a real .png file instead of PNG bytes named .webp.
+        let resolved = format.effectiveFormat
         let fileURL = FilenameTemplateFormatter.uniqueFileURL(
             in: dirURL,
             template: filenameTemplate,
             width: cgImage.width,
             height: cgImage.height,
             appName: appName,
-            fileExtension: format.fileExtension
+            fileExtension: resolved.fileExtension
         )
 
-        let utType: UTType
-        switch format {
-        case .Png: utType = .png
-        case .Jpeg: utType = .jpeg
-        case .Webp: utType = .png // fallback PNG if WebP encoder unavailable
-        }
+        // JPEG has no alpha channel: transparent pixels (rounded corners, shadows, transparent
+        // beautify backgrounds) would be written as black, so composite onto white first.
+        let encodedImage = resolved == .Jpeg ? (flattenedOntoWhite(cgImage) ?? cgImage) : cgImage
 
-        guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, utType.identifier as CFString, 1, nil) else {
+        guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, resolved.utTypeIdentifier as CFString, 1, nil) else {
             return nil
         }
-        CGImageDestinationAddImage(dest, cgImage, nil)
+        CGImageDestinationAddImage(dest, encodedImage, nil)
         guard CGImageDestinationFinalize(dest) else {
             return nil
         }
         return fileURL
+    }
+
+    /// Same as `saveImage`, but encodes and writes on a background queue and calls `completion`
+    /// on the main queue with the saved file URL, or nil on failure.
+    static func saveImageInBackground(
+        _ cgImage: CGImage,
+        directory: String,
+        format: ImageFormatModel,
+        filenameTemplate: String = FilenameTemplateFormatter.defaultTemplate,
+        appName: String? = nil,
+        completion: @escaping (URL?) -> Void
+    ) {
+        saveQueue.async {
+            let url = saveImage(
+                cgImage,
+                directory: directory,
+                format: format,
+                filenameTemplate: filenameTemplate,
+                appName: appName
+            )
+            DispatchQueue.main.async {
+                completion(url)
+            }
+        }
+    }
+
+    /// Blocks until queued exports are written; call before the process exits.
+    static func waitForPendingSaves() {
+        saveQueue.sync {}
+    }
+
+    /// Returns an opaque copy of `image` composited over white, or `image` itself if it has no alpha.
+    static func flattenedOntoWhite(_ image: CGImage) -> CGImage? {
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast:
+            return image
+        default:
+            break
+        }
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let space = (image.colorSpace?.model == .rgb) ? (image.colorSpace ?? srgb) : srgb
+        guard let ctx = CGContext(
+            data: nil,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return nil
+        }
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(rect)
+        ctx.draw(image, in: rect)
+        return ctx.makeImage()
     }
 }

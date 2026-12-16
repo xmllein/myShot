@@ -31,16 +31,101 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var pins: [UUID: PinWindowController] = [:]
     private var lastSelection: (displayID: CGDirectDisplayID, rect: CGRect)?
     private var activeBeautifySession: Bool = false
+    private var terminationPendingOnRecording = false
+    private var activeToast: ToastHUDController?
+
+    /// Distributed notification a newly launched instance posts to ask older instances to quit gracefully.
+    private static let quitRequestNotification = Notification.Name("io.myshot.app.requestQuit")
+    private static let quitRequestPIDKey = "pid"
+    /// Longer than the recording-save grace period in `applicationShouldTerminate`, so an older
+    /// instance that is finishing a recording gets to exit before this one gives up.
+    private static let olderInstanceQuitTimeout: TimeInterval = 15
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Enforce single instance: terminate any older myShot process before creating menu bar icon
-        if let bundleID = Bundle.main.bundleIdentifier {
-            let myPID = ProcessInfo.processInfo.processIdentifier
-            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) where app.processIdentifier != myPID {
-                app.forceTerminate()
-            }
-        }
         NSApp.setActivationPolicy(.accessory)
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleQuitRequest(_:)),
+            name: Self.quitRequestNotification,
+            object: Bundle.main.bundleIdentifier,
+            suspensionBehavior: .deliverImmediately
+        )
+
+        // Single instance: ask older instances to quit through their normal termination path
+        // (which saves an in-progress recording) instead of force-killing them.
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let olderInstances = Bundle.main.bundleIdentifier.map { bundleID in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0.processIdentifier != myPID }
+        } ?? []
+        guard !olderInstances.isEmpty else {
+            finishLaunching(reloadSharedState: false)
+            return
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            Self.quitRequestNotification,
+            object: Bundle.main.bundleIdentifier,
+            userInfo: [Self.quitRequestPIDKey: Int(myPID)],
+            deliverImmediately: true
+        )
+        waitForOlderInstancesToQuit(olderInstances, deadline: Date().addingTimeInterval(Self.olderInstanceQuitTimeout))
+    }
+
+    private func waitForOlderInstancesToQuit(_ instances: [NSRunningApplication], deadline: Date) {
+        let remaining = instances.filter { !$0.isTerminated }
+        if remaining.isEmpty {
+            // The older instance may have saved config or history after this one loaded them.
+            finishLaunching(reloadSharedState: true)
+            return
+        }
+        guard Date() < deadline else {
+            // An older instance did not quit (busy, or a version without quit-request support).
+            // Leave it running and exit this one, so there is never more than one menu bar icon.
+            NSLog("[myShot] Another myShot instance is still running; exiting this one.")
+            NSApp.terminate(nil)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
+            self?.waitForOlderInstancesToQuit(remaining, deadline: deadline)
+        }
+    }
+
+    @objc private func handleQuitRequest(_ notification: Notification) {
+        let senderPID = notification.userInfo?[Self.quitRequestPIDKey] as? Int
+        guard senderPID != Int(ProcessInfo.processInfo.processIdentifier) else { return }
+        NSApp.terminate(nil)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let rec = activeRecordSession, rec.isCurrentlyRecording else {
+            return .terminateNow
+        }
+        // Save the recording before quitting instead of leaving a truncated file behind.
+        terminationPendingOnRecording = true
+        rec.stopAndSave()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            self?.completePendingTermination()
+        }
+        return .terminateLater
+    }
+
+    private func completePendingTermination() {
+        guard terminationPendingOnRecording else { return }
+        terminationPendingOnRecording = false
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        configStore.flushPendingSave()
+        ClipboardService.waitForPendingSaves()
+        historyStore.waitForPendingWrites()
+    }
+
+    private func finishLaunching(reloadSharedState: Bool) {
+        if reloadSharedState {
+            configStore.reloadFromDisk()
+            historyStore.reloadFromDisk()
+        }
         configStore.onLanguageChanged = { [weak self] in
             self?.rebuildMenuBarMenu()
             self?.preferencesWindow?.title = L10n.t("myShot 偏好设置", "myShot Preferences")
@@ -51,9 +136,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         AutomationBridge.shared.register { [weak self] action in
             self?.handleAutomationAction(action)
         }
-        updateChecker.checkAutomaticallyIfEnabled(config: configStore.config) { [weak self] release in
-            self?.presentUpdateAvailableAlert(release)
-        }
+        updateChecker.startAutomaticChecks(
+            config: { [weak self] in self?.configStore.config },
+            onUpdateFound: { [weak self] release in
+                guard let self else { return }
+                // A background check must not pop a modal alert over a capture or a recording.
+                guard self.activeOverlays.isEmpty, self.activeRecordSession == nil, self.activeScrollCapture == nil else {
+                    NSLog("[myShot] Update \(release.tagName) available; alert skipped while a capture is active.")
+                    return
+                }
+                self.presentUpdateAvailableAlert(release)
+            }
+        )
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -75,7 +169,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .captureLastArea:
             startCapture(initialSelection: lastSelection, delayMs: 80)
         case .captureWindowUnderCursor:
-            captureWindowUnderCursor()
+            // Triggered by a URL (another app or a web page) and finishes without any overlay:
+            // always confirm visibly that the clipboard was replaced.
+            captureWindowUnderCursor(confirmVisibly: true)
         case let .delayedCapture(seconds):
             startDelayedCapture(overrideSeconds: seconds)
         case .captureOCR:
@@ -366,19 +462,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         guard let cg = historyStore.loadImage(for: item) else { return }
-        if let url = ClipboardService.saveImage(
-            cg,
-            directory: configStore.config.save_dir,
-            format: configStore.config.default_format,
-            filenameTemplate: configStore.config.filename_template,
-            appName: item.sourceAppName
-        ) {
+        saveImageToConfiguredFolder(cg, appName: item.sourceAppName) { [weak self] url in
+            guard let self, let url else { return }
             configStore.statusMessage = L10n.t(
                 "已导出到 \(url.lastPathComponent)",
                 "Exported to \(url.lastPathComponent)"
             )
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
+    }
+
+    /// Encodes and writes on a background queue; `completion` runs on the main queue.
+    private func saveImageToConfiguredFolder(_ image: CGImage, appName: String?, completion: @escaping (URL?) -> Void) {
+        let config = configStore.config
+        ClipboardService.saveImageInBackground(
+            image,
+            directory: config.save_dir,
+            format: config.default_format,
+            filenameTemplate: config.filename_template,
+            appName: appName,
+            completion: completion
+        )
     }
 
     private func reEditHistoryItem(_ item: ScreenshotHistoryItem) {
@@ -598,13 +702,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
         case let .save(payload):
             lastSelection = (payload.displayID, payload.selection)
-            if let url = ClipboardService.saveImage(
-                payload.image,
-                directory: configStore.config.save_dir,
-                format: configStore.config.default_format,
-                filenameTemplate: configStore.config.filename_template,
-                appName: payload.sourceAppName
-            ) {
+            saveImageToConfiguredFolder(payload.image, appName: payload.sourceAppName) { [weak self] url in
+                guard let self else { return }
+                guard let url else {
+                    configStore.statusMessage = L10n.t("保存文件失败", "Failed to save file")
+                    return
+                }
                 if configStore.config.copy_to_clipboard_after_save {
                     ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
                 }
@@ -621,8 +724,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     "已保存到 \(url.lastPathComponent)",
                     "Saved to \(url.lastPathComponent)"
                 )
-            } else {
-                configStore.statusMessage = L10n.t("保存文件失败", "Failed to save file")
             }
         case let .ocr(img):
             presentOCR(for: img)
@@ -668,6 +769,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ) { [weak self] savedURL in
             guard let self else { return }
             self.activeRecordSession = nil
+            if self.terminationPendingOnRecording {
+                self.completePendingTermination()
+                return
+            }
             if let url = savedURL {
                 self.configStore.statusMessage = L10n.t(
                     "录屏已保存：\(url.lastPathComponent)",
@@ -712,13 +817,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     "Copied stitched screenshot (\(img.width)×\(img.height)) to clipboard"
                 )
             case let .save(img, sf):
-                if let url = ClipboardService.saveImage(
-                    img,
-                    directory: self.configStore.config.save_dir,
-                    format: self.configStore.config.default_format,
-                    filenameTemplate: self.configStore.config.filename_template,
-                    appName: "ScrollCapture"
-                ) {
+                self.saveImageToConfiguredFolder(img, appName: "ScrollCapture") { [weak self] url in
+                    guard let self else { return }
+                    guard let url else {
+                        self.configStore.statusMessage = L10n.t("保存长截图失败", "Failed to save stitched screenshot")
+                        return
+                    }
                     if self.configStore.config.copy_to_clipboard_after_save {
                         ClipboardService.copyImage(img, scaleFactor: sf)
                     }
@@ -741,7 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func captureWindowUnderCursor() {
+    private func captureWindowUnderCursor(confirmVisibly: Bool = false) {
         guard ensurePermissionOrPrompt() else { return }
         preferencesWindow?.orderOut(nil)
 
@@ -763,19 +867,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
             let sel = target.rectTopLeft
             self.lastSelection = (capture.displayID, sel)
-            let scaleX = CGFloat(capture.image.width) / max(1.0, capture.logicalWidth)
-            let scaleY = CGFloat(capture.image.height) / max(1.0, capture.logicalHeight)
-            let cropPx = CGRect(
-                x: sel.minX * scaleX,
-                y: sel.minY * scaleY,
-                width: sel.width * scaleX,
-                height: sel.height * scaleY
+            let geometry = CaptureGeometry(
+                image: capture.image,
+                logicalSize: CGSize(width: capture.logicalWidth, height: capture.logicalHeight)
             )
+            let cropPx = geometry.pixelRect(for: sel)
             if let exported = ImageExportEngine.renderExport(
                 source: capture.image,
                 cropPx: cropPx,
                 annotations: [],
-                scale: Float((scaleX + scaleY) * 0.5),
+                scale: Float(geometry.averageScale),
                 config: self.configStore.config
             ) {
                 ClipboardService.copyImage(exported, scaleFactor: capture.scaleFactor)
@@ -791,6 +892,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     "已截取窗口「\(name)」(\(exported.width)×\(exported.height))",
                     "Captured window \"\(name)\" (\(exported.width)×\(exported.height))"
                 )
+                if confirmVisibly {
+                    self.activeToast?.close()
+                    self.activeToast = ToastHUDController(message: L10n.t(
+                        "已将窗口「\(name)」截图复制到剪贴板",
+                        "Copied window \"\(name)\" to the clipboard"
+                    ))
+                }
             }
         }
     }
@@ -812,43 +920,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 "Copied framed mockup (\(img.width)×\(img.height)) to clipboard"
             )
         case .localFile:
-            if let url = ClipboardService.saveImage(
-                img,
-                directory: configStore.config.save_dir,
-                format: configStore.config.default_format,
-                filenameTemplate: configStore.config.filename_template,
-                appName: sourceAppName
-            ) {
+            saveImageToConfiguredFolder(img, appName: sourceAppName) { [weak self] url in
+                guard let self else { return }
+                guard let url else {
+                    configStore.statusMessage = L10n.t("保存带壳截图失败", "Failed to save framed mockup")
+                    return
+                }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
                 configStore.statusMessage = L10n.t(
                     "带壳截图已保存到 \(url.lastPathComponent)",
                     "Framed mockup saved to \(url.lastPathComponent)"
                 )
                 NSWorkspace.shared.activateFileViewerSelecting([url])
-            } else {
-                configStore.statusMessage = L10n.t("保存带壳截图失败", "Failed to save framed mockup")
             }
         case .both:
             ClipboardService.copyImage(img, scaleFactor: scaleFactor)
-            if let url = ClipboardService.saveImage(
-                img,
-                directory: configStore.config.save_dir,
-                format: configStore.config.default_format,
-                filenameTemplate: configStore.config.filename_template,
-                appName: sourceAppName
-            ) {
+            saveImageToConfiguredFolder(img, appName: sourceAppName) { [weak self] url in
+                guard let self else { return }
+                guard let url else {
+                    recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
+                    configStore.statusMessage = L10n.t(
+                        "已复制带壳截图到剪贴板（保存本地失败）",
+                        "Copied framed mockup (local save failed)"
+                    )
+                    return
+                }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
                 configStore.statusMessage = L10n.t(
                     "带壳截图已保存并复制：\(url.lastPathComponent)",
                     "Framed mockup saved & copied: \(url.lastPathComponent)"
                 )
                 NSWorkspace.shared.activateFileViewerSelecting([url])
-            } else {
-                recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
-                configStore.statusMessage = L10n.t(
-                    "已复制带壳截图到剪贴板（保存本地失败）",
-                    "Copied framed mockup (local save failed)"
-                )
             }
         }
     }

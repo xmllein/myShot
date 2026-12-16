@@ -536,8 +536,11 @@ struct PreferencesView: View {
                     .controlSize(.small)
                 }
 
-                Picker(L10n.t("截图导出格式", "Image Format", isEnglish: en), selection: $store.config.default_format) {
-                    ForEach(ImageFormatModel.allCases) { fmt in
+                Picker(L10n.t("截图导出格式", "Image Format", isEnglish: en), selection: Binding(
+                    get: { store.config.default_format.effectiveFormat },
+                    set: { store.config.default_format = $0 }
+                )) {
+                    ForEach(ImageFormatModel.selectableCases) { fmt in
                         Text(fmt.displayName).tag(fmt)
                     }
                 }
@@ -572,9 +575,9 @@ struct PreferencesView: View {
                             width: 1920,
                             height: 1080,
                             appName: "Safari",
-                            format: store.config.default_format.fileExtension
+                            format: store.config.default_format.effectiveFormat.fileExtension
                         )
-                        Text("\(previewName).\(store.config.default_format.fileExtension)")
+                        Text("\(previewName).\(store.config.default_format.effectiveFormat.fileExtension)")
                             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(Color.accentColor)
                             .lineLimit(1)
@@ -1251,7 +1254,7 @@ struct PreferencesView: View {
                     .multilineTextAlignment(.center)
 
                     HStack(spacing: 8) {
-                        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.1"
+                        let appVersion = AppVersion.current
                         statusPill(text: "v\(appVersion)", color: .blue)
                         statusPill(text: "MIT / Apache-2.0", color: .teal)
                         statusPill(text: "100% Native Swift", color: .indigo)

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import SwiftUI
 
 enum ImageFormatModel: String, Codable, CaseIterable, Identifiable {
@@ -22,6 +23,35 @@ enum ImageFormatModel: String, Codable, CaseIterable, Identifiable {
         case .Webp: return "webp"
         }
     }
+
+    var utTypeIdentifier: String {
+        switch self {
+        case .Png: return "public.png"
+        case .Jpeg: return "public.jpeg"
+        case .Webp: return "org.webmproject.webp"
+        }
+    }
+
+    /// Whether this Mac's ImageIO can encode the format (WebP encoding is not available on every macOS).
+    var isEncodingSupported: Bool {
+        ImageFormatModel.encodableTypeIdentifiers.contains(utTypeIdentifier)
+    }
+
+    /// The format files are actually written in: an unsupported format falls back to PNG,
+    /// so the file extension always matches the encoded bytes.
+    var effectiveFormat: ImageFormatModel {
+        isEncodingSupported ? self : .Png
+    }
+
+    /// Formats offered in Preferences: only the ones this Mac can really encode.
+    static var selectableCases: [ImageFormatModel] {
+        allCases.filter(\.isEncodingSupported)
+    }
+
+    private static let encodableTypeIdentifiers: Set<String> = {
+        let ids = (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []
+        return Set(ids)
+    }()
 }
 
 struct HotkeyConfigModel: Codable, Equatable {
@@ -412,7 +442,7 @@ final class AppConfigStore: ObservableObject {
         didSet {
             L10n.sync(language: config.language)
             guard !isLoading else { return }
-            saveToDisk()
+            scheduleSave()
             if oldValue.language != config.language {
                 statusMessage = L10n.t("界面语言已更新", "Interface language updated")
                 onLanguageChanged?()
@@ -429,6 +459,12 @@ final class AppConfigStore: ObservableObject {
     }
 
     private var isLoading = false
+
+    /// Config writes are encoded and written off the main thread, coalesced so that dragging a slider
+    /// (which mutates `config` on every tick) results in one write after the changes settle.
+    private let saveQueue = DispatchQueue(label: "io.myshot.config.save", qos: .utility)
+    private var pendingSave: DispatchWorkItem?
+    private static let saveDebounce: DispatchTimeInterval = .milliseconds(400)
 
     init() {
         let loaded = AppConfigStore.loadFromDisk()
@@ -454,8 +490,46 @@ final class AppConfigStore: ObservableObject {
         return decoded
     }
 
+    /// Schedules a debounced background write of the current config.
+    func scheduleSave() {
+        pendingSave?.cancel()
+        let snapshot = config
+        let work = DispatchWorkItem {
+            AppConfigStore.write(snapshot)
+        }
+        pendingSave = work
+        saveQueue.asyncAfter(deadline: .now() + Self.saveDebounce, execute: work)
+    }
+
+    /// Writes the current config now and waits for it, e.g. before the app quits.
+    /// The save queue is serial, so this write always lands after any in-flight debounced one.
     func saveToDisk() {
-        let url = AppConfigStore.configURL
+        pendingSave?.cancel()
+        pendingSave = nil
+        let snapshot = config
+        saveQueue.sync {
+            AppConfigStore.write(snapshot)
+        }
+    }
+
+    /// Writes only if a debounced save is still waiting; used on quit so an instance with no
+    /// unsaved changes never overwrites the file with the copy it loaded at launch.
+    func flushPendingSave() {
+        guard pendingSave != nil else { return }
+        saveToDisk()
+    }
+
+    /// Replaces the in-memory config with what is on disk, without writing it back.
+    func reloadFromDisk() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        isLoading = true
+        config = AppConfigStore.loadFromDisk()
+        isLoading = false
+    }
+
+    private static func write(_ config: AppConfigModel) {
+        let url = configURL
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
@@ -470,7 +544,7 @@ final class AppConfigStore: ObservableObject {
         config = AppConfigModel.defaultConfig()
         L10n.sync(language: config.language)
         isLoading = false
-        saveToDisk()
+        scheduleSave()
         statusMessage = L10n.t("已恢复默认配置", "Defaults restored")
         onLanguageChanged?()
     }

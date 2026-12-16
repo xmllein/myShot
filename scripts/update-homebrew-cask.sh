@@ -6,7 +6,9 @@ set -euo pipefail
 #   ./scripts/update-homebrew-cask.sh v1.0.1
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-RAW_VERSION="${1:-${MYSHOT_VERSION:-v1.0.1}}"
+# Default to the version in Info.plist so the script never falls back to a stale hardcoded release.
+PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT_DIR/assets/macos/Info.plist")"
+RAW_VERSION="${1:-${MYSHOT_VERSION:-v${PLIST_VERSION}}}"
 VERSION="${RAW_VERSION#v}"
 DIST_DIR="$ROOT_DIR/dist"
 SUMS_FILE="$DIST_DIR/SHA256SUMS.txt"

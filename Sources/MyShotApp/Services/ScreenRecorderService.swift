@@ -578,6 +578,81 @@ final class DualAudioMixer {
 
 // MARK: - Screen Recorder Service
 
+// MARK: - GIF Frame Scheduling (memory bound + real-time delays)
+
+enum GIFFrameLimitEvent: Equatable {
+    case approaching
+    case reached
+}
+
+/// Decides which captured frames go into a GIF and with what delay.
+///
+/// ImageIO keeps every frame added to a GIF `CGImageDestination` in memory until it is finalized,
+/// so the number of frames is capped by a byte budget of decoded frames. Each frame's delay comes
+/// from the time until the next accepted frame, so static stretches (where ScreenCaptureKit sends
+/// no new frames) keep their real duration instead of being collapsed into one frame interval.
+struct GIFFrameScheduler {
+    static let defaultMemoryBudgetBytes = 1 << 30 // 1 GiB of decoded BGRA frames
+    /// GIF delays are stored in 1/100 s and most viewers slow down anything shorter than 0.02 s,
+    /// so frames closer together than this are merged into the frame being held.
+    static let minFrameDelay = 0.02
+    /// Largest delay a GIF frame can store (65535 centiseconds).
+    static let maxFrameDelay = 655.35
+    static let warningFraction = 0.8
+
+    enum Decision: Equatable {
+        /// Too soon after the held frame: drop this one, the held frame keeps running.
+        case skip
+        /// First frame: hold it until its delay is known.
+        case hold
+        /// Add the held frame with `delay`, then hold this one in its place.
+        case emitHeldAndHold(delay: Double)
+        /// The frame budget is used up: stop recording.
+        case limitReached
+    }
+
+    let maxFrames: Int
+    let nominalDelay: Double
+    /// Frames added to the destination plus the one being held.
+    private(set) var acceptedFrames = 0
+    private var heldFrameTime: Double?
+    private var hasWarned = false
+
+    init(frameBytes: Int, fps: Int, memoryBudgetBytes: Int = GIFFrameScheduler.defaultMemoryBudgetBytes) {
+        self.maxFrames = max(1, memoryBudgetBytes / max(1, frameBytes))
+        self.nominalDelay = max(Self.minFrameDelay, 1.0 / Double(max(1, fps)))
+    }
+
+    var hasHeldFrame: Bool { heldFrameTime != nil }
+
+    /// `frameTime` is the frame's presentation time in seconds, with paused time already removed.
+    mutating func offer(frameTime: Double) -> Decision {
+        guard let held = heldFrameTime else {
+            guard acceptedFrames < maxFrames else { return .limitReached }
+            heldFrameTime = frameTime
+            acceptedFrames += 1
+            return .hold
+        }
+        let delta = frameTime - held
+        if delta < Self.minFrameDelay {
+            return .skip
+        }
+        guard acceptedFrames < maxFrames else { return .limitReached }
+        heldFrameTime = frameTime
+        acceptedFrames += 1
+        return .emitHeldAndHold(delay: min(delta, Self.maxFrameDelay))
+    }
+
+    /// Returns true once, when accepted frames first reach `warningFraction` of the budget.
+    mutating func consumeWarning() -> Bool {
+        guard !hasWarned, Double(acceptedFrames) >= Double(maxFrames) * Self.warningFraction else {
+            return false
+        }
+        hasWarned = true
+        return true
+    }
+}
+
 final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.myshot.recorder.queue", qos: .userInitiated)
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -600,7 +675,9 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var pauseStartUptime: TimeInterval?
 
     private var gifDestination: CGImageDestination?
-    private var gifFrameDelay: Double = 1.0 / 15.0
+    private var gifScheduler: GIFFrameScheduler?
+    private var gifHeldFrame: CGImage?
+    private var gifLimitReached = false
     private var gifFrameCount: Int = 0
 
     private var outputURL: URL?
@@ -609,6 +686,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var isStopping: Bool = false
 
     var onMicrophoneLevel: ((Float) -> Void)?
+    /// Called on the main queue when a GIF recording nears or hits its frame budget.
+    var onGIFFrameLimit: ((GIFFrameLimitEvent) -> Void)?
 
     deinit {
         audioPumpTimer?.cancel()
@@ -629,6 +708,9 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.totalPausedAudioSeconds = 0
         self.pauseStartUptime = nil
         self.gifFrameCount = 0
+        self.gifScheduler = nil
+        self.gifHeldFrame = nil
+        self.gifLimitReached = false
         self.audioMixer.reset()
 
         let wantsMic = options.format != .gif && options.captureMicrophone
@@ -709,7 +791,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
 
         if options.format == .gif {
-            self.gifFrameDelay = 1.0 / Double(max(5, options.fps))
+            self.gifScheduler = GIFFrameScheduler(frameBytes: targetW * targetH * 4, fps: max(5, options.fps))
             guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, UTType.gif.identifier as CFString, 0, nil) else {
                 throw NSError(domain: "myShot", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("无法创建 GIF 文件", "Failed to create GIF file")])
             }
@@ -921,6 +1003,11 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 self.audioMixer.reset()
 
                 if let dest = self.gifDestination {
+                    if let held = self.gifHeldFrame, let scheduler = self.gifScheduler {
+                        self.addGIFFrame(held, delay: scheduler.nominalDelay, to: dest)
+                    }
+                    self.gifHeldFrame = nil
+                    self.gifScheduler = nil
                     let ok = self.gifFrameCount > 0 && CGImageDestinationFinalize(dest)
                     self.gifDestination = nil
                     continuation.resume(returning: ok ? savedURL : nil)
@@ -959,18 +1046,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         guard !isStopping, !isPaused, CMSampleBufferIsValid(sampleBuffer) else { return }
 
         if let dest = gifDestination {
-            guard outputType == .screen, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-            let ciImg = CIImage(cvPixelBuffer: pixelBuffer)
-            if let cg = ciContext.createCGImage(ciImg, from: ciImg.extent) {
-                let frameProps: [CFString: Any] = [
-                    kCGImagePropertyGIFDictionary: [
-                        kCGImagePropertyGIFDelayTime: gifFrameDelay,
-                        kCGImagePropertyGIFUnclampedDelayTime: gifFrameDelay
-                    ]
-                ]
-                CGImageDestinationAddImage(dest, cg, frameProps as CFDictionary)
-                gifFrameCount += 1
-            }
+            handleGIFFrame(sampleBuffer, of: outputType, destination: dest)
             return
         }
 
@@ -1004,6 +1080,64 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 audioMixer.enqueueSystemSamples(sysStereo)
             }
         }
+    }
+
+    // MARK: - GIF
+
+    private func handleGIFFrame(_ sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType, destination dest: CGImageDestination) {
+        guard outputType == .screen, !gifLimitReached, var scheduler = gifScheduler else { return }
+        // Idle/blank frames carry no new content; the held frame's delay covers that time instead.
+        if let status = Self.frameStatus(of: sampleBuffer), status != .complete { return }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard rawPTS.isValid else { return }
+        let frameTime = CMTimeGetSeconds(rawPTS) - CMTimeGetSeconds(totalPausedVideoOffset)
+
+        let decision = scheduler.offer(frameTime: frameTime)
+        switch decision {
+        case .skip:
+            break
+        case .limitReached:
+            gifLimitReached = true
+            notifyGIFFrameLimit(.reached)
+        case .hold, .emitHeldAndHold:
+            let ciImg = CIImage(cvPixelBuffer: pixelBuffer)
+            guard let cg = ciContext.createCGImage(ciImg, from: ciImg.extent) else { return }
+            if case let .emitHeldAndHold(delay) = decision, let held = gifHeldFrame {
+                addGIFFrame(held, delay: delay, to: dest)
+            }
+            gifHeldFrame = cg
+            if scheduler.consumeWarning() {
+                notifyGIFFrameLimit(.approaching)
+            }
+        }
+        gifScheduler = scheduler
+    }
+
+    private func addGIFFrame(_ image: CGImage, delay: Double, to dest: CGImageDestination) {
+        let frameProps: [CFString: Any] = [
+            kCGImagePropertyGIFDictionary: [
+                kCGImagePropertyGIFDelayTime: delay,
+                kCGImagePropertyGIFUnclampedDelayTime: delay
+            ]
+        ]
+        CGImageDestinationAddImage(dest, image, frameProps as CFDictionary)
+        gifFrameCount += 1
+    }
+
+    private func notifyGIFFrameLimit(_ event: GIFFrameLimitEvent) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onGIFFrameLimit?(event)
+        }
+    }
+
+    private static func frameStatus(of sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let rawStatus = attachments.first?[.status] as? Int else {
+            return nil
+        }
+        return SCFrameStatus(rawValue: rawStatus)
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

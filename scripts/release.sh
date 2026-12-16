@@ -21,7 +21,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="myShot"
 BUNDLE_ID="io.myshot.app"
-RAW_VERSION="${1:-${MYSHOT_VERSION:-v1.0.1}}"
+# Default to the version in Info.plist so the script never falls back to a stale hardcoded release.
+PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT_DIR/assets/macos/Info.plist")"
+RAW_VERSION="${1:-${MYSHOT_VERSION:-v${PLIST_VERSION}}}"
 VERSION="${RAW_VERSION#v}"
 ARCH_MODE="${MYSHOT_ARCH:-universal}"
 CLEAN_DIST="${MYSHOT_CLEAN_DIST:-1}"

@@ -530,9 +530,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         barcodeTask?.cancel()
         smartRedactTask?.cancel()
         commitActiveTextField()
-        let scaleX = CGFloat(capture.image.width) / max(1.0, bounds.width)
-        let scaleY = CGFloat(capture.image.height) / max(1.0, bounds.height)
-        let avgScale = Float((scaleX + scaleY) * 0.5)
+        let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
+        let avgScale = Float(geometry.averageScale)
 
         let exported: CGImage?
         var rawCropped: CGImage? = nil
@@ -541,14 +540,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         var sourceApp: String? = hoveredWindow?.appName
 
         if !selectedWindows.isEmpty, selection == nil, let unionR = multiWindowUnionRect() {
-            let rectsPx = selectedWindows.map { w in
-                CGRect(
-                    x: w.rectTopLeft.minX * scaleX,
-                    y: w.rectTopLeft.minY * scaleY,
-                    width: w.rectTopLeft.width * scaleX,
-                    height: w.rectTopLeft.height * scaleY
-                )
-            }
+            let rectsPx = selectedWindows.map { geometry.pixelRect(for: $0.rectTopLeft) }
             exported = ImageExportEngine.renderMultiWindowExport(
                 source: capture.image,
                 rectsPx: rectsPx,
@@ -558,19 +550,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             outSel = unionR
             sourceApp = selectedWindows.first?.appName
         } else if let sel = selection, sel.width >= 2, sel.height >= 2 {
-            let cropPx = CGRect(
-                x: sel.minX * scaleX,
-                y: sel.minY * scaleY,
-                width: sel.width * scaleX,
-                height: sel.height * scaleY
-            )
-            let clampedCrop = CGRect(
-                x: max(0, min(cropPx.origin.x.rounded(), CGFloat(capture.image.width - 1))),
-                y: max(0, min(cropPx.origin.y.rounded(), CGFloat(capture.image.height - 1))),
-                width: max(1, min(cropPx.width.rounded(), CGFloat(capture.image.width) - max(0, cropPx.origin.x.rounded()))),
-                height: max(1, min(cropPx.height.rounded(), CGFloat(capture.image.height) - max(0, cropPx.origin.y.rounded())))
-            )
-            rawCropped = capture.image.cropping(to: clampedCrop)
+            let cropPx = geometry.pixelRect(for: sel)
+            rawCropped = capture.image.cropping(to: geometry.clampedPixelRect(for: sel))
             localAnnotations = annotations.map { $0.translated(dx: -sel.minX, dy: -sel.minY) }
             if sourceApp == nil {
                 let center = CGPoint(x: sel.midX, y: sel.midY)
@@ -1427,15 +1408,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     // MARK: - Local QR/Barcode Instant Recognition & Smart Auto-Redaction
 
     private func croppedSelectionCGImage(for sel: CGRect) -> CGImage? {
-        let scaleX = CGFloat(capture.image.width) / max(1.0, bounds.width)
-        let scaleY = CGFloat(capture.image.height) / max(1.0, bounds.height)
-        let cropPx = CGRect(
-            x: max(0, min((sel.minX * scaleX).rounded(), CGFloat(capture.image.width - 1))),
-            y: max(0, min((sel.minY * scaleY).rounded(), CGFloat(capture.image.height - 1))),
-            width: max(1, min((sel.width * scaleX).rounded(), CGFloat(capture.image.width) - max(0, (sel.minX * scaleX).rounded()))),
-            height: max(1, min((sel.height * scaleY).rounded(), CGFloat(capture.image.height) - max(0, (sel.minY * scaleY).rounded())))
-        )
-        return capture.image.cropping(to: cropPx)
+        let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
+        return capture.image.cropping(to: geometry.clampedPixelRect(for: sel))
     }
 
     private func scheduleBarcodeDetection() {
@@ -1922,15 +1896,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     // MARK: - Live Mosaic Preview & Interactive Handle Rendering
 
     private func drawLiveMosaic(ctx: CGContext, rect: CGRect, blockSize: UInt32, mode: MosaicMode, opacity: Float) {
-        let scaleX = CGFloat(capture.image.width) / max(1.0, bounds.width)
-        let scaleY = CGFloat(capture.image.height) / max(1.0, bounds.height)
-        let avgScale = (scaleX + scaleY) * 0.5
-        let cropPx = CGRect(
-            x: rect.minX * scaleX,
-            y: rect.minY * scaleY,
-            width: rect.width * scaleX,
-            height: rect.height * scaleY
-        ).integral
+        let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
+        let avgScale = geometry.averageScale
+        let cropPx = geometry.pixelRect(for: rect).integral
 
         let key = MosaicCacheKey(
             x: Int(cropPx.minX),
@@ -2348,10 +2316,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func samplePixel(at pos: CGPoint) -> (Int, Int, (UInt8, UInt8, UInt8)) {
-        let scaleX = CGFloat(capture.image.width) / max(1.0, bounds.width)
-        let scaleY = CGFloat(capture.image.height) / max(1.0, bounds.height)
-        let px = max(0, min(capture.image.width - 1, Int((pos.x * scaleX).rounded())))
-        let py = max(0, min(capture.image.height - 1, Int((pos.y * scaleY).rounded())))
+        let (px, py) = CaptureGeometry(image: capture.image, logicalSize: bounds.size).clampedPixel(for: pos)
         if let color = sampleBitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) {
             let r = UInt8((color.redComponent * 255).rounded().clamped(to: 0...255))
             let g = UInt8((color.greenComponent * 255).rounded().clamped(to: 0...255))
