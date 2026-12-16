@@ -1103,7 +1103,9 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(HotkeyDisplay.symbols("Opt + A"), "⌥A")
         XCTAssertEqual(HotkeyDisplay.symbols("cmd+shift+4"), "⇧⌘4")
         XCTAssertEqual(HotkeyDisplay.symbols("Ctrl + Opt + z"), "⌃⌥Z")
-        XCTAssertEqual(HotkeyDisplay.symbols("Opt + F12"), "Opt + F12")
+        XCTAssertEqual(HotkeyDisplay.symbols("Opt + F12"), "⌥F12")
+        XCTAssertEqual(HotkeyDisplay.symbols("F5"), "F5")
+        XCTAssertEqual(HotkeyDisplay.symbols("Opt + Space"), "Opt + Space")
 
         let menu = HotkeyDisplay.menuKeyEquivalent("Opt + L")
         XCTAssertEqual(menu?.key, "l")
