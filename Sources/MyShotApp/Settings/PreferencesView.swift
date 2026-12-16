@@ -1254,7 +1254,7 @@ struct PreferencesView: View {
                     .multilineTextAlignment(.center)
 
                     HStack(spacing: 8) {
-                        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.1"
+                        let appVersion = AppVersion.current
                         statusPill(text: "v\(appVersion)", color: .blue)
                         statusPill(text: "MIT / Apache-2.0", color: .teal)
                         statusPill(text: "100% Native Swift", color: .indigo)

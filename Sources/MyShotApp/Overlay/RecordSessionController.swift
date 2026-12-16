@@ -358,6 +358,7 @@ final class RecordSessionController {
     private var inputHighlightController: RecordInputHighlightController?
 
     private var timer: Timer?
+    private var stopRequested = false
     private var keyMonitor: Any?
 
     var isCurrentlyRecording: Bool { state.isRecording }
@@ -550,6 +551,18 @@ final class RecordSessionController {
                 stateForLevel.micLevel = peak
             }
         }
+        recorder.onGIFFrameLimit = { [weak self] event in
+            guard let self, self.state.isRecording else { return }
+            switch event {
+            case .approaching:
+                self.state.errorMessage = L10n.t(
+                    "GIF 即将达到长度上限，届时将自动停止并保存",
+                    "GIF is near its length limit and will stop and save automatically"
+                )
+            case .reached:
+                self.stopAndSave()
+            }
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -619,6 +632,9 @@ final class RecordSessionController {
     }
 
     func stopAndSave() {
+        // The GIF frame limit can trigger this while the user also clicks Stop; save only once.
+        guard !stopRequested else { return }
+        stopRequested = true
         timer?.invalidate()
         timer = nil
         Task { @MainActor in

@@ -118,6 +118,8 @@ final class ScreenshotHistoryStore: ObservableObject {
     private let indexURL: URL
     private let thumbnailCache = NSCache<NSUUID, NSImage>()
     private let ioQueue = DispatchQueue(label: "io.myshot.history.io", qos: .utility)
+    /// On-disk bytes per entry (final + raw PNG), kept so `totalBytes` never needs a full rescan.
+    private var fileSizes: [UUID: UInt64] = [:]
 
     init(directoryURL: URL? = nil) {
         let dir = directoryURL ?? ScreenshotHistoryStore.defaultDirectoryURL()
@@ -140,7 +142,8 @@ final class ScreenshotHistoryStore: ObservableObject {
         items.filter { $0.matches(query: query, filter: filter) }
     }
 
-    @discardableResult
+    /// Records a capture without blocking the main thread: PNG encoding and file writes run on the
+    /// serial IO queue, then the index is updated on the main queue and `completion` is called there.
     func record(
         image: CGImage,
         rawImage: CGImage? = nil,
@@ -149,23 +152,78 @@ final class ScreenshotHistoryStore: ObservableObject {
         actionKind: HistoryActionKind,
         sourceAppName: String? = nil,
         savedFilePath: String? = nil,
-        maxItems: Int = 200
-    ) -> ScreenshotHistoryItem? {
+        maxItems: Int = 200,
+        completion: ((ScreenshotHistoryItem?) -> Void)? = nil
+    ) {
+        let dirURL = directoryURL
+        ioQueue.async { [weak self] in
+            let entry = Self.writeEntry(
+                in: dirURL,
+                image: image,
+                rawImage: rawImage,
+                annotations: annotations,
+                scaleFactor: scaleFactor,
+                actionKind: actionKind,
+                sourceAppName: sourceAppName,
+                savedFilePath: savedFilePath
+            )
+            DispatchQueue.main.async {
+                guard let self, let entry else {
+                    completion?(nil)
+                    return
+                }
+                self.insert(entry.item, bytes: entry.bytes, maxItems: maxItems)
+                completion?(entry.item)
+            }
+        }
+    }
+
+    /// Main queue only: add a freshly written entry, trim to `maxItems`, and persist the index.
+    private func insert(_ item: ScreenshotHistoryItem, bytes: UInt64, maxItems: Int) {
+        var updated = items
+        updated.insert(item, at: 0)
+        fileSizes[item.id] = bytes
+        let cap = max(10, maxItems)
+        var overflow: [ScreenshotHistoryItem] = []
+        if updated.count > cap {
+            overflow = Array(updated.suffix(from: cap))
+            for old in overflow {
+                fileSizes.removeValue(forKey: old.id)
+                thumbnailCache.removeObject(forKey: old.id as NSUUID)
+            }
+            updated = Array(updated.prefix(cap))
+        }
+
+        items = updated
+        updateTotalBytes()
+        removeFilesInBackground(for: overflow)
+        persistIndex()
+    }
+
+    /// IO queue only: encode and write the PNG files of one entry. Touches no instance state.
+    private static func writeEntry(
+        in dirURL: URL,
+        image: CGImage,
+        rawImage: CGImage?,
+        annotations: [AnnotationItem],
+        scaleFactor: CGFloat,
+        actionKind: HistoryActionKind,
+        sourceAppName: String?,
+        savedFilePath: String?
+    ) -> (item: ScreenshotHistoryItem, bytes: UInt64)? {
         let id = UUID()
         let imgFile = "\(id.uuidString).png"
-        let imgURL = directoryURL.appendingPathComponent(imgFile)
-        guard writePNG(image, to: imgURL) else { return nil }
+        guard writePNG(image, to: dirURL.appendingPathComponent(imgFile), in: dirURL) else { return nil }
 
         // A mosaic (manual or smart redaction) hides content on purpose: keeping the un-redacted raw
         // image would leak it to disk. Store such captures flattened, without raw image or annotations.
-        let isRedacted = Self.containsRedaction(annotations)
+        let isRedacted = containsRedaction(annotations)
         let storedAnnotations = isRedacted ? [] : annotations
 
         var rawFile: String? = nil
         if !isRedacted, let raw = rawImage {
             let candidate = "\(id.uuidString)_raw.png"
-            let rawURL = directoryURL.appendingPathComponent(candidate)
-            if writePNG(raw, to: rawURL) {
+            if writePNG(raw, to: dirURL.appendingPathComponent(candidate), in: dirURL) {
                 rawFile = candidate
             }
         }
@@ -185,23 +243,7 @@ final class ScreenshotHistoryStore: ObservableObject {
             annotations: storedAnnotations,
             note: ""
         )
-
-        var updated = items
-        updated.insert(item, at: 0)
-        let cap = max(10, maxItems)
-        if updated.count > cap {
-            let overflow = updated.suffix(from: cap)
-            for old in overflow {
-                removeFiles(for: old)
-                thumbnailCache.removeObject(forKey: old.id as NSUUID)
-            }
-            updated = Array(updated.prefix(cap))
-        }
-
-        items = updated
-        persistIndex()
-        recomputeDiskUsage()
-        return item
+        return (item, diskSize(of: item, in: dirURL))
     }
 
     func loadImage(for item: ScreenshotHistoryItem) -> CGImage? {
@@ -248,20 +290,32 @@ final class ScreenshotHistoryStore: ObservableObject {
     func delete(id: UUID) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         let removed = items.remove(at: idx)
-        removeFiles(for: removed)
+        fileSizes.removeValue(forKey: removed.id)
         thumbnailCache.removeObject(forKey: removed.id as NSUUID)
+        updateTotalBytes()
+        removeFilesInBackground(for: [removed])
         persistIndex()
-        recomputeDiskUsage()
     }
 
     func clearAll() {
-        for item in items {
-            removeFiles(for: item)
-        }
+        let removed = items
         items.removeAll()
+        fileSizes.removeAll()
         thumbnailCache.removeAllObjects()
+        updateTotalBytes()
+        removeFilesInBackground(for: removed)
         persistIndex()
-        recomputeDiskUsage()
+    }
+
+    /// Re-reads the index from disk (e.g. after another instance that owned it has quit).
+    func reloadFromDisk() {
+        thumbnailCache.removeAllObjects()
+        loadFromDisk()
+    }
+
+    /// Blocks until queued file and index writes are done; call before the process exits.
+    func waitForPendingWrites() {
+        ioQueue.sync {}
     }
 
     var formattedDiskUsage: String {
@@ -274,7 +328,8 @@ final class ScreenshotHistoryStore: ObservableObject {
         guard let data = try? Data(contentsOf: indexURL),
               let decoded = try? JSONDecoder().decode([ScreenshotHistoryItem].self, from: data) else {
             items = []
-            recomputeDiskUsage()
+            fileSizes = [:]
+            updateTotalBytes()
             return
         }
         let fm = FileManager.default
@@ -308,7 +363,13 @@ final class ScreenshotHistoryStore: ObservableObject {
         if needsPersist {
             persistIndex()
         }
-        recomputeDiskUsage()
+        // One-time scan at launch; afterwards sizes are tracked per entry as they are added or removed.
+        var sizes: [UUID: UInt64] = [:]
+        for item in items {
+            sizes[item.id] = Self.diskSize(of: item, in: directoryURL)
+        }
+        fileSizes = sizes
+        updateTotalBytes()
     }
 
     static func containsRedaction(_ annotations: [AnnotationItem]) -> Bool {
@@ -332,36 +393,38 @@ final class ScreenshotHistoryStore: ObservableObject {
         }
     }
 
-    private func removeFiles(for item: ScreenshotHistoryItem) {
-        let fm = FileManager.default
-        try? fm.removeItem(at: directoryURL.appendingPathComponent(item.imageFileName))
-        if let raw = item.rawImageFileName {
-            try? fm.removeItem(at: directoryURL.appendingPathComponent(raw))
-        }
-    }
-
-    private func recomputeDiskUsage() {
-        let fm = FileManager.default
-        var bytes: UInt64 = 0
-        for item in items {
-            let mainPath = directoryURL.appendingPathComponent(item.imageFileName).path
-            if let attrs = try? fm.attributesOfItem(atPath: mainPath),
-               let size = attrs[.size] as? UInt64 {
-                bytes += size
-            }
-            if let raw = item.rawImageFileName {
-                let rawPath = directoryURL.appendingPathComponent(raw).path
-                if let attrs = try? fm.attributesOfItem(atPath: rawPath),
-                   let size = attrs[.size] as? UInt64 {
-                    bytes += size
+    private func removeFilesInBackground(for removed: [ScreenshotHistoryItem]) {
+        guard !removed.isEmpty else { return }
+        let dirURL = directoryURL
+        ioQueue.async {
+            let fm = FileManager.default
+            for item in removed {
+                try? fm.removeItem(at: dirURL.appendingPathComponent(item.imageFileName))
+                if let raw = item.rawImageFileName {
+                    try? fm.removeItem(at: dirURL.appendingPathComponent(raw))
                 }
             }
         }
-        totalBytes = bytes
     }
 
-    private func writePNG(_ cgImage: CGImage, to url: URL) -> Bool {
-        try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+    private func updateTotalBytes() {
+        totalBytes = fileSizes.values.reduce(0, +)
+    }
+
+    private static func diskSize(of item: ScreenshotHistoryItem, in dirURL: URL) -> UInt64 {
+        let fm = FileManager.default
+        var bytes: UInt64 = 0
+        for name in [item.imageFileName, item.rawImageFileName].compactMap({ $0 }) {
+            if let attrs = try? fm.attributesOfItem(atPath: dirURL.appendingPathComponent(name).path),
+               let size = attrs[.size] as? UInt64 {
+                bytes += size
+            }
+        }
+        return bytes
+    }
+
+    private static func writePNG(_ cgImage: CGImage, to url: URL, in dirURL: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             return false
         }

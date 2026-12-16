@@ -230,18 +230,18 @@ final class MyShotAppTests: XCTestCase {
             style: FfiAnnotationStyle(color: .blue, stroke_width: 3, font_size: 18)
         )
 
-        let rec1 = store.record(
+        let rec1 = recordAndWait(
+            store,
             image: img,
             rawImage: img,
             annotations: [sampleAnn],
-            scaleFactor: 2.0,
             actionKind: .save,
             sourceAppName: "Xcode",
             savedFilePath: "/tmp/Xcode_shot.png"
         )
-        let rec2 = store.record(
+        let rec2 = recordAndWait(
+            store,
             image: img,
-            scaleFactor: 2.0,
             actionKind: .pin,
             sourceAppName: "Safari"
         )
@@ -255,8 +255,11 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(store.filteredItems(query: "", filter: .pinned).count, 1)
 
         if let id = rec2?.id {
+            let bytesBefore = store.totalBytes
             store.delete(id: id)
             XCTAssertEqual(store.items.count, 1)
+            XCTAssertLessThan(store.totalBytes, bytesBefore)
+            XCTAssertGreaterThan(store.totalBytes, 0)
         }
 
         store.clearAll()
@@ -275,7 +278,8 @@ final class MyShotAppTests: XCTestCase {
             block_size: 12
         )
 
-        let redacted = try XCTUnwrap(store.record(
+        let redacted = try XCTUnwrap(recordAndWait(
+            store,
             image: img,
             rawImage: img,
             annotations: [mosaic],
@@ -297,7 +301,7 @@ final class MyShotAppTests: XCTestCase {
         // Simulate an entry written by an older version: final + raw PNG, mosaic annotation kept.
         let seed = ScreenshotHistoryStore(directoryURL: tempDir.appendingPathComponent("seed", isDirectory: true))
         let img = try XCTUnwrap(makePatternImage(width: 160, height: 100, scrollOffset: 0))
-        let plain = try XCTUnwrap(seed.record(image: img, rawImage: img, actionKind: .copy))
+        let plain = try XCTUnwrap(recordAndWait(seed, image: img, rawImage: img, actionKind: .copy))
         let seedDir = seed.directoryURL
         let id = UUID()
         let finalName = "\(id.uuidString).png"
@@ -617,7 +621,176 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertNil(AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://unknown-route"))))
     }
 
+    func testGIFFrameSchedulerUsesRealDelaysAndMergesTooCloseFrames() {
+        var scheduler = GIFFrameScheduler(frameBytes: 4, fps: 60, memoryBudgetBytes: 4 * 100)
+        XCTAssertEqual(scheduler.maxFrames, 100)
+        XCTAssertEqual(scheduler.nominalDelay, 1.0 / 60.0, accuracy: 0.0001)
+
+        XCTAssertEqual(scheduler.offer(frameTime: 10.0), .hold)
+        // 1/60 s later is under the 0.02 s GIF minimum: merged into the held frame.
+        XCTAssertEqual(scheduler.offer(frameTime: 10.0 + 1.0 / 60.0), .skip)
+        // The held frame's delay is measured from its own time, so merged frames are not lost time.
+        guard case let .emitHeldAndHold(delay) = scheduler.offer(frameTime: 10.04) else {
+            return XCTFail("Expected the held frame to be emitted")
+        }
+        XCTAssertEqual(delay, 0.04, accuracy: 0.0001)
+        // A static stretch with no new frames keeps its real duration.
+        guard case let .emitHeldAndHold(staticDelay) = scheduler.offer(frameTime: 13.04) else {
+            return XCTFail("Expected the held frame to be emitted")
+        }
+        XCTAssertEqual(staticDelay, 3.0, accuracy: 0.0001)
+        XCTAssertEqual(scheduler.acceptedFrames, 3)
+        XCTAssertTrue(scheduler.hasHeldFrame)
+        // Very long gaps are clamped to the largest delay a GIF frame can store.
+        guard case let .emitHeldAndHold(longDelay) = scheduler.offer(frameTime: 2_000) else {
+            return XCTFail("Expected the held frame to be emitted")
+        }
+        XCTAssertEqual(longDelay, GIFFrameScheduler.maxFrameDelay, accuracy: 0.0001)
+        XCTAssertEqual(GIFFrameScheduler.Decision.skip, scheduler.offer(frameTime: 2_000.001))
+    }
+
+    func testGIFFrameSchedulerStopsAtMemoryBudgetAndWarnsOnce() {
+        // 960×540 BGRA frames in a 1 GiB budget.
+        let realistic = GIFFrameScheduler(frameBytes: 960 * 540 * 4, fps: 30)
+        XCTAssertEqual(realistic.maxFrames, (1 << 30) / (960 * 540 * 4))
+
+        var scheduler = GIFFrameScheduler(frameBytes: 10, fps: 15, memoryBudgetBytes: 100)
+        XCTAssertEqual(scheduler.maxFrames, 10)
+        var warnings = 0
+        var time = 0.0
+        for _ in 0..<10 {
+            XCTAssertNotEqual(scheduler.offer(frameTime: time), .limitReached)
+            if scheduler.consumeWarning() { warnings += 1 }
+            time += 0.1
+        }
+        XCTAssertEqual(scheduler.acceptedFrames, 10)
+        XCTAssertEqual(warnings, 1)
+        XCTAssertEqual(scheduler.offer(frameTime: time), .limitReached)
+        XCTAssertEqual(scheduler.acceptedFrames, 10)
+
+        // A frame larger than the whole budget still allows a single-frame GIF.
+        var tiny = GIFFrameScheduler(frameBytes: 1_000, fps: 15, memoryBudgetBytes: 10)
+        XCTAssertEqual(tiny.maxFrames, 1)
+        XCTAssertEqual(tiny.offer(frameTime: 0), .hold)
+        XCTAssertEqual(tiny.offer(frameTime: 1), .limitReached)
+    }
+
+    func testJPEGExportFlattensTransparencyOntoWhite() throws {
+        // Fully transparent RGBA image, as produced by rounded corners / shadows / transparent beautify.
+        let width = 8, height = 8
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        let transparent = try XCTUnwrap(ctx.makeImage())
+
+        let flattened = try XCTUnwrap(ClipboardService.flattenedOntoWhite(transparent))
+        XCTAssertEqual(flattened.alphaInfo, .noneSkipLast)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-jpeg-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let done = expectation(description: "background save completes")
+        var savedURL: URL?
+        ClipboardService.saveImageInBackground(transparent, directory: tempDir.path, format: .Jpeg) { url in
+            XCTAssertTrue(Thread.isMainThread)
+            savedURL = url
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+
+        let url = try XCTUnwrap(savedURL)
+        XCTAssertEqual(url.pathExtension, "jpg")
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let rep = NSBitmapImageRep(cgImage: decoded)
+        let color = try XCTUnwrap(rep.colorAt(x: width / 2, y: height / 2)?.usingColorSpace(.sRGB))
+        // White, not black (JPEG compression may shift a value by a few levels).
+        XCTAssertGreaterThan(color.redComponent, 0.95)
+        XCTAssertGreaterThan(color.greenComponent, 0.95)
+        XCTAssertGreaterThan(color.blueComponent, 0.95)
+    }
+
+    func testBankCardDetectionCoversGroupedAndLuhnValidContiguousNumbers() {
+        XCTAssertTrue(SensitiveTextMatcher.isLuhnValid("4111 1111 1111 1111"))
+        XCTAssertTrue(SensitiveTextMatcher.isLuhnValid("378282246310005"))
+        XCTAssertFalse(SensitiveTextMatcher.isLuhnValid("4111111111111112"))
+
+        func cards(_ text: String) -> [String] {
+            SensitiveTextMatcher.findMatches(in: text).filter { $0.category == .bankCard }.map(\.matchedText)
+        }
+        XCTAssertEqual(cards("Card: 6222 0212 3456 7890"), ["6222 0212 3456 7890"])
+        XCTAssertEqual(cards("Card: 6222-0212-3456-7890-123"), ["6222-0212-3456-7890-123"])
+        XCTAssertEqual(cards("Amex 3782 822463 10005"), ["3782 822463 10005"])
+        XCTAssertEqual(cards("Visa 4111111111111111 exp 12/29"), ["4111111111111111"])
+        XCTAssertEqual(cards("UnionPay 6212345678901234569"), ["6212345678901234569"])
+        // Long digit runs that fail the checksum (order numbers, timestamps) are left alone.
+        XCTAssertEqual(cards("Order 2026121512345678"), [])
+        XCTAssertEqual(cards("Order 4111111111111112"), [])
+    }
+
+    func testCaptureGeometryRetinaScalingAndClamping() {
+        // 1440×900 pt display captured at 2× (2880×1800 px).
+        let retina = CaptureGeometry(imageWidth: 2880, imageHeight: 1800, logicalSize: CGSize(width: 1440, height: 900))
+        XCTAssertEqual(retina.scaleX, 2)
+        XCTAssertEqual(retina.scaleY, 2)
+        XCTAssertEqual(retina.averageScale, 2)
+        XCTAssertEqual(retina.pixelRect(for: CGRect(x: 10.25, y: 20, width: 100, height: 50)),
+                       CGRect(x: 20.5, y: 40, width: 200, height: 100))
+        XCTAssertEqual(retina.clampedPixelRect(for: CGRect(x: 10.25, y: 20, width: 100, height: 50)),
+                       CGRect(x: 21, y: 40, width: 200, height: 100))
+
+        // Selection running past the right/bottom edge is cut at the image boundary.
+        XCTAssertEqual(retina.clampedPixelRect(for: CGRect(x: 1400, y: 880, width: 100, height: 100)),
+                       CGRect(x: 2800, y: 1760, width: 80, height: 40))
+        // Origin outside the image is pulled inside, size never below one pixel.
+        XCTAssertEqual(retina.clampedPixelRect(for: CGRect(x: 2000, y: -5, width: 0.1, height: 10)),
+                       CGRect(x: 2879, y: 0, width: 1, height: 20))
+
+        XCTAssertEqual(retina.clampedPixel(for: CGPoint(x: 720, y: 450)).x, 1440)
+        XCTAssertEqual(retina.clampedPixel(for: CGPoint(x: 720, y: 450)).y, 900)
+        XCTAssertEqual(retina.clampedPixel(for: CGPoint(x: 5000, y: -3)).x, 2879)
+        XCTAssertEqual(retina.clampedPixel(for: CGPoint(x: 5000, y: -3)).y, 0)
+
+        // Non-uniform scale (capture size differs from backing scale) and a zero-size guard.
+        let odd = CaptureGeometry(imageWidth: 3000, imageHeight: 1600, logicalSize: CGSize(width: 1500, height: 1000))
+        XCTAssertEqual(odd.scaleX, 2)
+        XCTAssertEqual(odd.scaleY, 1.6, accuracy: 0.0001)
+        XCTAssertEqual(odd.averageScale, 1.8, accuracy: 0.0001)
+        let degenerate = CaptureGeometry(imageWidth: 100, imageHeight: 100, logicalSize: .zero)
+        XCTAssertEqual(degenerate.scaleX, 100)
+    }
+
     // MARK: - Helpers
+
+    /// `ScreenshotHistoryStore.record` writes on a background queue; wait for its main-queue completion.
+    private func recordAndWait(
+        _ store: ScreenshotHistoryStore,
+        image: CGImage,
+        rawImage: CGImage? = nil,
+        annotations: [AnnotationItem] = [],
+        actionKind: HistoryActionKind,
+        sourceAppName: String? = nil,
+        savedFilePath: String? = nil
+    ) -> ScreenshotHistoryItem? {
+        let done = expectation(description: "history record completes")
+        var result: ScreenshotHistoryItem?
+        store.record(
+            image: image,
+            rawImage: rawImage,
+            annotations: annotations,
+            scaleFactor: 2.0,
+            actionKind: actionKind,
+            sourceAppName: sourceAppName,
+            savedFilePath: savedFilePath
+        ) { item in
+            result = item
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+        return result
+    }
 
     /// Generates a deterministic, non-repeating horizontal stripe texture shifted vertically by `scrollOffset`.
     private func makePatternImage(width: Int, height: Int, scrollOffset: Int) -> CGImage? {

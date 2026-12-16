@@ -43,6 +43,8 @@ enum SensitiveTextMatcher {
         let regex: NSRegularExpression
         /// Capture group index to redact (0 = entire match, 1 = value-only group).
         let groupIndex: Int
+        /// Extra check on the matched text; a match is dropped when it returns false.
+        var validator: ((String) -> Bool)? = nil
     }
 
     private static let rules: [Rule] = {
@@ -67,8 +69,10 @@ enum SensitiveTextMatcher {
             // Mainland China 18-digit Resident ID
             (.idCard, #"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"#, 0, []),
 
-            // Bank / Credit card numbers (16-19 digits grouped by space or hyphen)
-            (.bankCard, #"(?<!\d)(?:\d{4}[\s\-]){3}\d{4}(?!\d)"#, 0, []),
+            // Bank / credit card numbers grouped by spaces or hyphens: 4-4-4-4 with an optional
+            // 1-3 digit tail (16-19 digits), or the 4-6-5 Amex layout (15 digits).
+            (.bankCard, #"(?<!\d)\d{4}(?:[ \-]\d{4}){3}(?:[ \-]\d{1,3})?(?!\d)"#, 0, []),
+            (.bankCard, #"(?<!\d)\d{4}[ \-]\d{6}[ \-]\d{5}(?!\d)"#, 0, []),
 
             // Mainland China mobile phone numbers (+86 optional, with optional spaces/hyphens)
             (.phone, #"(?<!\d)(?:\+?86[\s\-]?)?1[3-9]\d[\s\-]?\d{4}[\s\-]?\d{4}(?!\d)"#, 0, []),
@@ -77,11 +81,33 @@ enum SensitiveTextMatcher {
             (.phone, #"(?<!\d)(?:\+\d{1,3}[\s.\-]?)?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}(?!\d)"#, 0, [])
         ]
 
-        return defs.compactMap { cat, pattern, group, opts in
+        var rules: [Rule] = defs.compactMap { cat, pattern, group, opts in
             guard let regex = try? NSRegularExpression(pattern: pattern, options: opts) else { return nil }
             return Rule(category: cat, regex: regex, groupIndex: group)
         }
+        // Ungrouped card numbers (15-19 contiguous digits). Long digit runs are common (order IDs,
+        // timestamps), so only those passing the Luhn checksum every card number carries are kept.
+        if let contiguousCard = try? NSRegularExpression(pattern: #"(?<!\d)\d{15,19}(?!\d)"#) {
+            rules.append(Rule(category: .bankCard, regex: contiguousCard, groupIndex: 0, validator: SensitiveTextMatcher.isLuhnValid))
+        }
+        return rules
     }()
+
+    /// Luhn (mod 10) checksum over the digits of `number`; non-digits are ignored.
+    static func isLuhnValid(_ number: String) -> Bool {
+        let digits = number.compactMap { $0.wholeNumberValue }
+        guard digits.count >= 12 else { return false }
+        var sum = 0
+        for (offset, digit) in digits.reversed().enumerated() {
+            if offset % 2 == 1 {
+                let doubled = digit * 2
+                sum += doubled > 9 ? doubled - 9 : doubled
+            } else {
+                sum += digit
+            }
+        }
+        return sum % 10 == 0
+    }
 
     /// Find all non-overlapping sensitive spans in a line of text.
     static func findMatches(in text: String) -> [SensitiveTextMatch] {
@@ -98,6 +124,7 @@ enum SensitiveTextMatcher {
                       let swiftRange = Range(r, in: text) else { continue }
                 let snippet = String(text[swiftRange])
                 guard !snippet.isEmpty else { continue }
+                if let validator = rule.validator, !validator(snippet) { continue }
                 rawMatches.append(SensitiveTextMatch(
                     category: rule.category,
                     range: swiftRange,

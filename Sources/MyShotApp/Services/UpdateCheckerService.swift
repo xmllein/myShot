@@ -52,6 +52,14 @@ struct AppSemanticVersion: Equatable, Comparable, CustomStringConvertible {
     }
 }
 
+enum AppVersion {
+    /// The bundle's marketing version. "0.0.0" only when running outside an app bundle
+    /// (e.g. `swift run`), so a missing Info.plist never pretends to be a real release.
+    static var current: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+    }
+}
+
 struct GitHubReleaseInfo: Equatable {
     let tagName: String
     let version: AppSemanticVersion
@@ -96,13 +104,16 @@ final class UpdateCheckerService: ObservableObject {
     @Published private(set) var lastCheckedAt: Date?
 
     private var activeTask: Task<Void, Never>?
+    private var autoCheckTimer: Timer?
+    /// How often a long-running instance re-evaluates whether the 24-hour automatic check is due.
+    private static let autoCheckPollInterval: TimeInterval = 60 * 60
 
     var currentVersionString: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.1"
+        AppVersion.current
     }
 
     var currentVersion: AppSemanticVersion {
-        AppSemanticVersion(raw: currentVersionString) ?? AppSemanticVersion(raw: "1.0.1")!
+        AppSemanticVersion(raw: currentVersionString) ?? AppSemanticVersion(raw: "0.0.0")!
     }
 
     init() {
@@ -112,6 +123,26 @@ final class UpdateCheckerService: ObservableObject {
         }
     }
 
+    /// Checks now and then hourly whether an automatic check is due, so a menu bar app that stays
+    /// running for days still checks once a day. `config` is read each time, so turning the
+    /// preference on or off takes effect without a relaunch. No request is made while it is off.
+    func startAutomaticChecks(
+        config: @escaping () -> AppConfigModel?,
+        onUpdateFound: @escaping (GitHubReleaseInfo) -> Void
+    ) {
+        let tick: () -> Void = { [weak self] in
+            guard let self, let current = config() else { return }
+            self.checkAutomaticallyIfEnabled(config: current, onUpdateFound: onUpdateFound)
+        }
+        tick()
+        autoCheckTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.autoCheckPollInterval, repeats: true) { _ in
+            tick()
+        }
+        timer.tolerance = 5 * 60
+        autoCheckTimer = timer
+    }
+
     /// Runs an automatic update check ONLY when the user explicitly opted in via `check_updates_automatically`.
     /// Never makes any network request by default.
     func checkAutomaticallyIfEnabled(
@@ -119,6 +150,8 @@ final class UpdateCheckerService: ObservableObject {
         onUpdateFound: ((GitHubReleaseInfo) -> Void)? = nil
     ) {
         guard config.check_updates_automatically else { return }
+        // Never cancel a check that is already running (e.g. one the user started manually).
+        guard status != .checking else { return }
         let now = Date()
         if let last = lastCheckedAt, now.timeIntervalSince(last) < Self.autoCheckIntervalSeconds {
             return
