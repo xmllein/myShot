@@ -1188,6 +1188,144 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(clamped.minY, visible.minY)
     }
 
+    func testCaptureToolbarGoesBelowAboveOrInsideTheSelection() {
+        let screenHeight: CGFloat = 900
+        let toolbar: CGFloat = 44
+        func y(_ sel: CGRect) -> CGFloat {
+            CaptureCanvasView.toolbarOriginY(selection: sel, toolbarHeight: toolbar, boundsHeight: screenHeight)
+        }
+        // Room below: just under the selection.
+        XCTAssertEqual(y(CGRect(x: 100, y: 100, width: 300, height: 200)), 308)
+        // No room below, room above: just over it.
+        XCTAssertEqual(y(CGRect(x: 100, y: 500, width: 300, height: 380)), 500 - 8 - toolbar)
+        // Full screen: inside the selection's bottom edge, not at the top of the screen.
+        XCTAssertEqual(y(CGRect(x: 0, y: 0, width: 1440, height: screenHeight)), screenHeight - 8 - toolbar)
+        // A thin strip at the top of the screen: below it, as before.
+        XCTAssertEqual(y(CGRect(x: 0, y: 0, width: 1440, height: 20)), 28)
+        // A short screen where the toolbar fits nowhere: kept on screen.
+        XCTAssertEqual(
+            CaptureCanvasView.toolbarOriginY(selection: CGRect(x: 0, y: 0, width: 400, height: 30), toolbarHeight: toolbar, boundsHeight: 50),
+            8
+        )
+    }
+
+    func testWelcomeWindowShowsOnlyOnFreshInstalls() throws {
+        // Fresh install: no config file, so defaults, and the welcome window is due.
+        XCTAssertFalse(AppConfigModel.defaultConfig().onboarding_completed)
+        // A config saved by an earlier version has no such key: that user is not new.
+        let legacy = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"save_dir": "/tmp"}"#.utf8))
+        XCTAssertTrue(legacy.onboarding_completed)
+        // Once saved, the value round-trips either way.
+        var fresh = AppConfigModel.defaultConfig()
+        fresh.onboarding_completed = false
+        let decoded = try JSONDecoder().decode(AppConfigModel.self, from: JSONEncoder().encode(fresh))
+        XCTAssertFalse(decoded.onboarding_completed)
+    }
+
+    func testSelectionHintShowsForFirstCapturesOnly() throws {
+        let suite = "myshot.tests.overlayHint.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // Far from any real time, so an earlier call elsewhere cannot fall within the debounce.
+        let start = Date().addingTimeInterval(10_000_000)
+        for session in 0..<OverlayHint.maxSessions {
+            let now = start.addingTimeInterval(Double(session) * 60)
+            XCTAssertTrue(OverlayHint.shouldShow(defaults: defaults, now: now))
+            // Another display's overlay in the same capture does not count again.
+            XCTAssertTrue(OverlayHint.shouldShow(defaults: defaults, now: now.addingTimeInterval(0.5)))
+        }
+        XCTAssertFalse(OverlayHint.shouldShow(defaults: defaults, now: start.addingTimeInterval(100_000)))
+    }
+
+    func testHistoryDatesAreRelativeAndShowTheYearOnlyWhenNeeded() throws {
+        let calendar = Calendar(identifier: .gregorian)
+        func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 10) throws -> Date {
+            try XCTUnwrap(calendar.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: 5)))
+        }
+        let now = try date(2026, 6, 15, 18)
+        XCTAssertTrue(HistoryDateText.string(for: try date(2026, 6, 15), isEnglish: true, now: now, calendar: calendar).hasPrefix("Today "))
+        XCTAssertTrue(HistoryDateText.string(for: try date(2026, 6, 14), isEnglish: true, now: now, calendar: calendar).hasPrefix("Yesterday "))
+        XCTAssertTrue(HistoryDateText.string(for: try date(2026, 6, 15), isEnglish: false, now: now, calendar: calendar).hasPrefix("今天 "))
+        let thisYear = HistoryDateText.string(for: try date(2026, 3, 2), isEnglish: true, now: now, calendar: calendar)
+        XCTAssertTrue(thisYear.contains("Mar"))
+        XCTAssertFalse(thisYear.contains("2026"))
+        XCTAssertTrue(HistoryDateText.string(for: try date(2024, 3, 2), isEnglish: true, now: now, calendar: calendar).contains("2024"))
+    }
+
+    func testHistoryShowsPlaceholderSourcesAsWords() {
+        func item(_ source: String) -> ScreenshotHistoryItem {
+            ScreenshotHistoryItem(
+                id: UUID(), createdAt: Date(), width: 10, height: 10, scaleFactor: 2,
+                sourceAppName: source, actionKind: .scroll, savedFilePath: nil,
+                imageFileName: "x.png", rawImageFileName: nil, annotations: [], note: ""
+            )
+        }
+        XCTAssertEqual(item("ScrollCapture").displaySourceName(isEnglish: true), "Scrolling")
+        XCTAssertEqual(item("Desktop").displaySourceName(isEnglish: true), "Desktop")
+        XCTAssertEqual(item("Safari").displaySourceName(isEnglish: true), "Safari")
+        // Searching for the word shown finds the entry.
+        XCTAssertTrue(item("ScrollCapture").matches(query: "scrolling", filter: .all))
+    }
+
+    func testOCREntriesAreFoundByTheirText() {
+        let entry = ScreenshotHistoryItem(
+            id: UUID(), createdAt: Date(), width: 10, height: 10, scaleFactor: 2,
+            sourceAppName: "Preview", actionKind: .ocr, savedFilePath: nil,
+            imageFileName: "x.png", rawImageFileName: nil, annotations: [], note: "Invoice 2026-0042 total"
+        )
+        XCTAssertTrue(entry.matches(query: "0042", filter: .all))
+        XCTAssertFalse(entry.matches(query: "0042", filter: .saved))
+    }
+
+    func testNewHotkeysStartUnsetAndCanBeCleared() throws {
+        let defaults = HotkeyConfigModel()
+        XCTAssertEqual(defaults[.scrollCapture], "")
+        XCTAssertEqual(defaults[.frameClipboard], "")
+        // Unset hotkeys are not duplicates of each other.
+        XCTAssertTrue(HotkeyManager.duplicateActions(in: defaults).isEmpty)
+        // A config from before these actions existed leaves them unset.
+        let legacy = try JSONDecoder().decode(HotkeyConfigModel.self, from: Data(#"{"capture_area": "Opt + Q"}"#.utf8))
+        XCTAssertEqual(legacy.scroll_capture, "")
+        XCTAssertEqual(legacy.capture_area, "Opt + Q")
+
+        var hotkeys = defaults
+        hotkeys[.scrollCapture] = "Ctrl + Opt + S"
+        hotkeys[.captureArea] = ""
+        let decoded = try JSONDecoder().decode(HotkeyConfigModel.self, from: JSONEncoder().encode(hotkeys))
+        XCTAssertEqual(decoded.scroll_capture, "Ctrl + Opt + S")
+        XCTAssertEqual(decoded.capture_area, "")
+        XCTAssertNotNil(HotkeyDisplay.menuKeyEquivalent(decoded.scroll_capture))
+        XCTAssertNil(HotkeyDisplay.menuKeyEquivalent(decoded.capture_area))
+    }
+
+    func testPreferencesReopenOnTheLastPage() {
+        let saved = UserDefaults.standard.string(forKey: "preferencesLastCategory")
+        defer { UserDefaults.standard.set(saved, forKey: "preferencesLastCategory") }
+        UserDefaults.standard.removeObject(forKey: "preferencesLastCategory")
+        XCTAssertEqual(PrefCategory.lastViewed, .quickStart)
+        PrefCategory.lastViewed = .pin
+        XCTAssertEqual(PrefCategory.lastViewed, .pin)
+        UserDefaults.standard.set("gone", forKey: "preferencesLastCategory")
+        XCTAssertEqual(PrefCategory.lastViewed, .quickStart)
+    }
+
+    func testOCRLanguagesTellVisionWhatToExpect() {
+        for language in OCRLanguage.allCases {
+            XCTAssertFalse(language.displayName.isEmpty)
+            XCTAssertEqual(language.visionLanguages.isEmpty, language == .automatic)
+        }
+        XCTAssertEqual(OCRLanguage.chineseEnglish.visionLanguages, ["zh-Hans", "zh-Hant", "en-US"])
+    }
+
+    func testCaptureThumbnailKeepsShapeWithinItsBox() {
+        // Wide capture: limited by width.
+        XCTAssertEqual(CaptureThumbnailGeometry.size(imageWidth: 2880, imageHeight: 1800), CGSize(width: 200, height: 125))
+        // Tall capture (scrolling): limited by height.
+        XCTAssertEqual(CaptureThumbnailGeometry.size(imageWidth: 1000, imageHeight: 10000), CGSize(width: 28, height: 130))
+        // A thin strip keeps a clickable height.
+        XCTAssertEqual(CaptureThumbnailGeometry.size(imageWidth: 2000, imageHeight: 10).height, CaptureThumbnailGeometry.minSide)
+    }
+
     func testAnnotationPaletteHasBlackAndNamesEveryColor() {
         XCTAssertEqual(FfiRgbaColor.annotationPalette.count, 10)
         XCTAssertTrue(FfiRgbaColor.annotationPalette.contains(.black))

@@ -136,6 +136,7 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
             editOnlyMode: true,
             onSelectionStarted: { _ in }
         ) { [weak self] result in
+            self?.dismissColorPanel()
             self?.window.orderOut(nil)
             switch result {
             case let .copy(payload): onFinish(.copy(restore(payload)))
@@ -153,11 +154,17 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        dismissColorPanel()
         window.orderOut(nil)
     }
 
     func windowWillClose(_ notification: Notification) {
+        dismissColorPanel()
         onClose()
+    }
+
+    private func dismissColorPanel() {
+        (window.contentView as? CaptureCanvasView)?.dismissColorPanel()
     }
 
     /// Largest canvas, in pixels, rendered for re-editing (about 160 MB of RGBA).

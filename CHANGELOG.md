@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Welcome window on first launch**: shows where myShot lives (the menu bar), walks through the Screen Recording permission with a button that reopens myShot once it is allowed (macOS applies it only to a new process), lists the main hotkeys, and offers *Open at login*. It also opens when a capture is started without the permission, instead of a message asking to relaunch by hand. Existing installs do not see it.
+- **Beautify bar in the capture overlay**: with *Beautify* on, pick the device frame and backdrop right under the toolbar. The choice is remembered for the next capture, as in Preferences.
+- **Custom annotation color**: a color-wheel button next to the palette opens the system color panel above the capture.
+- **Rounded rectangles**: a *Rounded* option for the rectangle tool, also when re-editing.
+- **Selection hint and loupe while resizing**: the first captures show one line of what can be done before a selection exists, and the loupe stays up while an edge or corner is dragged, for pixel-exact edges.
+- **Pins: select and step-number tools, the full palette, and more in the right-click menu**: select an annotation to move it or delete it (⌫), place numbered steps, use the editor's ten colors, and choose *Recognize Text*, *Open in Editor…*, or *Close All Pins*.
+- **Thumbnail after a recording**, with its first frame: click to play it, drag the file into another app, or show it in Finder.
+- **Recognized text in history**: text read with OCR from a capture keeps the image in history, with the text as its note, so a search finds it. History also gets a thumbnail size slider.
+- **Hotkeys for Scrolling Capture and Frame Clipboard Image**, set in *Preferences → Capture*. They start unset, and any hotkey can now be cleared with ⌫ while recording it.
+- **Recent Captures** in the menu bar menu: the last six history entries with thumbnails; click one to copy it, ⌥-click to pin it.
+- **OCR window**: choose the language to read (Chinese + English, English, Japanese, Korean, or automatic; remembered), show the image beside the text to check it, and *Copy and Close* (⌘↩).
+- **Floating thumbnail after copying or saving a capture** (including scrolling captures), in the bottom-right corner: drag it into another app, click it to edit the capture again, pin it, or show it in Finder (or save it, when it was only copied). It stays while the pointer is over it, is never part of a later capture, and follows *Show a confirmation when done*.
 - **Traditional Chinese (繁體中文)** interface language, chosen automatically for `zh-Hant`, `zh-TW`, `zh-HK`, and `zh-MO` systems, plus Traditional Chinese permission prompts and `README.zh-TW.md`.
 - **Privacy section** in *Preferences → General* summarizing what stays on the Mac, with buttons to manage history and open the data folder.
 - Recording bar now shows when the microphone, system audio, or camera is in use.
@@ -34,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI marks every compiler warning on its line and lists them in the job summary (`scripts/check-warnings.sh`); adding `.github/warning-budget` makes it fail when warnings go above that number.
 
 ### Changed
+- Preferences reopens on the page last looked at, and its footer shows whether Screen Recording is allowed (with a button to allow it) instead of the last status message; confirmations of what was done there show briefly.
+- History cards show dates as *Today 14:03*, *Yesterday*, or *Mar 2*, with the year only for earlier years, and placeholder sources (scrolling captures, the desktop) as words in the interface language.
+- The capture toolbar's cancel (×) button moved to the left end, away from Copy and Save; *Quick* is now *Presets*, and the mosaic panel no longer repeats the *Smart Redact* button.
+- The capture toolbar no longer covers a full-screen selection from the top of the screen (and under the menu bar or camera notch): when there is no room below or above the selection, it sits inside the selection's bottom edge.
+- Overlay messages use a neutral info icon instead of the auto-redact wand.
 - Shorter, consistent names across the menu bar, Preferences, status messages, history, OCR window, and automation. Recording settings moved to their own Preferences page, and capture modes are shown as an *Action | Hotkey | Options* table.
 - Menu items and hotkey hints follow the configured hotkeys instead of a hardcoded `⌥A`.
 - Permission prompts now say where captures, audio, and video go, and are localized in English, Simplified Chinese, and Traditional Chinese.
@@ -48,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Esc steps back one layer** in the capture overlay: it first deselects the selected annotation, then returns to the Select tool, and only then cancels the capture.
 
 ### Fixed
+- Pressing **S** or **W** (or their toolbar buttons) on a selection smaller than 20 × 20, or with several windows selected, now says why scrolling capture or recording cannot start instead of doing nothing.
+- If the capture image cannot be produced, the overlay stays open with a message and keeps the annotations, instead of closing as if cancelled.
 - **Fixed a possible crash in text recognition, auto-redaction, and QR code detection.** When Apple Vision failed on an image, myShot could resume the same task twice and quit. QR code detection runs on every selection, so any Vision error could end the capture.
 - *Merge Lines* in the OCR window joins Chinese and Japanese lines without inserting spaces, rejoins English words hyphenated across lines, and keeps your edits: edits made before merging come back with *Restore Lines*, and editing the merged text keeps it.
 - Scrolling capture no longer rebuilds the full-size image about seven times a second just for the preview, which used hundreds of MB on long pages; the preview is drawn from a small copy. When the image reaches its maximum length, the bar says so and Auto-Scroll stops, instead of scrolling on with nothing added.

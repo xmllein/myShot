@@ -14,6 +14,20 @@ final class OCRResultState: ObservableObject {
     @Published var isLoading: Bool
     @Published private(set) var mergeLines: Bool = false
     @Published var copiedToast: Bool = false
+    /// Changing it reads the image again in the new language.
+    @Published var language: OCRLanguage = OCRLanguage.lastUsed {
+        didSet {
+            guard language != oldValue else { return }
+            OCRLanguage.lastUsed = language
+            onLanguageChange?(language)
+        }
+    }
+    /// The source image beside the text, to check what was read.
+    @Published var showsSource: Bool = false {
+        didSet { if showsSource != oldValue { onShowsSourceChange?(showsSource) } }
+    }
+    var onLanguageChange: ((OCRLanguage) -> Void)?
+    var onShowsSourceChange: ((Bool) -> Void)?
 
     /// The text as it was when lines were merged, including edits made before merging.
     private var textBeforeMerge = ""
@@ -45,6 +59,7 @@ final class OCRResultState: ObservableObject {
 
 struct OCRResultView: View {
     @ObservedObject var state: OCRResultState
+    let sourceImage: NSImage
     let onClose: () -> Void
 
     var body: some View {
@@ -72,6 +87,21 @@ struct OCRResultView: View {
                         .foregroundStyle(.green)
                         .transition(.opacity)
                 }
+                Picker(L10n.t("语言", "Language"), selection: $state.language) {
+                    ForEach(OCRLanguage.allCases) { language in
+                        Text(language.displayName).tag(language)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .help(L10n.t("识别语言：换一个会重新识别", "Text language: changing it reads the image again"))
+                Toggle(isOn: $state.showsSource) {
+                    Image(systemName: "photo")
+                }
+                .toggleStyle(.button)
+                .help(L10n.t("在旁边显示原图，方便核对", "Show the image beside the text, to check it"))
+                .accessibilityLabel(L10n.t("显示原图", "Show Image"))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -79,34 +109,21 @@ struct OCRResultView: View {
 
             Divider()
 
-            if state.isLoading {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .controlSize(.regular)
-                    Text(L10n.t("正在本机识别…", "Recognizing on this Mac…"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+            if state.showsSource {
+                HSplitView {
+                    Image(nsImage: sourceImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .padding(10)
+                        .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(nsColor: .underPageBackgroundColor))
+                        .accessibilityLabel(L10n.t("原图", "Source image"))
+                    resultArea
+                        .frame(minWidth: 260)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.tertiary)
-                    Text(L10n.t("未识别到文字", "No Text Detected"))
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    Text(L10n.t("试试框选更清晰的文字", "Try selecting clearer text"))
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TextEditor(text: $state.text)
-                    .font(.system(size: 13.5))
-                    .scrollContentBackground(.hidden)
-                    .padding(14)
-                    .background(Color(nsColor: .textBackgroundColor))
+                resultArea
             }
 
             Divider()
@@ -135,12 +152,20 @@ struct OCRResultView: View {
                         withAnimation { state.copiedToast = false }
                     }
                 } label: {
-                    Label(L10n.t("复制全部", "Copy All"), systemImage: "doc.on.doc")
+                    Label(L10n.t("复制", "Copy"), systemImage: "doc.on.doc")
+                }
+                .disabled(state.isLoading || state.text.isEmpty)
+
+                Button {
+                    ClipboardService.copyText(state.text)
+                    onClose()
+                } label: {
+                    Text(L10n.t("复制并关闭", "Copy and Close"))
                 }
                 .buttonStyle(.borderedProminent)
                 // ⌘↩ rather than ↩: Return must insert a line break while editing the text.
                 .keyboardShortcut(.return, modifiers: .command)
-                .help(L10n.t("复制全部 (⌘↩)", "Copy All (⌘↩)"))
+                .help(L10n.t("复制全部文字并关闭 (⌘↩)", "Copy all the text and close (⌘↩)"))
                 .disabled(state.isLoading || state.text.isEmpty)
             }
             .padding(.horizontal, 16)
@@ -149,17 +174,55 @@ struct OCRResultView: View {
         }
         .frame(minWidth: 460, minHeight: 340)
     }
+
+    @ViewBuilder
+    private var resultArea: some View {
+        if state.isLoading {
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.regular)
+                Text(L10n.t("正在本机识别…", "Recognizing on this Mac…"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            VStack(spacing: 10) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.tertiary)
+                Text(L10n.t("未识别到文字", "No Text Detected"))
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                Text(L10n.t("试试框选更清晰的文字", "Try selecting clearer text"))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            TextEditor(text: $state.text)
+                .font(.system(size: 13.5))
+                .scrollContentBackground(.hidden)
+                .padding(14)
+                .background(Color(nsColor: .textBackgroundColor))
+        }
+    }
 }
 
 final class OCRResultWindowController: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let state: OCRResultState
     private let onClose: () -> Void
+    private let cgImage: CGImage
+    /// Counts recognitions, so a slower earlier one cannot overwrite the latest.
+    private var generation = 0
 
-    init(cgImage: CGImage, onClose: @escaping () -> Void) {
+    /// - Parameter onRecognized: called once with the recognized text (empty when none was found).
+    init(cgImage: CGImage, onRecognized: ((String) -> Void)? = nil, onClose: @escaping () -> Void) {
         let state = OCRResultState(isLoading: true)
         self.state = state
         self.onClose = onClose
+        self.cgImage = cgImage
 
         let screen = ScreenCaptureService.screenUnderCursor()
         let sf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
@@ -182,7 +245,8 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         // The title-bar close button and ⌘W end the session like the Close button does.
         win.delegate = self
 
-        let view = OCRResultView(state: state) { [weak win] in
+        let sourceImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        let view = OCRResultView(state: state, sourceImage: sourceImage) { [weak win] in
             win?.orderOut(nil)
             onClose()
         }
@@ -190,9 +254,29 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        Task { @MainActor in
-            let text = await OCRService.recognizeText(in: cgImage)
-            state.finish(with: text)
+        state.onLanguageChange = { [weak self] _ in self?.recognize(onRecognized: nil) }
+        state.onShowsSourceChange = { [weak win] shows in
+            // Room for the image beside the text, grown around the window's center.
+            guard shows, let win, win.frame.width < 780 else { return }
+            var frame = win.frame
+            frame.origin.x -= (780 - frame.width) * 0.5
+            frame.size.width = 780
+            win.setFrame(frame, display: true, animate: true)
+        }
+        recognize(onRecognized: onRecognized)
+    }
+
+    private func recognize(onRecognized: ((String) -> Void)?) {
+        generation += 1
+        let current = generation
+        let image = cgImage
+        let language = state.language
+        state.isLoading = true
+        Task { @MainActor [weak self] in
+            let text = await OCRService.recognizeText(in: image, language: language)
+            guard let self, self.generation == current else { return }
+            self.state.finish(with: text)
+            onRecognized?(text)
         }
     }
 

@@ -210,8 +210,10 @@ enum ImageExportEngine {
                 ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
                 ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * s))
                 if cornerRadius > 0.5 {
-                    let cr = CGFloat(cornerRadius) * s
-                    let path = CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+                    // CGPath traps when a corner is wider than half the rectangle.
+                    let box = rect.standardized
+                    let cr = max(0, min(CGFloat(cornerRadius) * s, min(box.width, box.height) * 0.5))
+                    let path = CGPath(roundedRect: box, cornerWidth: cr, cornerHeight: cr, transform: nil)
                     ctx.addPath(path)
                     ctx.strokePath()
                 } else {

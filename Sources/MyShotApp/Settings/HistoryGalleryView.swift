@@ -24,7 +24,9 @@ struct HistoryGalleryView: View {
     @State private var noteEditingID: UUID?
     @State private var noteDraft = ""
 
-    private static let gridMinimum: CGFloat = 220
+    /// Card width the grid aims for, set with the size slider in the footer (like Finder's icon size).
+    @AppStorage("historyCardWidth") private var cardWidth: Double = 220
+    private static let cardWidthRange: ClosedRange<Double> = 170...360
     private static let gridSpacing: CGFloat = 14
     private static let gridPadding: CGFloat = 18
     private static let undoWindowNanoseconds: UInt64 = 8_000_000_000
@@ -44,7 +46,7 @@ struct HistoryGalleryView: View {
     /// Columns the adaptive grid lays out at the current width, for ↑ / ↓.
     private var columnCount: Int {
         let available = gridWidth - Self.gridPadding * 2
-        return max(1, Int((available + Self.gridSpacing) / (Self.gridMinimum + Self.gridSpacing)))
+        return max(1, Int((available + Self.gridSpacing) / (CGFloat(cardWidth) + Self.gridSpacing)))
     }
 
     var body: some View {
@@ -140,7 +142,7 @@ struct HistoryGalleryView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: Self.gridMinimum, maximum: 280), spacing: Self.gridSpacing)],
+                            columns: [GridItem(.adaptive(minimum: CGFloat(cardWidth), maximum: CGFloat(cardWidth) * 1.27), spacing: Self.gridSpacing)],
                             spacing: Self.gridSpacing
                         ) {
                             ForEach(filtered) { item in
@@ -151,6 +153,7 @@ struct HistoryGalleryView: View {
                                         historyStore.loadThumbnail(for: item, completion: done)
                                     },
                                     imageURL: historyStore.imageURL(for: item),
+                                    thumbnailHeight: (CGFloat(cardWidth) * 0.6).rounded(),
                                     isSelected: selection.contains(item.id),
                                     isEnglish: isEnglish,
                                     onSelect: { select(item) },
@@ -242,6 +245,20 @@ struct HistoryGalleryView: View {
                 .lineLimit(1)
 
                 Spacer()
+
+                HStack(spacing: 6) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $cardWidth, in: Self.cardWidthRange)
+                        .controlSize(.mini)
+                        .frame(width: 90)
+                        .accessibilityLabel(L10n.t("缩略图大小", "Thumbnail size", isEnglish: isEnglish))
+                    Image(systemName: "photo")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .help(L10n.t("缩略图大小", "Thumbnail size", isEnglish: isEnglish))
 
                 Button(role: .destructive) {
                     showClearConfirm = true
@@ -470,6 +487,7 @@ private struct HistoryItemCard: View {
     let cachedThumbnail: NSImage?
     let loadThumbnail: (@escaping (NSImage?) -> Void) -> Void
     let imageURL: URL
+    let thumbnailHeight: CGFloat
     let isSelected: Bool
     let isEnglish: Bool
     let onSelect: () -> Void
@@ -491,11 +509,6 @@ private struct HistoryItemCard: View {
         return isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08)
     }
 
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm"
-        return f
-    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -503,7 +516,7 @@ private struct HistoryItemCard: View {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.black.opacity(0.08))
-                    .frame(height: 132)
+                    .frame(height: thumbnailHeight)
                     .overlay {
                         if let thumb = thumbnail {
                             Image(nsImage: thumb)
@@ -558,14 +571,15 @@ private struct HistoryItemCard: View {
                 Image(systemName: item.actionKind.symbol)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                Text(item.sourceAppName)
+                Text(item.displaySourceName(isEnglish: isEnglish))
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer()
-                Text(HistoryItemCard.timeFormatter.string(from: item.createdAt))
-                    .font(.system(size: 10.5, design: .monospaced))
+                Text(HistoryDateText.string(for: item.createdAt, isEnglish: isEnglish))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
+                    .help(HistoryDateText.fullString(for: item.createdAt, isEnglish: isEnglish))
             }
 
             if !item.note.isEmpty {
@@ -648,5 +662,38 @@ private struct HistoryItemCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// When a capture was taken, in the interface language: "Today 14:03", "Yesterday 09:12",
+/// "Dec 3 10:00", and the year once it is not the current one. Formatters are cached because
+/// every card asks while the history scrolls.
+enum HistoryDateText {
+    private static var formatters: [String: DateFormatter] = [:]
+
+    private static func formatter(template: String, isEnglish: Bool) -> DateFormatter {
+        let key = "\(template)|\(isEnglish)|\(L10n.isTraditionalChinese)"
+        if let cached = formatters[key] { return cached }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: isEnglish ? "en_US" : (L10n.isTraditionalChinese ? "zh_Hant" : "zh_Hans"))
+        f.setLocalizedDateFormatFromTemplate(template)
+        formatters[key] = f
+        return f
+    }
+
+    static func string(for date: Date, isEnglish: Bool, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let time = formatter(template: "jjmm", isEnglish: isEnglish).string(from: date)
+        if calendar.isDate(date, inSameDayAs: now) {
+            return L10n.t("今天 \(time)", "Today \(time)", isEnglish: isEnglish)
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            return L10n.t("昨天 \(time)", "Yesterday \(time)", isEnglish: isEnglish)
+        }
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        return formatter(template: sameYear ? "MMMdjjmm" : "yMMMd", isEnglish: isEnglish).string(from: date)
+    }
+
+    static func fullString(for date: Date, isEnglish: Bool) -> String {
+        formatter(template: "yMMMdjjmm", isEnglish: isEnglish).string(from: date)
     }
 }

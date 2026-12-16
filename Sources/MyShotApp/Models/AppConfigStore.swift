@@ -63,6 +63,9 @@ struct HotkeyConfigModel: Codable, Equatable {
     var capture_ocr: String = "Opt + O"
     var capture_record: String = "Opt + W"
     var open_history: String = "Opt + H"
+    /// Off by default (empty): every ⌥-letter taken globally is one the user can no longer type.
+    var scroll_capture: String = ""
+    var frame_clipboard: String = ""
 
     init() {}
 
@@ -76,6 +79,8 @@ struct HotkeyConfigModel: Codable, Equatable {
         capture_ocr = (try? c.decode(String.self, forKey: .capture_ocr)) ?? "Opt + O"
         capture_record = (try? c.decode(String.self, forKey: .capture_record)) ?? "Opt + W"
         open_history = (try? c.decode(String.self, forKey: .open_history)) ?? "Opt + H"
+        scroll_capture = (try? c.decode(String.self, forKey: .scroll_capture)) ?? ""
+        frame_clipboard = (try? c.decode(String.self, forKey: .frame_clipboard)) ?? ""
     }
 
     /// The spec configured for `action`.
@@ -90,6 +95,8 @@ struct HotkeyConfigModel: Codable, Equatable {
             case .captureOCR: return capture_ocr
             case .captureRecord: return capture_record
             case .openHistory: return open_history
+            case .scrollCapture: return scroll_capture
+            case .frameClipboard: return frame_clipboard
             }
         }
         set {
@@ -102,6 +109,8 @@ struct HotkeyConfigModel: Codable, Equatable {
             case .captureOCR: capture_ocr = newValue
             case .captureRecord: capture_record = newValue
             case .openHistory: open_history = newValue
+            case .scrollCapture: scroll_capture = newValue
+            case .frameClipboard: frame_clipboard = newValue
             }
         }
     }
@@ -118,6 +127,8 @@ extension HotkeyAction {
         case .captureOCR: return L10n.t("截图 OCR", "Capture Text (OCR)", isEnglish: isEnglish)
         case .captureRecord: return L10n.t("开始 / 停止录屏", "Start / Stop Recording", isEnglish: isEnglish)
         case .openHistory: return L10n.t("截图历史", "History", isEnglish: isEnglish)
+        case .scrollCapture: return L10n.t("长截图", "Scrolling Capture", isEnglish: isEnglish)
+        case .frameClipboard: return L10n.t("给剪贴板图片加壳", "Frame Clipboard Image", isEnglish: isEnglish)
         }
     }
 }
@@ -424,6 +435,8 @@ struct AppConfigModel: Codable, Equatable {
     var skipped_update_version: String? = nil
     var language: AppLanguage = .system
     var hotkeys: HotkeyConfigModel = HotkeyConfigModel()
+    /// The welcome window was closed. False only on a fresh install (see the decoder).
+    var onboarding_completed: Bool = false
 
     init(save_dir: String) {
         self.save_dir = save_dir
@@ -477,6 +490,9 @@ struct AppConfigModel: Codable, Equatable {
         skipped_update_version = (try? c.decodeIfPresent(String.self, forKey: .skipped_update_version)) ?? def.skipped_update_version
         language = (try? c.decode(AppLanguage.self, forKey: .language)) ?? def.language
         hotkeys = (try? c.decode(HotkeyConfigModel.self, forKey: .hotkeys)) ?? def.hotkeys
+        // A saved config without this key comes from a version before the welcome window: that
+        // user already knows myShot, so it is not shown to them. A fresh install has no file at all.
+        onboarding_completed = (try? c.decode(Bool.self, forKey: .onboarding_completed)) ?? true
     }
 
     static func defaultConfig() -> AppConfigModel {
@@ -670,7 +686,10 @@ final class AppConfigStore: ObservableObject {
 
     func resetDefaults() {
         isLoading = true
-        config = AppConfigModel.defaultConfig()
+        var defaults = AppConfigModel.defaultConfig()
+        // Restoring settings is not a reason to show the welcome window again.
+        defaults.onboarding_completed = config.onboarding_completed
+        config = defaults
         L10n.sync(language: config.language)
         isLoading = false
         scheduleSave()

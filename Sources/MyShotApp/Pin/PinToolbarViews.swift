@@ -126,16 +126,19 @@ struct PinAccessoryBarView: View {
     let onDoneAnnotating: () -> Void
 
     private let pinTools: [(AnnotationToolKind, String, String)] = [
+        (.select, "cursorarrow", L10n.t("选择：拖动移动，Delete 删除", "Select: drag to move, Delete removes")),
         (.rect, "square", L10n.t("矩形", "Rectangle")),
         (.ellipse, "circle", L10n.t("椭圆", "Ellipse")),
         (.arrow, "arrow.up.right", L10n.t("箭头", "Arrow")),
         (.freehand, "pencil.tip", L10n.t("画笔", "Pen")),
         (.mosaic, "checkerboard.rectangle", L10n.t("马赛克", "Mosaic")),
         (.highlight, "highlighter", L10n.t("高亮", "Highlight")),
-        (.text, "textformat", L10n.t("文字", "Text"))
+        (.text, "textformat", L10n.t("文字", "Text")),
+        (.counter, "1.circle", L10n.t("序号", "Step Number"))
     ]
 
-    private let colors: [FfiRgbaColor] = [.red, .orange, .yellow, .green, .cyan, .blue, .black, .white]
+    /// The same colors as the capture editor's palette.
+    private let colors: [FfiRgbaColor] = FfiRgbaColor.annotationPalette
 
     var body: some View {
         VStack(spacing: 5) {
