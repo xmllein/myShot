@@ -377,7 +377,7 @@ struct OverlayToolbarView: View {
                     isSelected: false,
                     activeColor: Color.accentColor,
                     disabled: false,
-                    help: L10n.t("离线 OCR 识别文字 (O)", "Offline OCR (O)"),
+                    help: L10n.t("识别文字 (O)", "Recognize Text (O)"),
                     action: onOCR
                 )
                 ToolbarIconButton(
@@ -385,7 +385,7 @@ struct OverlayToolbarView: View {
                     isSelected: state.isSmartRedacting,
                     activeColor: Color.cyan,
                     disabled: state.isSmartRedacting,
-                    help: L10n.t("本地智能打码：自动模糊邮箱/手机号/Token (I)", "Smart Auto-Redact: Blur Emails, Phones & Tokens (I)"),
+                    help: L10n.t("自动打码邮箱、手机号和 Token (I)", "Auto-Redact Emails, Phones & Tokens (I)"),
                     action: onSmartRedact
                 )
                 ToolbarIconButton(

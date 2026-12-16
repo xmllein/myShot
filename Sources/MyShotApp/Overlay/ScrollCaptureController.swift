@@ -36,7 +36,7 @@ struct ScrollControlBarView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.raised.fill")
                         .foregroundStyle(.orange)
-                    Text(L10n.t("自动滚轮需要「辅助功能」权限（手动双指/滚轮滚动无需此权限）", "Auto-Scroll requires Accessibility permission (manual scrolling works without it)"))
+                    Text(L10n.t("自动滚动需要辅助功能权限，手动滚动不需要", "Auto-Scroll needs Accessibility permission; manual scrolling doesn’t"))
                         .font(.system(size: 11))
                     Button(L10n.t("前往授权", "Grant Access"), action: onOpenAccessibility)
                         .controlSize(.mini)
@@ -54,7 +54,7 @@ struct ScrollControlBarView: View {
                     Text(L10n.t("长截图", "Scroll"))
                         .font(.system(size: 12, weight: .semibold))
                     Text(state.frameCount <= 1
-                         ? L10n.t("请向下滚动页面或点自动滚轮", "Scroll down or click Auto-Scroll")
+                         ? L10n.t("向下滚动页面，或点击自动滚动", "Scroll down, or click Auto-Scroll")
                          : L10n.t("\(state.widthPx)×\(state.heightPx) • \(state.frameCount)帧", "\(state.widthPx)×\(state.heightPx) • \(state.frameCount) frames"))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -64,13 +64,13 @@ struct ScrollControlBarView: View {
 
                 Button(action: onToggleAutoScroll) {
                     Label(
-                        state.isAutoScrolling ? L10n.t("停止滚轮", "Stop Scroll") : L10n.t("自动滚轮", "Auto-Scroll"),
+                        state.isAutoScrolling ? L10n.t("停止滚动", "Stop Scroll") : L10n.t("自动滚动", "Auto-Scroll"),
                         systemImage: state.isAutoScrolling ? "pause.fill" : "play.fill"
                     )
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .controlSize(.small)
-                .help(L10n.t("自动向下滚动当前选区（也可直接手动滑动触控板/滚轮）", "Auto-scroll the selected region (or scroll manually)"))
+                .help(L10n.t("自动向下滚动（也可手动滚动）", "Auto-scroll down (or scroll manually)"))
 
                 Divider().frame(height: 16)
 
@@ -79,7 +79,7 @@ struct ScrollControlBarView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("文字识别 OCR (O)", "Offline OCR (O)"))
+                .help(L10n.t("识别文字 (O)", "Recognize Text (O)"))
 
                 Button(action: onPin) {
                     Image(systemName: "pin")

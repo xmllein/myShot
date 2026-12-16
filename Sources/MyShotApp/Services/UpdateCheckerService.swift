@@ -334,7 +334,7 @@ final class UpdateCheckerService: ObservableObject {
                 throw NSError(
                     domain: "io.myshot.updateChecker",
                     code: http.statusCode,
-                    userInfo: [NSLocalizedDescriptionKey: L10n.t("GitHub API 请求频率受限（HTTP \(http.statusCode)），请稍后重试或前往 Releases 页面查看", "GitHub API rate limit exceeded (HTTP \(http.statusCode)). Please retry later or open GitHub Releases.")]
+                    userInfo: [NSLocalizedDescriptionKey: L10n.t("请求过于频繁（HTTP \(http.statusCode)），请稍后再试", "Too many requests (HTTP \(http.statusCode)). Try again later.")]
                 )
             }
         }

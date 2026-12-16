@@ -141,7 +141,7 @@ struct RecordControlBarView: View {
                         .disabled(state.format == .gif)
                         .help(state.format == .gif
                               ? L10n.t("GIF 格式不含音频", "GIF does not include audio")
-                              : L10n.t("录制麦克风：\(state.activeMicDisplayName)（与系统内音双轨混音）", "Capture microphone: \(state.activeMicDisplayName)"))
+                              : L10n.t("录制麦克风：\(state.activeMicDisplayName)", "Record microphone: \(state.activeMicDisplayName)"))
 
                         if state.format != .gif {
                             Menu {
@@ -179,7 +179,7 @@ struct RecordControlBarView: View {
                             .menuStyle(.borderlessButton)
                             .menuIndicator(.hidden)
                             .fixedSize()
-                            .help(L10n.t("选择麦克风设备（支持蓝牙耳机 / USB 麦 / 内置麦）", "Select microphone input device"))
+                            .help(L10n.t("选择麦克风", "Choose microphone"))
                         }
                     }
 
@@ -192,7 +192,7 @@ struct RecordControlBarView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("摄像头画中画（可拖拽/滚轮缩放/双击切换形状）", "Camera PiP (drag to move, scroll to resize, double-click for shape)"))
+                    .help(L10n.t("摄像头画中画：拖动移动，滚轮缩放，双击换形状", "Camera PiP: drag to move, scroll to resize, double-click to change shape"))
 
                     Button {
                         state.showInputHighlights.toggle()

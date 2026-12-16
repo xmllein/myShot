@@ -782,6 +782,19 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(cards("Order 4111111111111112"), [])
     }
 
+    func testHotkeyDisplayFormatsConfiguredHotkeys() {
+        XCTAssertEqual(HotkeyDisplay.symbols("Opt + A"), "⌥A")
+        XCTAssertEqual(HotkeyDisplay.symbols("cmd+shift+4"), "⇧⌘4")
+        XCTAssertEqual(HotkeyDisplay.symbols("Ctrl + Opt + z"), "⌃⌥Z")
+        XCTAssertEqual(HotkeyDisplay.symbols("Opt + F12"), "Opt + F12")
+
+        let menu = HotkeyDisplay.menuKeyEquivalent("Opt + L")
+        XCTAssertEqual(menu?.key, "l")
+        XCTAssertEqual(menu?.modifiers, NSEvent.ModifierFlags.option)
+        XCTAssertEqual(HotkeyDisplay.menuKeyEquivalent("cmd + shift + s")?.modifiers, NSEvent.ModifierFlags([.command, .shift]))
+        XCTAssertNil(HotkeyDisplay.menuKeyEquivalent("Opt + "))
+    }
+
     func testCaptureGeometryRetinaScalingAndClamping() {
         // 1440×900 pt display captured at 2× (2880×1800 px).
         let retina = CaptureGeometry(imageWidth: 2880, imageHeight: 1800, logicalSize: CGSize(width: 1440, height: 900))

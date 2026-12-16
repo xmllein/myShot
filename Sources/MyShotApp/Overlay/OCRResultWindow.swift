@@ -49,11 +49,11 @@ struct OCRResultView: View {
                     .frame(width: 28, height: 28)
                     .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.t("离线 OCR 文字识别", "Offline OCR Text Recognition"))
+                    Text(L10n.t("识别结果", "Recognized Text"))
                         .font(.system(size: 14, weight: .semibold))
                     Text(state.isLoading
-                         ? L10n.t("正在调用 Apple Vision 本地识别…", "Running on-device Apple Vision OCR…")
-                         : L10n.t("共 \(state.text.count) 个字符 • 支持直接编辑校对", "\(state.text.count) characters • Editable before copying"))
+                         ? L10n.t("正在识别…", "Recognizing…")
+                         : L10n.t("\(state.text.count) 个字符，可直接修改", "\(state.text.count) characters, editable"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -75,7 +75,7 @@ struct OCRResultView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                         .controlSize(.regular)
-                    Text(L10n.t("正在离线提取文字…", "Extracting text locally…"))
+                    Text(L10n.t("正在识别…", "Recognizing…"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -88,7 +88,7 @@ struct OCRResultView: View {
                     Text(L10n.t("未识别到文字", "No Text Detected"))
                         .font(.headline)
                         .foregroundStyle(.secondary)
-                    Text(L10n.t("请尝试框选对比度更高、字体更清晰的文字区域", "Try selecting a sharper, higher-contrast region of text"))
+                    Text(L10n.t("试试框选更清晰的文字", "Try selecting clearer text"))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }

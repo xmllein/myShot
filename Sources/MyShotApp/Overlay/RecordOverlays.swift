@@ -162,12 +162,12 @@ final class RecordCameraPiPController {
             let granted = await AVCaptureDevice.requestAccess(for: .video)
             if !granted {
                 throw NSError(domain: "myShot", code: 20, userInfo: [
-                    NSLocalizedDescriptionKey: L10n.t("未授予摄像头权限，请在系统设置中允许 myShot 访问摄像头", "Camera permission denied — enable it in System Settings")
+                    NSLocalizedDescriptionKey: L10n.t("需要摄像头权限，请在系统设置中允许", "Camera permission needed — allow it in System Settings")
                 ])
             }
         } else if status == .denied || status == .restricted {
             throw NSError(domain: "myShot", code: 21, userInfo: [
-                NSLocalizedDescriptionKey: L10n.t("摄像头权限被拒绝，请在系统设置 > 隐私与安全性 > 摄像头中授权", "Camera access denied in System Settings > Privacy & Security > Camera")
+                NSLocalizedDescriptionKey: L10n.t("摄像头权限被拒绝，请在系统设置 > 隐私与安全性 > 摄像头中允许", "Camera access denied — allow it in System Settings > Privacy & Security > Camera")
             ])
         }
 
