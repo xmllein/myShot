@@ -2137,6 +2137,8 @@ private struct HotkeyRecorderField: View {
 
     @State private var isRecording = false
     @State private var monitor: Any?
+    /// The Settings window, whose keys are read while recording. Every other window keeps its keys.
+    @State private var recordingWindow: NSWindow?
 
     private var isUnset: Bool { spec.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -2164,13 +2166,26 @@ private struct HotkeyRecorderField: View {
             }
         }
         .onDisappear { stopRecording() }
+        // Settings hidden (e.g. by Try), another window brought forward, or another app in front:
+        // stop, so the hotkeys come back and no other window's keys are taken as a new hotkey.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if isRecording, (note.object as? NSWindow) === recordingWindow { stopRecording() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            stopRecording()
+        }
     }
 
     private func startRecording() {
         guard monitor == nil else { return }
         isRecording = true
+        recordingWindow = NSApp.keyWindow
         onRecordingChange(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window === recordingWindow else {
+                stopRecording()
+                return event
+            }
             if event.keyCode == 53 { // Esc
                 stopRecording()
                 return nil
@@ -2202,6 +2217,7 @@ private struct HotkeyRecorderField: View {
             NSEvent.removeMonitor(monitor)
         }
         monitor = nil
+        recordingWindow = nil
         if isRecording {
             isRecording = false
             onRecordingChange(false)

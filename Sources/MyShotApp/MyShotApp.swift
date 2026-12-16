@@ -1221,6 +1221,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
 
                 self.activeOverlays = controllers
+                if controllers.count > 1 {
+                    for controller in controllers {
+                        controller.selectionElsewhere = { [weak self, weak controller] in
+                            self?.activeOverlays.first { $0 !== controller && $0.hasSelection }
+                        }
+                    }
+                }
                 for controller in controllers {
                     controller.show(makeKey: controller.displayID == preferredKeyID)
                 }

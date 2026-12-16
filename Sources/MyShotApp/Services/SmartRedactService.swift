@@ -55,16 +55,20 @@ enum SensitiveTextMatcher {
             // Known API tokens & JWTs
             (.token, #"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"#, 0, []),
             (.token, #"(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"#, 0, []),
-            (.token, #"sk-(?:proj-|ant-|or-v1-)?[A-Za-z0-9_\-]{16,}"#, 0, []),
-            (.token, #"gh[pousr]_[A-Za-z0-9_]{20,}"#, 0, []),
+            // Prefixes such as sk- only count at the start of a word, so "risk-assessment-report"
+            // is left alone.
+            (.token, #"(?<![A-Za-z0-9_\-])sk-(?:proj-|ant-|or-v1-)?[A-Za-z0-9_\-]{16,}"#, 0, []),
+            (.token, #"(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9_]{20,}"#, 0, []),
             (.token, #"github_pat_[A-Za-z0-9_]{20,}"#, 0, []),
             (.token, #"xox[baprs]-[A-Za-z0-9\-]{10,}"#, 0, []),
-            (.token, #"AKIA[0-9A-Z]{16}"#, 0, []),
-            (.token, #"AIza[0-9A-Za-z_\-]{35}"#, 0, []),
+            (.token, #"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}"#, 0, []),
+            (.token, #"(?<![A-Za-z0-9_\-])AIza[0-9A-Za-z_\-]{35}"#, 0, []),
             (.token, #"Bearer\s+([A-Za-z0-9._~+/=\-]{16,})"#, 1, [.caseInsensitive]),
 
-            // Generic secret key-value assignments (redacts only the secret value)
-            (.credential, #"(?:api[_\-]?key|access[_\-]?token|secret[_\-]?key|client[_\-]?secret|auth[_\-]?token|password|passwd|private[_\-]?key)\s*[:=]\s*["']?([A-Za-z0-9._~+/=\-]{8,})["']?"#, 1, [.caseInsensitive]),
+            // Generic secret key-value assignments (redacts only the secret value). The value may
+            // hold symbols ("P@ssw0rd!"); Chinese labels and the full-width colon are what text
+            // recognition reads from Chinese screens.
+            (.credential, #"(?:api[_\-]?key|access[_\-]?token|secret[_\-]?key|client[_\-]?secret|auth[_\-]?token|password|passwd|private[_\-]?key|密码|口令|密钥)\s*[:=：]\s*["']?([^\s"'，,；;]{6,})"#, 1, [.caseInsensitive]),
 
             // Mainland China 18-digit Resident ID
             (.idCard, #"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"#, 0, []),

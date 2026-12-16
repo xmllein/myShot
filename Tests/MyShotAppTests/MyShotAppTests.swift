@@ -1003,6 +1003,23 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(matches.contains(where: { $0.matchedText == "mySuperSecretValue9988" }))
     }
 
+    func testSensitiveTextMatcherKeepsWordsAndReadsPasswordsWithSymbols() {
+        // "sk-" inside a word is not a key.
+        XCTAssertTrue(SensitiveTextMatcher.findMatches(in: "risk-assessment-report-final").isEmpty)
+        XCTAssertTrue(SensitiveTextMatcher.findMatches(in: "my-task-runner-config-file").isEmpty)
+        XCTAssertEqual(
+            SensitiveTextMatcher.findMatches(in: "key=sk-AbCdEfGhIjKlMnOpQrSt").map(\.matchedText),
+            ["sk-AbCdEfGhIjKlMnOpQrSt"]
+        )
+        func secrets(_ text: String) -> [String] {
+            SensitiveTextMatcher.findMatches(in: text).filter { $0.category == .credential }.map(\.matchedText)
+        }
+        XCTAssertEqual(secrets("password: P@ssw0rd!"), ["P@ssw0rd!"])
+        XCTAssertEqual(secrets("密码：Abc123456"), ["Abc123456"])
+        XCTAssertEqual(secrets("PASSWORD = \"hunter22\", next"), ["hunter22"])
+        XCTAssertEqual(secrets("password: abc"), [])
+    }
+
     func testBarcodeServiceDetectsGeneratedQRCode() async throws {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else {
             return XCTFail("CIQRCodeGenerator unavailable")

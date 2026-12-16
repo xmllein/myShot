@@ -132,6 +132,17 @@ final class CaptureOverlayController {
 
     /// Whether the user has selected an area or windows on this display.
     var hasSelection: Bool { canvasView.hasSelection }
+    var hasAnnotations: Bool { canvasView.hasAnnotations }
+
+    /// The overlay on another display that holds a selection, if any; set by the app.
+    var selectionElsewhere: () -> CaptureOverlayController? {
+        get { canvasView.selectionElsewhere }
+        set { canvasView.selectionElsewhere = newValue }
+    }
+
+    func showAnnotationsKeepSelectionWarning() {
+        canvasView.showAnnotationsKeepSelectionWarning()
+    }
 
     func close() {
         canvasView.dismissColorPanel()
@@ -282,6 +293,21 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var selection: CGRect?
     private var selectedWindows: [DetectedWindow] = []
     var hasSelection: Bool { selection != nil || !selectedWindows.isEmpty }
+    var hasAnnotations: Bool { !annotations.isEmpty }
+    /// Set by the app when several displays are captured: the overlay on another display that
+    /// holds a selection, if any.
+    var selectionElsewhere: () -> CaptureOverlayController? = { nil }
+
+    func showAnnotationsKeepSelectionWarning() {
+        showOverlayToast(Self.annotationsKeepSelectionMessage, kind: .warning)
+    }
+
+    private static var annotationsKeepSelectionMessage: String {
+        L10n.t(
+            "已有标注，不会重新框选。撤销全部标注后可重新框选",
+            "Annotations keep this selection. Undo them all to select again"
+        )
+    }
     private var hoveredWindow: DetectedWindow?
     private var pointerPos: CGPoint?
     private var hoveredResizeHandlePoint: CGPoint?
@@ -715,6 +741,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         toolbarState.remember(config: config)
         barcodeTask?.cancel()
         smartRedactTask?.cancel()
+        // The cancelled task returns without clearing this; the overlay stays open when Save As
+        // is cancelled or the image cannot be made, and Auto-Redact must still work then.
+        toolbarState.isSmartRedacting = false
         commitActiveTextField()
         let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
         let avgScale = Float(geometry.averageScale)
@@ -903,6 +932,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func pushUndoSnapshot(_ snapshot: [AnnotationItem]? = nil) {
+        endUndoGrouping()
         undoSnapshots.append(snapshot ?? annotations)
         if undoSnapshots.count > 60 {
             undoSnapshots.removeFirst()
@@ -922,8 +952,18 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         nextCounter = maxNum + 1
     }
 
+    /// Style changes to one annotation, and arrow-key nudges in quick succession, share one undo
+    /// step. Any other step, undo, or redo ends that group, so the next change gets its own.
+    private func endUndoGrouping() {
+        hasPushedStyleUndoForSelection = false
+        lastNudgeUndoTime = 0
+    }
+
     private func performUndo() {
+        // An inline text field holds the index of the annotation it edits, which undo may move.
+        if activeTextField != nil { cancelActiveTextField() }
         guard let previous = undoSnapshots.popLast() else { return }
+        endUndoGrouping()
         redoSnapshots.append(annotations)
         annotations = previous
         if let idx = selectedAnnotationIndex, idx >= annotations.count {
@@ -936,7 +976,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func performRedo() {
+        if activeTextField != nil { cancelActiveTextField() }
         guard let next = redoSnapshots.popLast() else { return }
+        endUndoGrouping()
         undoSnapshots.append(annotations)
         annotations = next
         if let idx = selectedAnnotationIndex, idx >= annotations.count {
@@ -1034,6 +1076,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func deleteSelectedAnnotation() {
+        // The toolbar's Delete can be clicked while a text annotation is being edited: drop the
+        // edit first, or committing it later would land on the annotation that took its index.
+        if activeTextField != nil { cancelActiveTextField() }
         guard let idx = selectedAnnotationIndex, annotations.indices.contains(idx) else { return }
         pushUndoSnapshot()
         annotations.remove(at: idx)
@@ -1263,7 +1308,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
         // Space -> Save
-        if keyCode == 49 && selection != nil {
+        if keyCode == 49 && (selection != nil || !selectedWindows.isEmpty) {
             finishWithAction(.save)
             return
         }
@@ -1286,6 +1331,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         if (123...126).contains(keyCode), nudgeWithArrowKey(keyCode, mods: mods) {
             return
         }
+
+        // Other ⌘ combinations (⌘A, ⌘V, ⌘H…) are not tool or color keys.
+        if mods.contains(.command) { return }
 
         if selection != nil || !selectedWindows.isEmpty {
             switch chars {
@@ -1419,8 +1467,16 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     // MARK: - Mouse Events
 
     override func mouseEntered(with event: NSEvent) {
+        // Another display holds the selection: keys stay with it, so a tool key pressed with the
+        // pointer here is not read as a color pick that ends the capture.
+        if !hasSelection, selectionElsewhere() != nil { return }
         window?.makeKey()
-        window?.makeFirstResponder(self)
+        // Text being typed keeps the keyboard when the pointer leaves and comes back.
+        if let field = activeTextField {
+            window?.makeFirstResponder(field)
+        } else {
+            window?.makeFirstResponder(self)
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -1442,6 +1498,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        // A click here would start a new selection and clear the one on the other display; keep
+        // its annotations, as a click outside the selection does on the same display.
+        if !hasSelection, let other = selectionElsewhere(), other.hasAnnotations {
+            other.showAnnotationsKeepSelectionWarning()
+            return
+        }
         window?.makeKey()
         window?.makeFirstResponder(self)
         if showsShortcutSheet {
@@ -1623,10 +1685,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 // and a stray click just outside the selection while drawing is easy to make.
                 selectedAnnotationIndex = nil
                 dragMode = .none
-                showOverlayToast(L10n.t(
-                    "已有标注，不会重新框选。撤销全部标注后可重新框选",
-                    "Annotations keep this selection. Undo them all to select again"
-                ), kind: .warning)
+                showOverlayToast(Self.annotationsKeepSelectionMessage, kind: .warning)
             } else {
                 onSelectionStarted(capture.displayID)
                 dragMode = .creatingSelection

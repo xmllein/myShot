@@ -227,7 +227,7 @@ enum ImageExportEngine {
                     // CGPath traps when a corner is wider than half the rectangle.
                     let box = rect.standardized
                     let cr = max(0, min(CGFloat(cornerRadius) * s, min(box.width, box.height) * 0.5))
-                    let path = CGPath(roundedRect: box, cornerWidth: cr, cornerHeight: cr, transform: nil)
+                    let path = clampedRoundedPath(box, radius: cr)
                     ctx.addPath(path)
                     ctx.strokePath()
                 } else {
@@ -365,7 +365,7 @@ enum ImageExportEngine {
             ) {
                 let targetRect = CGRect(x: padX, y: padBottom, width: w, height: h)
                 let clipPath = radius > 0.5
-                    ? CGPath(roundedRect: targetRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                    ? clampedRoundedPath(targetRect, radius: radius)
                     : CGPath(rect: targetRect, transform: nil)
 
                 if shadowEnabled {
@@ -440,7 +440,7 @@ enum ImageExportEngine {
             let localY = CGFloat(outH) - ((r.maxY - unionRect.minY) + CGFloat(shadowPad))
             let dst = CGRect(x: localX, y: localY, width: r.width, height: r.height)
             let cr = min(radius, min(dst.width, dst.height) * 0.5)
-            let path = CGPath(roundedRect: dst, cornerWidth: cr, cornerHeight: cr, transform: nil)
+            let path = clampedRoundedPath(dst, radius: cr)
 
             if config.add_shadow {
                 ctx.saveGState()
@@ -566,7 +566,7 @@ enum ImageExportEngine {
 
         switch frameStyle {
         case .none:
-            let cardPath = CGPath(roundedRect: lidRect, cornerWidth: outerRadius, cornerHeight: outerRadius, transform: nil)
+            let cardPath = clampedRoundedPath(lidRect, radius: outerRadius)
             drawAmbientShadow(ctx: ctx, path: cardPath, scale: unit, alpha: 0.44)
             ctx.saveGState()
             ctx.addPath(cardPath)
@@ -579,7 +579,7 @@ enum ImageExportEngine {
             ctx.strokePath()
 
         case .macWindow:
-            let cardPath = CGPath(roundedRect: lidRect, cornerWidth: outerRadius, cornerHeight: outerRadius, transform: nil)
+            let cardPath = clampedRoundedPath(lidRect, radius: outerRadius)
             drawAmbientShadow(ctx: ctx, path: cardPath, scale: unit, alpha: 0.45)
             ctx.saveGState()
             ctx.addPath(cardPath)
@@ -635,7 +635,7 @@ enum ImageExportEngine {
             ctx.setFillColor(NSColor(white: 0.14, alpha: 1.0).cgColor)
             for fx in [baseRect.minX + footInset, baseRect.maxX - footInset - footW] {
                 let footRect = CGRect(x: fx, y: pad, width: footW, height: footH + 2 * unit)
-                let fp = CGPath(roundedRect: footRect, cornerWidth: footH * 0.45, cornerHeight: footH * 0.45, transform: nil)
+                let fp = clampedRoundedPath(footRect, radius: footH * 0.45)
                 ctx.addPath(fp)
                 ctx.fillPath()
             }
@@ -649,7 +649,7 @@ enum ImageExportEngine {
 
             // Draw screenshot inside inner screen rect
             let innerR = max(3.0 * unit, (hasNotch ? 6.0 : 3.0) * unit)
-            let innerPath = CGPath(roundedRect: screenRect, cornerWidth: innerR, cornerHeight: innerR, transform: nil)
+            let innerPath = clampedRoundedPath(screenRect, radius: innerR)
             ctx.saveGState()
             ctx.addPath(innerPath)
             ctx.clip()
@@ -745,7 +745,7 @@ enum ImageExportEngine {
 
             let standPath = CGMutablePath()
             standPath.addRect(neckRect)
-            standPath.addRoundedRect(in: footRect, cornerWidth: footH * 0.45, cornerHeight: footH * 0.45)
+            standPath.addPath(clampedRoundedPath(footRect, radius: footH * 0.45))
             drawAmbientShadow(ctx: ctx, path: standPath, scale: unit, alpha: 0.30)
 
             // Pastel blue iMac aluminum stand
@@ -761,14 +761,14 @@ enum ImageExportEngine {
                 ctx.drawLinearGradient(g, start: CGPoint(x: neckRect.minX, y: neckRect.maxY), end: CGPoint(x: neckRect.minX, y: neckRect.minY), options: [])
             }
             ctx.restoreGState()
-            let footPath = CGPath(roundedRect: footRect, cornerWidth: footH * 0.45, cornerHeight: footH * 0.45, transform: nil)
+            let footPath = clampedRoundedPath(footRect, radius: footH * 0.45)
             ctx.setFillColor(NSColor(srgbRed: 0.72, green: 0.83, blue: 0.91, alpha: 1).cgColor)
             ctx.addPath(footPath)
             ctx.fillPath()
 
             // iMac display chassis (white bezel + pastel blue chin)
             let displayR = 16.0 * unit
-            let displayPath = CGPath(roundedRect: lidRect, cornerWidth: displayR, cornerHeight: displayR, transform: nil)
+            let displayPath = clampedRoundedPath(lidRect, radius: displayR)
             drawAmbientShadow(ctx: ctx, path: displayPath, scale: unit, alpha: 0.36)
 
             ctx.saveGState()
@@ -815,7 +815,7 @@ enum ImageExportEngine {
                 ctx.drawLinearGradient(g, start: CGPoint(x: neckRect.minX, y: neckRect.maxY), end: CGPoint(x: neckRect.minX, y: neckRect.minY), options: [])
             }
             ctx.restoreGState()
-            let footPath = CGPath(roundedRect: footRect, cornerWidth: footH * 0.45, cornerHeight: footH * 0.45, transform: nil)
+            let footPath = clampedRoundedPath(footRect, radius: footH * 0.45)
             drawAmbientShadow(ctx: ctx, path: footPath, scale: unit, alpha: 0.30)
             ctx.setFillColor(NSColor(white: 0.80, alpha: 1).cgColor)
             ctx.addPath(footPath)
@@ -823,7 +823,7 @@ enum ImageExportEngine {
 
             // Edge-to-edge black glass display
             let displayR = 12.0 * unit
-            let displayPath = CGPath(roundedRect: lidRect, cornerWidth: displayR, cornerHeight: displayR, transform: nil)
+            let displayPath = clampedRoundedPath(lidRect, radius: displayR)
             drawAmbientShadow(ctx: ctx, path: displayPath, scale: unit, alpha: 0.42)
 
             ctx.saveGState()
@@ -841,7 +841,7 @@ enum ImageExportEngine {
 
         case .iPhonePro:
             let phoneR = min(44.0 * unit, min(lidW, lidH) * 0.14)
-            let phonePath = CGPath(roundedRect: lidRect, cornerWidth: phoneR, cornerHeight: phoneR, transform: nil)
+            let phonePath = clampedRoundedPath(lidRect, radius: phoneR)
             drawAmbientShadow(ctx: ctx, path: phonePath, scale: unit, alpha: 0.46)
 
             // Side hardware buttons (subtle titanium accents)
@@ -860,7 +860,7 @@ enum ImageExportEngine {
 
             // Inner rounded screen
             let innerR = max(6.0 * unit, phoneR - screenBezelSide * 0.65)
-            let innerPath = CGPath(roundedRect: screenRect, cornerWidth: innerR, cornerHeight: innerR, transform: nil)
+            let innerPath = clampedRoundedPath(screenRect, radius: innerR)
             ctx.saveGState()
             ctx.addPath(innerPath)
             ctx.clip()
@@ -875,7 +875,7 @@ enum ImageExportEngine {
                 width: islandW,
                 height: islandH
             )
-            let islandPath = CGPath(roundedRect: islandRect, cornerWidth: islandH * 0.5, cornerHeight: islandH * 0.5, transform: nil)
+            let islandPath = clampedRoundedPath(islandRect, radius: islandH * 0.5)
             ctx.setFillColor(NSColor.black.cgColor)
             ctx.addPath(islandPath)
             ctx.fillPath()
@@ -885,7 +885,7 @@ enum ImageExportEngine {
             let homeH = max(3.0 * unit, 4.0 * unit)
             let homeRect = CGRect(x: screenRect.midX - homeW * 0.5, y: screenRect.minY + 6.0 * unit, width: homeW, height: homeH)
             ctx.setFillColor(NSColor(white: 1.0, alpha: 0.72).cgColor)
-            ctx.addPath(CGPath(roundedRect: homeRect, cornerWidth: homeH * 0.5, cornerHeight: homeH * 0.5, transform: nil))
+            ctx.addPath(clampedRoundedPath(homeRect, radius: homeH * 0.5))
             ctx.fillPath()
             ctx.restoreGState()
             ctx.restoreGState()
@@ -898,7 +898,7 @@ enum ImageExportEngine {
 
         case .iPadPro:
             let padR = min(28.0 * unit, min(lidW, lidH) * 0.08)
-            let padPath = CGPath(roundedRect: lidRect, cornerWidth: padR, cornerHeight: padR, transform: nil)
+            let padPath = clampedRoundedPath(lidRect, radius: padR)
             drawAmbientShadow(ctx: ctx, path: padPath, scale: unit, alpha: 0.44)
 
             ctx.saveGState()
@@ -908,7 +908,7 @@ enum ImageExportEngine {
             ctx.fill(lidRect)
 
             let innerR = max(5.0 * unit, padR * 0.52)
-            let innerPath = CGPath(roundedRect: screenRect, cornerWidth: innerR, cornerHeight: innerR, transform: nil)
+            let innerPath = clampedRoundedPath(screenRect, radius: innerR)
             ctx.saveGState()
             ctx.addPath(innerPath)
             ctx.clip()
@@ -1189,7 +1189,7 @@ enum ImageExportEngine {
             let padY = 4.0 * scale
             let bgRect = CGRect(x: origin.x - padX, y: origin.y - padY, width: sz.width + padX * 2, height: sz.height + padY * 2)
             let cr = 6.0 * scale
-            let bgPath = CGPath(roundedRect: bgRect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+            let bgPath = clampedRoundedPath(bgRect, radius: cr)
             // Contrast-adaptive pill backdrop
             let luminance = 0.299 * Double(style.color.r) + 0.587 * Double(style.color.g) + 0.114 * Double(style.color.b)
             let bgColor = luminance > 160
@@ -1320,4 +1320,14 @@ private extension CGFloat {
     func ceilToInt() -> Int {
         Int(Foundation.ceil(self))
     }
+}
+
+/// A rounded rectangle whose corner radius is held to half its shorter side. CGPath stops the
+/// app when a corner does not fit, which tiny images (a 16 px icon) and very tall ones (a long
+/// scrolling capture in a device frame) would otherwise reach.
+func clampedRoundedPath(_ rect: CGRect, radius: CGFloat) -> CGPath {
+    let box = rect.standardized
+    let limit = max(0, min(box.width, box.height) * 0.5)
+    let corner = radius.isFinite ? min(max(0, radius), limit) : 0
+    return CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil)
 }
