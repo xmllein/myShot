@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Welcome window on first launch**: shows where myShot lives (the menu bar), walks through the Screen Recording permission with a button that reopens myShot once it is allowed (macOS applies it only to a new process), lists the main hotkeys, and offers *Open at login*. It also opens when a capture is started without the permission, instead of a message asking to relaunch by hand. Existing installs do not see it.
+- **Floating thumbnail after copying or saving a capture** (including scrolling captures), in the bottom-right corner: drag it into another app, click it to edit the capture again, pin it, or show it in Finder (or save it, when it was only copied). It stays while the pointer is over it, is never part of a later capture, and follows *Show a confirmation when done*.
 - **Traditional Chinese (繁體中文)** interface language, chosen automatically for `zh-Hant`, `zh-TW`, `zh-HK`, and `zh-MO` systems, plus Traditional Chinese permission prompts and `README.zh-TW.md`.
 - **Privacy section** in *Preferences → General* summarizing what stays on the Mac, with buttons to manage history and open the data folder.
 - Recording bar now shows when the microphone, system audio, or camera is in use.
@@ -34,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI marks every compiler warning on its line and lists them in the job summary (`scripts/check-warnings.sh`); adding `.github/warning-budget` makes it fail when warnings go above that number.
 
 ### Changed
+- The capture toolbar no longer covers a full-screen selection from the top of the screen (and under the menu bar or camera notch): when there is no room below or above the selection, it sits inside the selection's bottom edge.
+- Overlay messages use a neutral info icon instead of the auto-redact wand.
 - Shorter, consistent names across the menu bar, Preferences, status messages, history, OCR window, and automation. Recording settings moved to their own Preferences page, and capture modes are shown as an *Action | Hotkey | Options* table.
 - Menu items and hotkey hints follow the configured hotkeys instead of a hardcoded `⌥A`.
 - Permission prompts now say where captures, audio, and video go, and are localized in English, Simplified Chinese, and Traditional Chinese.
@@ -48,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Esc steps back one layer** in the capture overlay: it first deselects the selected annotation, then returns to the Select tool, and only then cancels the capture.
 
 ### Fixed
+- Pressing **S** or **W** (or their toolbar buttons) on a selection smaller than 20 × 20, or with several windows selected, now says why scrolling capture or recording cannot start instead of doing nothing.
+- If the capture image cannot be produced, the overlay stays open with a message and keeps the annotations, instead of closing as if cancelled.
 - **Fixed a possible crash in text recognition, auto-redaction, and QR code detection.** When Apple Vision failed on an image, myShot could resume the same task twice and quit. QR code detection runs on every selection, so any Vision error could end the capture.
 - *Merge Lines* in the OCR window joins Chinese and Japanese lines without inserting spaces, rejoins English words hyphenated across lines, and keeps your edits: edits made before merging come back with *Restore Lines*, and editing the merged text keeps it.
 - Scrolling capture no longer rebuilds the full-size image about seven times a second just for the preview, which used hundreds of MB on long pages; the preview is drawn from a small copy. When the image reaches its maximum length, the bar says so and Auto-Scroll stops, instead of scrolling on with nothing added.

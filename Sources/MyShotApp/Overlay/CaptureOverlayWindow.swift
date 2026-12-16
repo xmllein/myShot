@@ -414,14 +414,25 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             return
         }
         let x = max(8, min(sel.minX, bounds.width - fitting.width - 8))
-        let y: CGFloat
-        if sel.maxY + 8 + fitting.height <= bounds.height - 8 {
-            y = sel.maxY + 8
-        } else {
-            y = max(8, sel.minY - fitting.height - 8)
-        }
+        let y = Self.toolbarOriginY(selection: sel, toolbarHeight: fitting.height, boundsHeight: bounds.height)
         host.frame = CGRect(x: x, y: y, width: fitting.width, height: fitting.height)
         host.isHidden = false
+    }
+
+    /// Where the toolbar goes vertically (top-left coordinates): below the selection, else above it,
+    /// else, when the selection leaves no room on either side (a full-screen capture), inside its
+    /// bottom edge. It used to fall back to the top of the screen, where it covered the capture and
+    /// could sit under the menu bar or the camera notch.
+    nonisolated static func toolbarOriginY(selection sel: CGRect, toolbarHeight h: CGFloat, boundsHeight: CGFloat) -> CGFloat {
+        let margin: CGFloat = 8
+        if sel.maxY + margin + h <= boundsHeight - margin {
+            return sel.maxY + margin
+        }
+        if sel.minY - margin - h >= margin {
+            return sel.minY - margin - h
+        }
+        let inside = sel.maxY - margin - h
+        return max(margin, min(inside, boundsHeight - margin - h))
     }
 
     private func isInPrimaryToolbarDragArea(_ pt: CGPoint) -> Bool {
@@ -533,14 +544,34 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func triggerScrollCapture() {
         commitActiveTextField()
-        guard let sel = selection, sel.width >= 20, sel.height >= 20 else { return }
+        guard let sel = selectionForScrollOrRecord(
+            tooSmall: L10n.t("选区太小，长截图至少需要 20×20", "Selection too small: scrolling capture needs at least 20 × 20"),
+            multiWindow: L10n.t("多窗口不能长截图，请框选一个区域", "Scrolling capture needs one area, not several windows")
+        ) else { return }
         onFinish(.startScrollCapture(sel, capture.displayID, capture.scaleFactor))
     }
 
     private func triggerRecord() {
         commitActiveTextField()
-        guard let sel = selection, sel.width >= 20, sel.height >= 20 else { return }
+        guard let sel = selectionForScrollOrRecord(
+            tooSmall: L10n.t("选区太小，录屏至少需要 20×20", "Selection too small: recording needs at least 20 × 20"),
+            multiWindow: L10n.t("多窗口不能录屏，请框选一个区域", "Recording needs one area, not several windows")
+        ) else { return }
         onFinish(.startRecord(sel, capture.displayID, capture.scaleFactor))
+    }
+
+    /// The selection, if scrolling capture or recording can start from it; otherwise says why not
+    /// instead of ignoring the key or button press.
+    private func selectionForScrollOrRecord(tooSmall: String, multiWindow: String) -> CGRect? {
+        guard let sel = selection else {
+            if !selectedWindows.isEmpty { showOverlayToast(multiWindow) }
+            return nil
+        }
+        guard sel.width >= 20, sel.height >= 20 else {
+            showOverlayToast(tooSmall)
+            return nil
+        }
+        return sel
     }
 
     private func finishWithAction(_ kind: ExportKind) {
@@ -593,7 +624,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
 
         guard let finalImg = exported else {
-            onFinish(.cancel)
+            // Keep the overlay and its annotations so the user can try again or pick another action.
+            showOverlayToast(L10n.t("无法生成图片，请重试或调整选区", "Couldn't create the image. Try again or change the selection"))
             return
         }
 

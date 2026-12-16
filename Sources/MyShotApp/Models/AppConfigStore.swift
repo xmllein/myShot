@@ -424,6 +424,8 @@ struct AppConfigModel: Codable, Equatable {
     var skipped_update_version: String? = nil
     var language: AppLanguage = .system
     var hotkeys: HotkeyConfigModel = HotkeyConfigModel()
+    /// The welcome window was closed. False only on a fresh install (see the decoder).
+    var onboarding_completed: Bool = false
 
     init(save_dir: String) {
         self.save_dir = save_dir
@@ -477,6 +479,9 @@ struct AppConfigModel: Codable, Equatable {
         skipped_update_version = (try? c.decodeIfPresent(String.self, forKey: .skipped_update_version)) ?? def.skipped_update_version
         language = (try? c.decode(AppLanguage.self, forKey: .language)) ?? def.language
         hotkeys = (try? c.decode(HotkeyConfigModel.self, forKey: .hotkeys)) ?? def.hotkeys
+        // A saved config without this key comes from a version before the welcome window: that
+        // user already knows myShot, so it is not shown to them. A fresh install has no file at all.
+        onboarding_completed = (try? c.decode(Bool.self, forKey: .onboarding_completed)) ?? true
     }
 
     static func defaultConfig() -> AppConfigModel {
@@ -670,7 +675,10 @@ final class AppConfigStore: ObservableObject {
 
     func resetDefaults() {
         isLoading = true
-        config = AppConfigModel.defaultConfig()
+        var defaults = AppConfigModel.defaultConfig()
+        // Restoring settings is not a reason to show the welcome window again.
+        defaults.onboarding_completed = config.onboarding_completed
+        config = defaults
         L10n.sync(language: config.language)
         isLoading = false
         scheduleSave()

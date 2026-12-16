@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var activeBeautifySession: Bool = false
     private var terminationPendingOnRecording = false
     private var activeToast: ToastHUDController?
+    private var activeThumbnail: CaptureThumbnailController?
+    private var welcomeWindow: WelcomeWindowController?
 
     /// Distributed notification a newly launched instance posts to ask older instances to quit gracefully.
     private static let quitRequestNotification = Notification.Name("io.myshot.app.requestQuit")
@@ -164,6 +166,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.presentUpdateAvailableAlert(release)
             }
         )
+        if !configStore.config.onboarding_completed {
+            showWelcome()
+        }
+    }
+
+    /// The welcome window: shown on first launch, and when a capture needs a permission myShot lacks.
+    private func showWelcome() {
+        if let welcomeWindow {
+            welcomeWindow.show()
+            return
+        }
+        let controller = WelcomeWindowController(
+            hotkeys: configStore.config.hotkeys,
+            onOpenPermissionSettings: { [weak self] in self?.openScreenPermissionSettings() },
+            onRelaunch: { [weak self] in self?.relaunch() },
+            onTryCapture: { [weak self] in
+                self?.startCapture(initialSelection: nil, delayMs: 250)
+            },
+            onFinished: { [weak self] in
+                guard let self else { return }
+                self.welcomeWindow = nil
+                if !self.configStore.config.onboarding_completed {
+                    self.configStore.config.onboarding_completed = true
+                }
+            }
+        )
+        welcomeWindow = controller
+        controller.show()
+    }
+
+    /// macOS applies a new Screen Recording permission only to a freshly started process. The new
+    /// instance asks this one to quit through the normal path (see `applicationDidFinishLaunching`).
+    private func relaunch() {
+        configStore.saveToDisk()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration, completionHandler: nil)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -631,13 +670,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func reEditHistoryItem(_ item: ScreenshotHistoryItem) {
         guard let rawImg = loadHistoryImage(item, preferRaw: true) else { return }
+        openEditor(rawImage: rawImg, annotations: item.annotations, scaleFactor: CGFloat(item.scaleFactor))
+    }
+
+    /// After a capture is copied or saved: a thumbnail in the corner that can be dragged into
+    /// another app, edited again, pinned, or shown in Finder. It replaces the plain confirmation,
+    /// so it follows the same setting ("Show a confirmation when done").
+    /// - Parameter editable: the unannotated image and its annotations, when the capture can be edited again.
+    private func showCaptureThumbnail(
+        _ image: CGImage,
+        scaleFactor: CGFloat,
+        message: String,
+        savedURL: URL?,
+        editable: (rawImage: CGImage, annotations: [AnnotationItem])?,
+        pinAnchor: (displayID: CGDirectDisplayID, rect: CGRect)?,
+        sourceAppName: String?
+    ) {
+        configStore.statusMessage = message
+        activeThumbnail?.close()
+        activeThumbnail = nil
+        guard configStore.config.show_action_feedback else { return }
+        activeToast?.close()
+        activeToast = nil
+        activeThumbnail = CaptureThumbnailController(
+            image: image,
+            scaleFactor: scaleFactor,
+            message: message,
+            savedURL: savedURL,
+            onEdit: editable.map { edit -> () -> Void in
+                { [weak self] in
+                    self?.openEditor(rawImage: edit.rawImage, annotations: edit.annotations, scaleFactor: scaleFactor)
+                }
+            },
+            onPin: { [weak self] in
+                self?.spawnPin(cgImage: image, targetDisplayID: pinAnchor?.displayID, anchorRectTopLeft: pinAnchor?.rect)
+            },
+            onRevealOrSave: { [weak self] in
+                guard let self else { return }
+                if let savedURL, FileManager.default.fileExists(atPath: savedURL.path) {
+                    NSWorkspace.shared.activateFileViewerSelecting([savedURL])
+                    return
+                }
+                self.saveImageToConfiguredFolder(image, appName: sourceAppName) { [weak self] url in
+                    guard let self else { return }
+                    guard let url else {
+                        self.showFeedback(self.saveFailedMessage(), isError: true)
+                        return
+                    }
+                    self.configStore.statusMessage = L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)")
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+            }
+        )
+    }
+
+    private func openEditor(rawImage: CGImage, annotations: [AnnotationItem], scaleFactor: CGFloat) {
         activeReEditWindow?.close()
         historyWindow?.orderOut(nil)
         preferencesWindow?.orderOut(nil)
         activeReEditWindow = HistoryReEditWindowController(
-            rawImage: rawImg,
-            annotations: item.annotations,
-            scaleFactor: CGFloat(item.scaleFactor),
+            rawImage: rawImage,
+            annotations: annotations,
+            scaleFactor: scaleFactor,
             config: configStore.config,
             onFinish: { [weak self] result in
                 self?.handleOverlayResult(result)
@@ -730,8 +824,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return true
         }
         configStore.hasScreenPermission = false
-        showFeedback(L10n.t("需要录屏权限，授权后请重启 myShot", "Screen Recording permission needed — grant it, then relaunch myShot"), isError: true)
-        ScreenCaptureService.requestPermission()
+        configStore.statusMessage = L10n.t("需要录屏权限", "Screen Recording permission needed")
+        // The welcome window walks through granting it and reopening myShot, which macOS requires.
+        showWelcome()
         return false
     }
 
@@ -811,6 +906,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     ) {
         guard ensurePermissionOrPrompt() else { return }
         closeAllOverlays()
+        activeThumbnail?.close()
+        activeThumbnail = nil
         activeBeautifySession = beautifyMode
         activeScrollCapture?.cancel()
         activeScrollCapture = nil
@@ -904,10 +1001,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     actionKind: .copy,
                     sourceAppName: payload.sourceAppName
                 )
-                showFeedback(L10n.t(
-                    "已复制（\(payload.image.width)×\(payload.image.height)）",
-                    "Copied (\(payload.image.width)×\(payload.image.height))"
-                ))
+                showCaptureThumbnail(
+                    payload.image,
+                    scaleFactor: payload.scaleFactor,
+                    message: L10n.t(
+                        "已复制（\(payload.image.width)×\(payload.image.height)）",
+                        "Copied (\(payload.image.width)×\(payload.image.height))"
+                    ),
+                    savedURL: nil,
+                    editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
+                    pinAnchor: (displayID: payload.displayID, rect: payload.selection),
+                    sourceAppName: payload.sourceAppName
+                )
             }
         case let .pin(payload):
             lastSelection = (payload.displayID, payload.selection)
@@ -954,10 +1059,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     sourceAppName: payload.sourceAppName,
                     savedFilePath: url.path
                 )
-                confirmSaved(url, message: L10n.t(
-                    "已保存到 \(url.lastPathComponent)",
-                    "Saved to \(url.lastPathComponent)"
-                ))
+                showCaptureThumbnail(
+                    payload.image,
+                    scaleFactor: payload.scaleFactor,
+                    message: L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"),
+                    savedURL: url,
+                    editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
+                    pinAnchor: (displayID: payload.displayID, rect: payload.selection),
+                    sourceAppName: payload.sourceAppName
+                )
+                if configStore.config.reveal_after_save {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
             }
         case let .ocr(img):
             presentOCR(for: img)
@@ -1074,10 +1187,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case let .copy(img, sf):
                 ClipboardService.copyImage(img, scaleFactor: sf)
                 self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
-                self.showFeedback(L10n.t(
-                    "已复制长截图（\(img.width)×\(img.height)）",
-                    "Copied scrolling capture (\(img.width)×\(img.height))"
-                ))
+                self.showCaptureThumbnail(
+                    img,
+                    scaleFactor: sf,
+                    message: L10n.t(
+                        "已复制长截图（\(img.width)×\(img.height)）",
+                        "Copied scrolling capture (\(img.width)×\(img.height))"
+                    ),
+                    savedURL: nil,
+                    editable: (rawImage: img, annotations: []),
+                    pinAnchor: nil,
+                    sourceAppName: "ScrollCapture"
+                )
             case let .save(img, sf):
                 self.saveImageToConfiguredFolder(img, appName: "ScrollCapture") { [weak self] url in
                     guard let self else { return }
@@ -1092,10 +1213,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         ClipboardService.copyImage(img, scaleFactor: sf)
                     }
                     self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture", savedFilePath: url.path)
-                    self.confirmSaved(url, message: L10n.t(
-                        "长截图已保存：\(url.lastPathComponent)",
-                        "Scrolling capture saved: \(url.lastPathComponent)"
-                    ))
+                    self.showCaptureThumbnail(
+                        img,
+                        scaleFactor: sf,
+                        message: L10n.t(
+                            "长截图已保存：\(url.lastPathComponent)",
+                            "Scrolling capture saved: \(url.lastPathComponent)"
+                        ),
+                        savedURL: url,
+                        editable: (rawImage: img, annotations: []),
+                        pinAnchor: nil,
+                        sourceAppName: "ScrollCapture"
+                    )
+                    if self.configStore.config.reveal_after_save {
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
                 }
             case let .pin(img, sf):
                 self.spawnPin(cgImage: img, targetDisplayID: displayID, anchorRectTopLeft: selectionTopLeft)

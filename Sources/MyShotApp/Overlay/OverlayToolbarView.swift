@@ -226,7 +226,9 @@ struct OverlayToolbarView: View {
 
             if let toast = state.statusToast, !toast.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: "wand.and.stars")
+                    // Every overlay message comes through here (redaction results, why an action
+                    // could not start), so the icon is a neutral one rather than the redaction wand.
+                    Image(systemName: "info.circle.fill")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Color.cyan)
                     Text(toast)

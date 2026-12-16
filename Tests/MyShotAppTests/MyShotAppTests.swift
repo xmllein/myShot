@@ -1188,6 +1188,49 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(clamped.minY, visible.minY)
     }
 
+    func testCaptureToolbarGoesBelowAboveOrInsideTheSelection() {
+        let screenHeight: CGFloat = 900
+        let toolbar: CGFloat = 44
+        func y(_ sel: CGRect) -> CGFloat {
+            CaptureCanvasView.toolbarOriginY(selection: sel, toolbarHeight: toolbar, boundsHeight: screenHeight)
+        }
+        // Room below: just under the selection.
+        XCTAssertEqual(y(CGRect(x: 100, y: 100, width: 300, height: 200)), 308)
+        // No room below, room above: just over it.
+        XCTAssertEqual(y(CGRect(x: 100, y: 500, width: 300, height: 380)), 500 - 8 - toolbar)
+        // Full screen: inside the selection's bottom edge, not at the top of the screen.
+        XCTAssertEqual(y(CGRect(x: 0, y: 0, width: 1440, height: screenHeight)), screenHeight - 8 - toolbar)
+        // A thin strip at the top of the screen: below it, as before.
+        XCTAssertEqual(y(CGRect(x: 0, y: 0, width: 1440, height: 20)), 28)
+        // A short screen where the toolbar fits nowhere: kept on screen.
+        XCTAssertEqual(
+            CaptureCanvasView.toolbarOriginY(selection: CGRect(x: 0, y: 0, width: 400, height: 30), toolbarHeight: toolbar, boundsHeight: 50),
+            8
+        )
+    }
+
+    func testWelcomeWindowShowsOnlyOnFreshInstalls() throws {
+        // Fresh install: no config file, so defaults, and the welcome window is due.
+        XCTAssertFalse(AppConfigModel.defaultConfig().onboarding_completed)
+        // A config saved by an earlier version has no such key: that user is not new.
+        let legacy = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"save_dir": "/tmp"}"#.utf8))
+        XCTAssertTrue(legacy.onboarding_completed)
+        // Once saved, the value round-trips either way.
+        var fresh = AppConfigModel.defaultConfig()
+        fresh.onboarding_completed = false
+        let decoded = try JSONDecoder().decode(AppConfigModel.self, from: JSONEncoder().encode(fresh))
+        XCTAssertFalse(decoded.onboarding_completed)
+    }
+
+    func testCaptureThumbnailKeepsShapeWithinItsBox() {
+        // Wide capture: limited by width.
+        XCTAssertEqual(CaptureThumbnailGeometry.size(imageWidth: 2880, imageHeight: 1800), CGSize(width: 200, height: 125))
+        // Tall capture (scrolling): limited by height.
+        XCTAssertEqual(CaptureThumbnailGeometry.size(imageWidth: 1000, imageHeight: 10000), CGSize(width: 28, height: 130))
+        // A thin strip keeps a clickable height.
+        XCTAssertEqual(CaptureThumbnailGeometry.size(imageWidth: 2000, imageHeight: 10).height, CaptureThumbnailGeometry.minSide)
+    }
+
     func testAnnotationPaletteHasBlackAndNamesEveryColor() {
         XCTAssertEqual(FfiRgbaColor.annotationPalette.count, 10)
         XCTAssertTrue(FfiRgbaColor.annotationPalette.contains(.black))
