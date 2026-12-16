@@ -221,8 +221,13 @@ Configuration is stored locally at:
 - [x] Opt-in in-app update notifications via GitHub Releases (disabled by default, zero background network calls)
 - [x] URL Scheme (`myshot://`), macOS Shortcuts (`AppIntents`), and Raycast Script Commands (`integrations/raycast/`) integration
 
-### v1.0.1 — Permission UX Polish *(Current Release)*
+### v1.0.1 — Permission UX Polish
 - [x] Streamlined Screen Recording permission flow: relies directly on the native macOS system dialog instead of auto-opening Preferences, and removes redundant first-time permission banners from Quick Start & Preferences tabs
+
+### v1.0.2 — Reliability, Performance & Privacy Hardening *(Current Release)*
+- [x] Privacy-safe history storage for mosaic-redacted captures (flattened without leaking unredacted raw images) and real ImageIO-verified WebP / white-flattened JPEG exports
+- [x] Background disk I/O for history, config, and manual saves; graceful single-instance handoff (safely finishing active recordings); and 1 GiB memory-bounded GIF recording with real-time frame pacing
+- [x] Expanded Luhn bank-card smart redaction, hourly-evaluated update checks, URL window-capture confirmation HUD, and fixed GitHub Actions release workflow
 
 > Have a feature idea? Open a [GitHub Issue](https://github.com/xmllein/myShot/issues) to help shape the roadmap.
 

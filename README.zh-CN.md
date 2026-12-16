@@ -221,8 +221,13 @@ myShot/
 - [x] 可选的应用内新版本检测（基于 GitHub Releases，默认关闭、不主动联网）
 - [x] URL Scheme（`myshot://`）、macOS 快捷指令（`AppIntents` Shortcuts）与 Raycast Script Commands（`integrations/raycast/`）联动支持
 
-### v1.0.1 — 权限体验优化 *（当前版本）*
+### v1.0.1 — 权限体验优化
 - [x] 优化首次录屏权限交互：直接交由 macOS 原生系统弹窗引导，不再额外弹出偏好设置窗口，并移除「快速上手」与偏好设置顶部重复的首次使用权限横幅
+
+### v1.0.2 — 稳定性、性能与隐私加固 *（当前版本）*
+- [x] 含马赛克/智能打码的历史截图改为扁平化归档，不再保留未打码原图；新增运行时 ImageIO WebP 编码能力检测与 JPEG 透明底自动铺白
+- [x] 历史记录、配置保存与手动导出全面移至后台队列减少主线程卡顿；多实例启动改为优雅交接（等待正在进行的录屏安全保存）；GIF 录屏增加 1 GiB 内存上限与真实帧间隔调度
+- [x] 增强银行卡号 Luhn 校验智能打码、长驻运行每小时重检更新、URL 窗口截图完成提示，并修复 GitHub Actions Release 工作流
 
 > 如果你有想要的功能或改进建议，欢迎提交 [GitHub Issue](https://github.com/xmllein/myShot/issues) 一起参与规划。
 

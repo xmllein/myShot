@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-16
+
+### Fixed
+- **Privacy-Safe Redacted History Storage**:
+  - Captures containing manual or Smart Auto-Redaction mosaic annotations are now stored flattened without retaining unredacted `_raw.png` originals or editable mosaic overlays; legacy redacted entries are automatically migrated on load.
+- **Accurate Image Format Export**:
+  - Runtime ImageIO capability detection ensures WebP is only offered and written when truly encodable (otherwise falls back to real `.png` with matching extension and filename preview).
+  - JPEG exports now composite onto a white background so transparent corners, shadows, and transparent beautify backdrops no longer render black.
+- **GIF Recording Memory & Timing**:
+  - Added a 1 GiB decoded-frame memory budget (`GIFFrameScheduler`) with an 80% warning and automatic stop-and-save at the limit.
+  - Frame delays now follow real presentation timestamps (skipping idle frames and merging sub-20ms intervals) so pauses and static stretches preserve true duration.
+- **Graceful Single-Instance Handoff**:
+  - Launching a new instance sends a distributed quit request and waits gracefully instead of force-killing an active instance, allowing in-progress recordings to finish and save cleanly before reloading config and history.
+- **Release Workflow & Update Checks**:
+  - Fixed `.github/workflows/release.yml` invalid step-level `secrets` condition via a job-level `HAS_DEVELOPER_ID_CERT` flag, and removed hardcoded version fallbacks in `UpdateCheckerService` and release scripts.
+  - Re-evaluated automatic update checks hourly for long-running sessions without interrupting active captures, and added on-screen confirmation for URL-triggered window captures.
+
+### Improved
+- **Main-Thread Responsiveness**: moved history PNG encoding/disk I/O, debounced config writes, and manual image exports (`ClipboardService.saveImageInBackground`) onto background queues with cached per-entry disk usage.
+- **Smart Auto-Redaction Card Detection**: expanded bank card detection to cover grouped 16–19 digit and 4-6-5 formats as well as contiguous 15–19 digit Luhn-valid numbers.
+
 ## [1.0.1] - 2026-12-16
 
 ### Fixed
