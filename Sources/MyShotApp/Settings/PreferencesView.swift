@@ -1218,7 +1218,7 @@ struct PreferencesView: View {
                         .foregroundStyle(.secondary)
                     ForEach(AutomationRouter.documentedEndpoints) { endpoint in
                         HStack(spacing: 8) {
-                            Text(en ? endpoint.enTitle : endpoint.zhTitle)
+                            Text(L10n.t(endpoint.zhTitle, endpoint.enTitle, isEnglish: en))
                                 .font(.system(size: 12))
                             Spacer()
                             Text(endpoint.url)
