@@ -5,7 +5,7 @@ All notable changes to **myShot** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.4] - 2026-12-17
 
 ### Added
 - **Save As** (`⌘⇧S`, or *Save As…* under *More* in the capture toolbar): choose the folder, name, and format for one capture. The name follows the file name template; cancelling goes back to the capture with its annotations.
