@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - *Capture Full Screen* as a Shortcuts action and a Raycast script command (`capture-fullscreen.sh`).
+- **Input Monitoring** in *Settings → General → Permissions*, which keystroke highlights need. It used to be listed under Accessibility.
+
+### Changed
+- Interface text: Chinese and English say the same thing everywhere (the countdown says *About to capture* / *About to record*; *Record mouse cursor*), one term is used per feature (redact, backdrop, scrolling capture, settings file, save folder, *Show in Finder*), and English follows macOS style (curly quotes and apostrophes, title case in menus).
 
 ### Fixed
 - **Several displays**: with a selection on one display, moving the pointer to another no longer takes its keys (a tool key such as R was read there as a color pick and ended the capture), and a click on the other display no longer throws away the annotations.
@@ -27,8 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Retina capture pinned again from history on a 1× display opens at the size it was taken.
 - Undoing a history delete puts the entries back in date order, even after new captures.
 - The *Frame Clipboard Image* Shortcuts action shows its Chinese description again.
-- Traditional Chinese uses Taiwan terms in more places (縮圖, 浮水印, 登入項目, 輔助使用, 捷徑, 解析度, and others).
+- Traditional Chinese uses Taiwan terms in more places (縮圖, 浮水印, 登入項目, 輔助使用, 捷徑, 解析度, 垃圾桶, 磁碟, 金鑰, 隱私權與安全性, and others).
 - Pin and thumbnail file names use ASCII digits in every region.
+- File names from long Chinese templates save: names are kept within the system’s 255-byte limit.
+- At launch, history removes images no entry lists any more (left by a force-quit while a delete could still be undone), un-redacted originals included.
+- Starting a capture cancels a delayed capture still counting down, which used to close the new capture when it reached 0.
+- An update found during a capture or recording is shown when it ends, instead of a day later.
+- *Open at login* in the welcome window stays on and says where to allow myShot when Login Items needs approval.
+- Saving a note on a history entry always keeps it.
 
 ## [1.0.4] - 2026-12-17
 
