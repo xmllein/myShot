@@ -12,6 +12,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
     case annotation
     case pin
     case general
+    case advanced
     case about
 
     var id: String { rawValue }
@@ -37,12 +38,14 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case "start", "help", "quickstart", "welcome": return .general
         case "hotkey", "shortcuts", "keys": return .hotkeys
         case "selection", "colorpicker", "color", "history": return .capture
-        case "save", "saving", "export", "format", "filename", "watermark": return .output
+        case "save", "saving", "export", "format", "filename", "thumbnail", "aftersaving": return .output
         case "recording", "video": return .record
-        case "frames", "frame", "mockup", "shadow", "corners": return .beautify
+        case "frames", "frame", "mockup", "shadow", "corners", "watermark": return .beautify
         case "annotate", "annotations": return .annotation
         case "pins": return .pin
-        case "privacy", "language", "permissions", "updates", "import", "settingsfile", "menubar": return .general
+        case "privacy", "language", "permissions", "updates", "menubar", "startup", "login": return .general
+        case "automation", "url", "urlscheme", "raycast", "configuration", "config", "settingsfile", "import", "reset":
+            return .advanced
         default: return nil
         }
     }
@@ -57,6 +60,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .annotation: return L10n.t("标注", "Annotate", isEnglish: isEnglish)
         case .pin: return L10n.t("贴图", "Pin", isEnglish: isEnglish)
         case .general: return L10n.t("通用", "General", isEnglish: isEnglish)
+        case .advanced: return L10n.t("高级", "Advanced", isEnglish: isEnglish)
         case .about: return L10n.t("关于", "About", isEnglish: isEnglish)
         }
     }
@@ -68,17 +72,19 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .capture:
             return L10n.t("选区、遮罩、取色和截图历史", "Selection, dimming, color picker, and history", isEnglish: isEnglish)
         case .output:
-            return L10n.t("保存位置、格式、文件名和水印", "Save location, format, file name, and watermark", isEnglish: isEnglish)
+            return L10n.t("保存位置、格式、文件名，以及完成后做什么", "Save location, format, file name, and what happens when done", isEnglish: isEnglish)
         case .record:
             return L10n.t("录屏的默认参数", "Default recording settings", isEnglish: isEnglish)
         case .beautify:
-            return L10n.t("圆角、窗口阴影、设备外壳和背景", "Rounded corners, window shadow, device frame, and backdrop", isEnglish: isEnglish)
+            return L10n.t("圆角、窗口阴影、设备外壳、背景和水印", "Rounded corners, window shadow, device frame, backdrop, and watermark", isEnglish: isEnglish)
         case .annotation:
             return L10n.t("默认颜色、线宽、字号和打码方式", "Default color, stroke, text size, and blur", isEnglish: isEnglish)
         case .pin:
             return L10n.t("让图片置顶显示", "Keep images on top", isEnglish: isEnglish)
         case .general:
-            return L10n.t("隐私、启动、语言、权限、更新和设置文件", "Privacy, startup, language, permissions, updates, and the settings file", isEnglish: isEnglish)
+            return L10n.t("隐私、启动、语言、权限和更新", "Privacy, startup, language, permissions, and updates", isEnglish: isEnglish)
+        case .advanced:
+            return L10n.t("自动化和设置文件", "Automation and the settings file", isEnglish: isEnglish)
         case .about:
             return L10n.t("开源的 macOS 截图工具", "Open-source screenshot tool for macOS", isEnglish: isEnglish)
         }
@@ -94,6 +100,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .annotation: return "pencil.and.outline"
         case .pin: return "pin.fill"
         case .general: return "gearshape.fill"
+        case .advanced: return "slider.horizontal.3"
         case .about: return "info.circle.fill"
         }
     }
@@ -108,6 +115,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .annotation: return .orange
         case .pin: return .pink
         case .general: return .gray
+        case .advanced: return .brown
         case .about: return .teal
         }
     }
@@ -122,20 +130,23 @@ enum PrefCategory: String, CaseIterable, Identifiable {
             return ("选区 十字线 放大镜 光标 鼠标 双击 多窗口 取色 颜色 遮罩 暗度 桌面图标 声音 快门 历史",
                     "selection crosshair magnifier loupe cursor pointer double-click multi-window color picker hex dim overlay desktop icons sound shutter history")
         case .output:
-            return ("保存 位置 文件夹 格式 质量 文件名 水印 缩略图 提示 访达",
-                    "save location folder format png jpeg jpg webp quality file name watermark thumbnail confirmation finder")
+            return ("保存 位置 文件夹 格式 质量 文件名 复制 缩略图 提示 访达 完成后",
+                    "save location folder format png jpeg jpg webp quality file name copy thumbnail confirmation finder when done")
         case .record:
             return ("录屏 视频 帧率 麦克风 音频 系统声音 画质 分辨率 倒计时 光标",
                     "record recording video gif mp4 mov fps frame rate microphone audio quality resolution retina countdown cursor")
         case .beautify:
-            return ("美化 外壳 设备 边框 背景 圆角 阴影 边距", "beautify frame mockup device bezel background backdrop corners shadow padding")
+            return ("美化 外壳 设备 边框 背景 圆角 阴影 边距 水印", "beautify frame mockup device bezel background backdrop corners shadow padding watermark")
         case .annotation:
             return ("标注 颜色 线宽 粗细 字号 文字 马赛克 毛玻璃 打码 样式 记住", "annotate annotation color stroke width font text size mosaic blur pixelate frosted style remember")
         case .pin:
             return ("贴图 置顶 透明度 缩放 双击 对比 网格", "pin float on top opacity zoom double-click compare grid")
         case .general:
-            return ("通用 隐私 启动 登录 语言 权限 更新 自动化 快捷指令 配置 设置文件 导入 导出 恢复默认 菜单栏 图标 欢迎 入门",
-                    "general privacy startup login language permission update automation url shortcuts raycast settings file import export reset defaults menu bar icon welcome")
+            return ("通用 隐私 启动 登录 语言 权限 更新 菜单栏 图标 欢迎 入门 数据",
+                    "general privacy startup login language permission update menu bar icon welcome data folder")
+        case .advanced:
+            return ("高级 自动化 快捷指令 配置 设置文件 导入 导出 恢复默认 重置",
+                    "advanced automation url scheme shortcuts raycast configuration settings file import export reset restore defaults")
         case .about:
             return ("关于 版本 许可 开源", "about version license open source")
         }
@@ -251,58 +262,18 @@ struct PreferencesView: View {
                     case .annotation: annotationPage
                     case .pin: pinPage
                     case .general: generalPage
+                    case .advanced: advancedPage
                     case .about: aboutPage
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                Divider()
-
-                // Subtle bottom status bar
-                HStack(spacing: 10) {
-                    if let notice {
-                        Label(notice, systemImage: "checkmark.circle.fill")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .transition(.opacity)
-                    } else {
-                        // What the user needs to know here is whether capturing works, not what
-                        // the last capture did (that is confirmed where it happens).
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(store.hasScreenPermission ? Color.green : Color.orange)
-                                .frame(width: 7, height: 7)
-                            Text(store.hasScreenPermission
-                                 ? L10n.t("已获得屏幕录制权限", "Screen Recording allowed", isEnglish: en)
-                                 : L10n.t("还没有屏幕录制权限，无法截图", "No Screen Recording permission — captures won’t work", isEnglish: en))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            if !store.hasScreenPermission {
-                                Button(L10n.t("去允许", "Allow…", isEnglish: en)) { onOpenScreenPermission() }
-                                    .controlSize(.small)
-                            }
-                        }
-                    }
-                    Spacer()
-                    Button {
-                        onTriggerCapture()
-                    } label: {
-                        Label(
-                            captureKey.isEmpty
-                                ? L10n.t("截图", "Capture", isEnglish: en)
-                                : L10n.t("截图 (\(captureKey))", "Capture (\(captureKey))", isEnglish: en),
-                            systemImage: "viewfinder"
-                        )
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                // A bottom bar only when there is something to say: a confirmation of what was just
+                // done here, or that captures can't work yet. Every page has room otherwise.
+                if notice != nil || !store.hasScreenPermission {
+                    Divider()
+                    statusBar
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 9)
-                .background(.bar)
             }
         }
         .frame(minWidth: 780, minHeight: 540)
@@ -335,6 +306,39 @@ struct PreferencesView: View {
                 isEnglish: en
             ))
         }
+    }
+
+    // MARK: - Status Bar
+
+    private var statusBar: some View {
+        HStack(spacing: 10) {
+            if let notice {
+                Label(notice, systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .transition(.opacity)
+            } else {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(L10n.t("还没有屏幕录制权限，无法截图", "No Screen Recording permission — captures won’t work", isEnglish: en))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            if !store.hasScreenPermission {
+                Button(L10n.t("去允许", "Allow…", isEnglish: en)) { onOpenScreenPermission() }
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 9)
+        .background(.bar)
     }
 
     // MARK: - Shared Header
@@ -567,34 +571,6 @@ struct PreferencesView: View {
                     )
                 }
 
-                Toggle(L10n.t("保存后同时复制", "Also copy after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
-                Toggle(L10n.t("完成后显示提示", "Show a confirmation when done", isEnglish: en), isOn: $store.config.show_action_feedback)
-                if store.config.show_action_feedback {
-                    Toggle(isOn: $store.config.show_capture_thumbnail) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("显示缩略图", "Show a thumbnail", isEnglish: en))
-                            Text(L10n.t("可拖到其他应用、再次编辑或贴图；关闭后只显示一行提示。", "Drag it into another app, edit again, or pin it. Off shows a one-line confirmation instead.", isEnglish: en))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if store.config.show_capture_thumbnail {
-                        Picker(L10n.t("缩略图位置", "Thumbnail position", isEnglish: en), selection: $store.config.thumbnail_corner) {
-                            ForEach(ThumbnailCorner.allCases) { corner in
-                                Text(corner.displayName(isEnglish: en)).tag(corner)
-                            }
-                        }
-                        Picker(L10n.t("缩略图停留", "Thumbnail stays for", isEnglish: en), selection: $store.config.thumbnail_duration_seconds) {
-                            Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
-                            Text(L10n.t("6 秒", "6 sec", isEnglish: en)).tag(6)
-                            Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(10)
-                            Text(L10n.t("30 秒", "30 sec", isEnglish: en)).tag(30)
-                        }
-                    }
-                }
-                Toggle(L10n.t("保存后在访达中显示", "Show in Finder after saving", isEnglish: en), isOn: $store.config.reveal_after_save)
-                    .help(L10n.t("对截图、长截图、带壳、录屏和贴图的保存都有效", "Applies to captures, scrolling captures, frames, recordings, and pins", isEnglish: en))
-
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(L10n.t("文件名", "File name", isEnglish: en))
@@ -660,150 +636,187 @@ struct PreferencesView: View {
             }
 
             Section {
-                Toggle(L10n.t("添加水印", "Add watermark", isEnglish: en), isOn: $store.config.watermark_enabled)
-
-                if store.config.watermark_enabled {
-                    TextField(
-                        L10n.t("水印文字，可用 {date} {time} {year}", "Watermark text; {date} {time} {year} allowed", isEnglish: en),
-                        text: $store.config.watermark_text
-                    )
-                    .textFieldStyle(.roundedBorder)
-
-                    Picker(L10n.t("位置", "Position", isEnglish: en), selection: $store.config.watermark_position) {
-                        ForEach(WatermarkPosition.allCases) { pos in
-                            Text(pos.displayName(isEnglish: en)).tag(pos)
+                Toggle(L10n.t("保存后同时复制", "Also copy after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
+                Toggle(L10n.t("保存后在访达中显示", "Show in Finder after saving", isEnglish: en), isOn: $store.config.reveal_after_save)
+                    .help(L10n.t("对截图、长截图、带壳、录屏和贴图的保存都有效", "Applies to captures, scrolling captures, frames, recordings, and pins", isEnglish: en))
+                Toggle(L10n.t("完成后显示提示", "Show a confirmation when done", isEnglish: en), isOn: $store.config.show_action_feedback)
+                if store.config.show_action_feedback {
+                    Toggle(isOn: $store.config.show_capture_thumbnail) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.t("显示缩略图", "Show a thumbnail", isEnglish: en))
+                            Text(L10n.t("可拖到其他应用、再次编辑或贴图；关闭后只显示一行提示。", "Drag it into another app, edit again, or pin it. Off shows a one-line confirmation instead.", isEnglish: en))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
-
-                    sliderRow(
-                        title: L10n.t("字号", "Font size", isEnglish: en),
-                        value: Binding(
-                            get: { Double(store.config.watermark_font_size) },
-                            set: { store.config.watermark_font_size = Float($0.rounded()) }
-                        ),
-                        range: 10...48,
-                        readout: "\(Int(store.config.watermark_font_size.rounded())) pt"
-                    )
-
-                    sliderRow(
-                        title: L10n.t("不透明度", "Opacity", isEnglish: en),
-                        value: Binding(
-                            get: { Double(store.config.watermark_opacity) },
-                            set: { store.config.watermark_opacity = Float($0) }
-                        ),
-                        range: 0.1...1.0,
-                        readout: "\(Int((store.config.watermark_opacity * 100).rounded()))%"
-                    )
-
-                    if store.config.watermark_position == .tiled || store.config.watermark_position == .center {
-                        sliderRow(
-                            title: L10n.t("角度", "Angle", isEnglish: en),
-                            value: Binding(
-                                get: { Double(store.config.watermark_angle) },
-                                set: { store.config.watermark_angle = Float($0.rounded()) }
-                            ),
-                            range: -45...45,
-                            readout: "\(Int(store.config.watermark_angle.rounded()))°"
-                        )
-                    }
-
-                    HStack(spacing: 8) {
-                        Text(L10n.t("颜色", "Color", isEnglish: en))
-                        Spacer()
-                        let colors: [FfiRgbaColor] = [.white, .red, .orange, .yellow, .green, .cyan, .blue, .purple]
-                        ForEach(Array(colors.enumerated()), id: \.offset) { _, col in
-                            let selected = store.config.watermark_color == col
-                            Button {
-                                store.config.watermark_color = col
-                            } label: {
-                                Circle()
-                                    .fill(Color(nsColor: col.nsColor))
-                                    .frame(width: 18, height: 18)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(selected ? Color.accentColor : Color.primary.opacity(0.22), lineWidth: selected ? 2.2 : 1)
-                                            .padding(selected ? -2 : 0)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        ColorPicker(
-                            "",
-                            selection: Binding(
-                                get: { Color(nsColor: store.config.watermark_color.nsColor) },
-                                set: { newValue in
-                                    if let color = FfiRgbaColor(opaque: NSColor(newValue)) {
-                                        store.config.watermark_color = color
-                                    }
-                                }
-                            ),
-                            supportsOpacity: false
-                        )
-                        .labelsHidden()
-                        .help(L10n.t("其他颜色…", "Other color…", isEnglish: en))
-                    }
-
-                    // Preset chips + Save current as preset
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L10n.t("预设（点击应用）", "Presets (click to apply)", isEnglish: en))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(store.config.watermark_presets) { preset in
-                                    HStack(spacing: 4) {
-                                        Button {
-                                            applyWatermarkPreset(preset)
-                                        } label: {
-                                            Text(preset.name)
-                                                .font(.system(size: 11.5, weight: .medium))
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        if store.config.watermark_presets.count > 1 {
-                                            Button {
-                                                store.config.watermark_presets.removeAll { $0.id == preset.id }
-                                            } label: {
-                                                Image(systemName: "xmark")
-                                                    .font(.system(size: 9, weight: .semibold))
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .iconHelp(L10n.t("删除预设「\(preset.name)」", "Delete preset \"\(preset.name)\"", isEnglish: en))
-                                        }
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
-                                }
+                    if store.config.show_capture_thumbnail {
+                        Picker(L10n.t("缩略图位置", "Thumbnail position", isEnglish: en), selection: $store.config.thumbnail_corner) {
+                            ForEach(ThumbnailCorner.allCases) { corner in
+                                Text(corner.displayName(isEnglish: en)).tag(corner)
                             }
                         }
-
-                        HStack(spacing: 8) {
-                            TextField(
-                                L10n.t("预设名称", "Preset name", isEnglish: en),
-                                text: $newWatermarkPresetName
-                            )
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
-
-                            Button(L10n.t("存为预设", "Save Preset", isEnglish: en)) {
-                                saveCurrentWatermarkPreset()
-                            }
-                            .controlSize(.small)
-                            .disabled(newWatermarkPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Picker(L10n.t("缩略图停留", "Thumbnail stays for", isEnglish: en), selection: $store.config.thumbnail_duration_seconds) {
+                            Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
+                            Text(L10n.t("6 秒", "6 sec", isEnglish: en)).tag(6)
+                            Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(10)
+                            Text(L10n.t("30 秒", "30 sec", isEnglish: en)).tag(30)
                         }
                     }
-                    .padding(.top, 2)
                 }
             } header: {
-                Text(L10n.t("水印", "Watermark", isEnglish: en))
-            } footer: {
-                Text(L10n.t("识别文字时会忽略水印。", "Text recognition ignores the watermark.", isEnglish: en))
+                Text(L10n.t("完成后", "When Done", isEnglish: en))
             }
         }
         .formStyle(.grouped)
+    }
+
+    // MARK: - Watermark (part of the Beautify page)
+
+    /// Text stamped on every exported image; a finishing touch, so it sits with frames and backdrops.
+    private var watermarkSection: some View {
+        Section {
+            Toggle(L10n.t("添加水印", "Add watermark", isEnglish: en), isOn: $store.config.watermark_enabled)
+
+            if store.config.watermark_enabled {
+                TextField(
+                    L10n.t("水印文字，可用 {date} {time} {year}", "Watermark text; {date} {time} {year} allowed", isEnglish: en),
+                    text: $store.config.watermark_text
+                )
+                .textFieldStyle(.roundedBorder)
+
+                Picker(L10n.t("位置", "Position", isEnglish: en), selection: $store.config.watermark_position) {
+                    ForEach(WatermarkPosition.allCases) { pos in
+                        Text(pos.displayName(isEnglish: en)).tag(pos)
+                    }
+                }
+
+                sliderRow(
+                    title: L10n.t("字号", "Font size", isEnglish: en),
+                    value: Binding(
+                        get: { Double(store.config.watermark_font_size) },
+                        set: { store.config.watermark_font_size = Float($0.rounded()) }
+                    ),
+                    range: 10...48,
+                    readout: "\(Int(store.config.watermark_font_size.rounded())) pt"
+                )
+
+                sliderRow(
+                    title: L10n.t("不透明度", "Opacity", isEnglish: en),
+                    value: Binding(
+                        get: { Double(store.config.watermark_opacity) },
+                        set: { store.config.watermark_opacity = Float($0) }
+                    ),
+                    range: 0.1...1.0,
+                    readout: "\(Int((store.config.watermark_opacity * 100).rounded()))%"
+                )
+
+                if store.config.watermark_position == .tiled || store.config.watermark_position == .center {
+                    sliderRow(
+                        title: L10n.t("角度", "Angle", isEnglish: en),
+                        value: Binding(
+                            get: { Double(store.config.watermark_angle) },
+                            set: { store.config.watermark_angle = Float($0.rounded()) }
+                        ),
+                        range: -45...45,
+                        readout: "\(Int(store.config.watermark_angle.rounded()))°"
+                    )
+                }
+
+                HStack(spacing: 8) {
+                    Text(L10n.t("颜色", "Color", isEnglish: en))
+                    Spacer()
+                    let colors: [FfiRgbaColor] = [.white, .red, .orange, .yellow, .green, .cyan, .blue, .purple]
+                    ForEach(Array(colors.enumerated()), id: \.offset) { _, col in
+                        let selected = store.config.watermark_color == col
+                        Button {
+                            store.config.watermark_color = col
+                        } label: {
+                            Circle()
+                                .fill(Color(nsColor: col.nsColor))
+                                .frame(width: 18, height: 18)
+                                .overlay(
+                                    Circle()
+                                        .stroke(selected ? Color.accentColor : Color.primary.opacity(0.22), lineWidth: selected ? 2.2 : 1)
+                                        .padding(selected ? -2 : 0)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ColorPicker(
+                        "",
+                        selection: Binding(
+                            get: { Color(nsColor: store.config.watermark_color.nsColor) },
+                            set: { newValue in
+                                if let color = FfiRgbaColor(opaque: NSColor(newValue)) {
+                                    store.config.watermark_color = color
+                                }
+                            }
+                        ),
+                        supportsOpacity: false
+                    )
+                    .labelsHidden()
+                    .help(L10n.t("其他颜色…", "Other color…", isEnglish: en))
+                }
+
+                // Preset chips + Save current as preset
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.t("预设（点击应用）", "Presets (click to apply)", isEnglish: en))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(store.config.watermark_presets) { preset in
+                                HStack(spacing: 4) {
+                                    Button {
+                                        applyWatermarkPreset(preset)
+                                    } label: {
+                                        Text(preset.name)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if store.config.watermark_presets.count > 1 {
+                                        Button {
+                                            store.config.watermark_presets.removeAll { $0.id == preset.id }
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .iconHelp(L10n.t("删除预设「\(preset.name)」", "Delete preset \"\(preset.name)\"", isEnglish: en))
+                                    }
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        TextField(
+                            L10n.t("预设名称", "Preset name", isEnglish: en),
+                            text: $newWatermarkPresetName
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+
+                        Button(L10n.t("存为预设", "Save Preset", isEnglish: en)) {
+                            saveCurrentWatermarkPreset()
+                        }
+                        .controlSize(.small)
+                        .disabled(newWatermarkPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(.top, 2)
+            }
+        } header: {
+            Text(L10n.t("水印", "Watermark", isEnglish: en))
+        } footer: {
+            Text(L10n.t("识别文字时会忽略水印。", "Text recognition ignores the watermark.", isEnglish: en))
+        }
     }
 
     // MARK: - 5. Recording Page
@@ -907,185 +920,124 @@ struct PreferencesView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - 6. Beautify Page (corners, shadow, device frames)
+    // MARK: - 6. Beautify Page (corners, shadow, device frames, watermark)
 
     private var beautifyPage: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    // Rounded corners and window shadow: the beautifying applied to every capture
-                    // that is not put in a device frame.
-                    VStack(alignment: .leading, spacing: 12) {
-                        sectionTitle(
-                            L10n.t("圆角与阴影", "Corners and Shadow", isEnglish: en),
-                            subtitle: L10n.t("用于不加外壳的截图。", "For captures without a device frame.", isEnglish: en)
-                        )
-
-                        Toggle(L10n.t("圆角", "Rounded corners", isEnglish: en), isOn: $store.config.auto_round_corners)
-                        if store.config.auto_round_corners {
-                            sliderRow(
-                                title: L10n.t("半径", "Radius", isEnglish: en),
-                                value: Binding(
-                                    get: { Double(store.config.corner_radius_px) },
-                                    set: { store.config.corner_radius_px = UInt32($0.rounded()) }
-                                ),
-                                range: 4...48,
-                                readout: "\(store.config.corner_radius_px) px"
-                            )
-                        }
-
-                        Divider()
-
-                        Toggle(isOn: $store.config.add_shadow) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L10n.t("窗口截图加阴影", "Shadow on window captures", isEnglish: en))
-                                Text(L10n.t(
-                                    "点选窗口截图时加上 macOS 风格的阴影；框选区域保持原尺寸，不加透明边。",
-                                    "Window captures get a macOS-style shadow. Area captures keep their exact size, with no transparent margin.",
-                                    isEnglish: en
-                                ))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        if store.config.add_shadow {
-                            sliderRow(
-                                title: L10n.t("大小", "Size", isEnglish: en),
-                                value: Binding(
-                                    get: { Double(store.config.shadow_size_px) },
-                                    set: { store.config.shadow_size_px = UInt32($0.rounded()) }
-                                ),
-                                range: 4...40,
-                                readout: "\(store.config.shadow_size_px) px"
-                            )
-                        }
-                    }
-                    .padding(16)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                    )
-
-                    // 3-Column Apple Device Mockup Gallery
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            sectionTitle(
-                                L10n.t("外壳", "Frame", isEnglish: en),
-                                subtitle: L10n.t("MacBook、iMac、Studio Display、iPhone、iPad 和 macOS 窗口。", "MacBook, iMac, Studio Display, iPhone, iPad, or a macOS window.", isEnglish: en)
-                            )
-                            Spacer()
-                            statusPill(
-                                text: store.config.beautify_frame_style.displayName(isEnglish: en),
-                                color: .accentColor
-                            )
-                        }
-
-                        LazyVGrid(
-                            columns: [
-                                GridItem(.flexible(), spacing: 14),
-                                GridItem(.flexible(), spacing: 14),
-                                GridItem(.flexible(), spacing: 14)
-                            ],
-                            spacing: 14
-                        ) {
-                            ForEach(DeviceFrameStyle.allCases) { style in
-                                deviceMockupCard(style: style)
-                            }
-                        }
-                    }
-
-                    // Compact Backdrop & Padding Settings Card
-                    VStack(alignment: .leading, spacing: 14) {
-                        sectionTitle(
-                            L10n.t("背景", "Backdrop", isEnglish: en),
-                            subtitle: L10n.t("透明或渐变背景。截图工具栏里的 ✨ 也能开关外壳。", "Transparent or gradient. The ✨ button in the capture toolbar also toggles frames.", isEnglish: en)
-                        )
-
-                        // Backdrop Swatches
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(BeautifyPreset.allCases) { preset in
-                                    backdropSwatchButton(preset: preset)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-
-                        Divider()
-
-                        sliderRow(
-                            title: L10n.t("边距", "Padding", isEnglish: en),
-                            value: Binding(
-                                get: { Double(store.config.beautify_padding_px) },
-                                set: { store.config.beautify_padding_px = UInt32($0.rounded()) }
-                            ),
-                            range: 16...120,
-                            readout: "\(store.config.beautify_padding_px) px"
-                        )
-
-                        Divider()
-
-                        Toggle(
-                            L10n.t("普通截图（\(captureKey)）也加外壳", "Also frame regular captures (\(captureKey))", isEnglish: en),
-                            isOn: $store.config.beautify_enabled
-                        )
-                    }
-                    .padding(16)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        Form {
+            // Rounded corners and window shadow: the beautifying applied to every capture that is
+            // not put in a device frame.
+            Section {
+                Toggle(L10n.t("圆角", "Rounded corners", isEnglish: en), isOn: $store.config.auto_round_corners)
+                if store.config.auto_round_corners {
+                    sliderRow(
+                        title: L10n.t("半径", "Radius", isEnglish: en),
+                        value: Binding(
+                            get: { Double(store.config.corner_radius_px) },
+                            set: { store.config.corner_radius_px = UInt32($0.rounded()) }
+                        ),
+                        range: 4...48,
+                        readout: "\(store.config.corner_radius_px) px"
                     )
                 }
-                .padding(20)
-            }
-            .background(Color(nsColor: .windowBackgroundColor))
 
-            Divider()
-
-            // Dedicated Bottom Action Bar (matching iShot-style "保存截图至 ... [去体验]")
-            HStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    Text(L10n.t("输出到", "Output to", isEnglish: en))
-                        .font(.system(size: 12.5, weight: .medium))
+                Toggle(isOn: $store.config.add_shadow) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("窗口截图加阴影", "Shadow on window captures", isEnglish: en))
+                        Text(L10n.t(
+                            "点选窗口截图时加上 macOS 风格的阴影；框选区域保持原尺寸，不加透明边。",
+                            "Window captures get a macOS-style shadow. Area captures keep their exact size, with no transparent margin.",
+                            isEnglish: en
+                        ))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                    Picker("", selection: $store.config.beautify_output_mode) {
-                        ForEach(BeautifyOutputMode.allCases) { mode in
-                            Text(mode.displayName(isEnglish: en)).tag(mode)
-                        }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    .labelsHidden()
-                    .frame(width: 136)
                 }
-
-                Spacer()
-
-                Button {
-                    onBeautifyClipboard()
-                } label: {
-                    Label(
-                        L10n.t("给剪贴板图片加壳", "Frame Clipboard Image", isEnglish: en),
-                        systemImage: "doc.on.clipboard"
+                if store.config.add_shadow {
+                    sliderRow(
+                        title: L10n.t("大小", "Size", isEnglish: en),
+                        value: Binding(
+                            get: { Double(store.config.shadow_size_px) },
+                            set: { store.config.shadow_size_px = UInt32($0.rounded()) }
+                        ),
+                        range: 4...40,
+                        readout: "\(store.config.shadow_size_px) px"
                     )
                 }
-                .controlSize(.regular)
-
-                Button {
-                    onTriggerBeautifyCapture()
-                } label: {
-                    Text(L10n.t("试一下", "Try", isEnglish: en))
-                        .font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 14)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
+            } header: {
+                Text(L10n.t("圆角与阴影", "Corners and Shadow", isEnglish: en))
+            } footer: {
+                Text(L10n.t("用于不加外壳的截图。", "For captures without a device frame.", isEnglish: en))
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 11)
-            .background(.regularMaterial)
+
+            Section {
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3),
+                    spacing: 14
+                ) {
+                    ForEach(DeviceFrameStyle.allCases) { style in
+                        deviceMockupCard(style: style)
+                    }
+                }
+                .padding(.vertical, 4)
+
+                Toggle(
+                    captureKey.isEmpty
+                        ? L10n.t("普通截图也加外壳", "Also frame regular captures", isEnglish: en)
+                        : L10n.t("普通截图（\(captureKey)）也加外壳", "Also frame regular captures (\(captureKey))", isEnglish: en),
+                    isOn: $store.config.beautify_enabled
+                )
+
+                Picker(L10n.t("加壳后输出到", "Send framed images to", isEnglish: en), selection: $store.config.beautify_output_mode) {
+                    ForEach(BeautifyOutputMode.allCases) { mode in
+                        Text(mode.displayName(isEnglish: en)).tag(mode)
+                    }
+                }
+            } header: {
+                Text(L10n.t("外壳", "Frame", isEnglish: en))
+            } footer: {
+                Text(L10n.t(
+                    "MacBook、iMac、Studio Display、iPhone、iPad 或 macOS 窗口。截图工具栏里的 ✨ 也能开关外壳。",
+                    "MacBook, iMac, Studio Display, iPhone, iPad, or a macOS window. The ✨ button in the capture toolbar also turns frames on or off.",
+                    isEnglish: en
+                ))
+            }
+
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(BeautifyPreset.allCases) { preset in
+                            backdropSwatchButton(preset: preset)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                sliderRow(
+                    title: L10n.t("边距", "Padding", isEnglish: en),
+                    value: Binding(
+                        get: { Double(store.config.beautify_padding_px) },
+                        set: { store.config.beautify_padding_px = UInt32($0.rounded()) }
+                    ),
+                    range: 16...120,
+                    readout: "\(store.config.beautify_padding_px) px"
+                )
+            } header: {
+                Text(L10n.t("背景", "Backdrop", isEnglish: en))
+            } footer: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(L10n.t("透明或渐变背景，放在外壳后面。", "Transparent or a gradient, behind the frame.", isEnglish: en))
+                    Spacer()
+                    Button(L10n.t("给剪贴板图片加壳", "Frame Clipboard Image", isEnglish: en), action: onBeautifyClipboard)
+                        .controlSize(.small)
+                    Button(L10n.t("加壳截图", "Capture with Frame", isEnglish: en), action: onTriggerBeautifyCapture)
+                        .controlSize(.small)
+                }
+            }
+
+            watermarkSection
         }
+        .formStyle(.grouped)
     }
 
     private func deviceMockupCard(style: DeviceFrameStyle) -> some View {
@@ -1540,7 +1492,15 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("更新", "Updates", isEnglish: en))
             }
+        }
+        .formStyle(.grouped)
+    }
 
+    // MARK: - 10. Advanced Page
+
+    /// What only some people need: calling myShot from other tools, and the settings file itself.
+    private var advancedPage: some View {
+        Form {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(L10n.t("可通过 URL Scheme、快捷指令和 Raycast 调用：", "Call myShot from URL schemes, Shortcuts, or Raycast:", isEnglish: en))
@@ -1612,7 +1572,10 @@ struct PreferencesView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - 10. About Page (Open-Source Standard)
+    // MARK: - 11. About Page (Open-Source Standard)
+
+    private static let repositoryURL = URL(string: "https://github.com/xmllein/myShot")!
+    private static let newIssueURL = URL(string: "https://github.com/xmllein/myShot/issues/new/choose")!
 
     private var aboutPage: some View {
         ScrollView {
@@ -1651,14 +1614,8 @@ struct PreferencesView: View {
                 .padding(.top, 10)
 
                 // Open-source principles & tech stack
+                // What stays on the Mac is told once, under General → Privacy.
                 VStack(alignment: .leading, spacing: 12) {
-                    aboutInfoRow(
-                        icon: "lock.shield.fill",
-                        color: .green,
-                        title: L10n.t("本地运行", "Runs Locally", isEnglish: en),
-                        detail: L10n.t("默认不联网，无遥测，不上传。截图、录屏和 OCR 都在本机完成。", "Offline by default. No telemetry, no uploads. Capture, recording, and OCR stay on your Mac.", isEnglish: en)
-                    )
-                    Divider()
                     aboutInfoRow(
                         icon: "cpu.fill",
                         color: .blue,
@@ -1680,22 +1637,24 @@ struct PreferencesView: View {
                         .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                 )
 
+                // Where the project lives; these open in the browser.
                 HStack(spacing: 10) {
-                    Button {
-                        onShowWelcome()
-                    } label: {
-                        Label(L10n.t("显示欢迎窗口", "Show Welcome Window", isEnglish: en), systemImage: "sparkles")
+                    Link(destination: Self.repositoryURL) {
+                        Label(L10n.t("源代码", "Source Code", isEnglish: en), systemImage: "chevron.left.forwardslash.chevron.right")
                     }
-                    Button {
-                        onOpenSaveDir()
-                    } label: {
-                        Label(L10n.t("打开保存目录", "Open Save Folder", isEnglish: en), systemImage: "folder")
+                    Link(destination: UpdateCheckerService.releasesPageURL) {
+                        Label(L10n.t("更新日志", "Release Notes", isEnglish: en), systemImage: "list.bullet.rectangle")
                     }
-                    Button {
-                        onCheckForUpdates()
-                    } label: {
-                        Label(L10n.t("检查更新", "Check for Updates", isEnglish: en), systemImage: "arrow.triangle.2.circlepath")
+                    Link(destination: Self.newIssueURL) {
+                        Label(L10n.t("反馈问题", "Report a Problem", isEnglish: en), systemImage: "exclamationmark.bubble")
                     }
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    onCheckForUpdates()
+                } label: {
+                    Label(L10n.t("检查更新", "Check for Updates", isEnglish: en), systemImage: "arrow.triangle.2.circlepath")
                 }
             }
             .padding(24)
@@ -1731,16 +1690,6 @@ struct PreferencesView: View {
                 .font(.caption)
                 .foregroundStyle(.orange)
                 .lineLimit(1)
-        }
-    }
-
-    private func sectionTitle(_ title: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.system(size: 13.5, weight: .semibold))
-            Text(subtitle)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
         }
     }
 

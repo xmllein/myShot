@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Search in Settings**: type in the sidebar to list only the pages that hold a setting, in English or Chinese whatever the interface language (for example “watermark”, “倒计时”, “dim”).
-- **Settings file**: *Settings → General → Configuration* shows `config.json` in Finder, and exports or imports the settings for another Mac. An import keeps this Mac’s save folder when the imported one does not exist here, and a file that is not a myShot settings file is refused.
+- **Settings file**: *Settings → Advanced → Configuration* shows `config.json` in Finder, and exports or imports the settings for another Mac. An import keeps this Mac’s save folder when the imported one does not exist here, and a file that is not a myShot settings file is refused.
 - **Capture screen options** in *Settings → Capture*: how dark the area outside the selection is, leaving desktop icons out of captures (the wallpaper shows instead), and the system screenshot sound when a capture is copied, saved, or pinned. All off or unchanged by default.
 - **Hide the menu bar icon** in *Settings → General*. Hotkeys keep working, the icon comes back while recording, and opening myShot again from Finder or Spotlight shows Settings.
 - **History grouped by date** under Today, Yesterday, Previous 7 Days, Previous 30 Days, and then by month; ↑ and ↓ move by row across the headings. **Export** (`⌘E`) copies the selected captures into a folder, named by when they were taken, and shows them in Finder.
@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Annotation defaults** in *Settings → Annotate*: color (the palette or any other color), stroke width, text size, and mosaic or frosted-glass blur with its strength. *Remember the last style* (on by default) starts each capture with the style used last, now also after a relaunch; changing a default starts from the new defaults.
 - **Recording settings** in *Settings → Recording*: video quality (High, Standard, Small file), full Retina or 1× resolution, GIF maximum width, the countdown before recording (none, 3, or 5 seconds; it was always 3), whether the pointer is recorded (it used to follow the screenshot setting), and a separate folder for recordings.
 - **Thumbnail settings** in *Settings → Output*: turn the floating thumbnail off (a one-line confirmation shows instead), put it in any corner, and choose how long it stays.
-- **JPEG and WebP quality** slider in *Settings → Output*, and a custom color for the watermark.
+- **JPEG and WebP quality** slider in *Settings → Output*, and a custom color for the watermark (*Settings → Beautify*).
 - **Reopen Closed Pin** in the menu bar menu brings back the pin closed last, where it was, with its annotations drawn in. Double-click to close a pin can be turned off in *Settings → Pin*, whose list of controls now covers annotate, compare, grid, nudging, ⌥-drag, copy, and save. The first two pins show a one-line hint of their controls.
 - **Loupe**: a swatch of the color under the pointer, a pixel grid when zoomed in enough, the sampled pixel outlined, and larger text.
 - **Welcome window on first launch**: shows where myShot lives (the menu bar), walks through the Screen Recording permission with a button that reopens myShot once it is allowed (macOS applies it only to a new process), lists the main hotkeys, and offers *Open at login*. It also opens when a capture is started without the permission, instead of a message asking to relaunch by hand. Existing installs do not see it.
@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Capture overlay keyboard and modifier controls**: arrow keys move the selected annotation, or the selection, by 1 px (10 px with ⇧); ⌥ + arrow resizes the selection; ⇧ while dragging makes squares and circles and snaps arrows to 45°; ⌘C copies like Enter.
 - Raycast script commands for *Capture Last Area*, *Delayed Capture* (with an optional number of seconds), and *Frame Clipboard Image*, and a *Frame Clipboard Image* action in the Shortcuts app (with Simplified and Traditional Chinese names).
 - **Notes on history entries**: right-click an entry and choose *Add Note…*; the note shows on the card and is found by search. The right-click menu also has Copy, Edit, Pin Again, Reveal in Finder / Save to File, and Delete.
-- `myshot://preferences?tab=…` opens Settings on that page (`hotkeys`, `capture`, `output`, `record`, `beautify`, `annotation`, `pin`, `general`, `about`, or aliases such as `watermark` and `privacy`); the parameter used to be ignored.
+- `myshot://preferences?tab=…` opens Settings on that page (`hotkeys`, `capture`, `output`, `record`, `beautify`, `annotation`, `pin`, `general`, `advanced`, `about`, or aliases such as `watermark`, `privacy`, and `automation`); the parameter used to be ignored.
 - **Black and gray** in the annotation palette (now 2 × 5), with color names as tooltips and for VoiceOver. Pins get black too.
 - The annotation color and sizes you last used carry over to the next capture in the same session.
 - **Recording in the menu bar**: while recording, the menu bar icon turns into a red dot with the elapsed time, and the menu item reads *Stop Recording*.
@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI marks every compiler warning on its line and lists them in the job summary (`scripts/check-warnings.sh`); adding `.github/warning-budget` makes it fail when warnings go above that number.
 
 ### Changed
+- **Settings regrouped.** A new *Advanced* page holds automation (URL scheme, Shortcuts, Raycast) and the settings file (show, import, export, restore defaults), so *General* keeps privacy, startup, language, permissions, and updates. *Output* now has *Saving* and *When Done* (copy, Finder, confirmation, thumbnail) sections, and the watermark moved to *Beautify*, which uses the same grouped layout as the other pages instead of its own cards and bottom bar. The bottom bar of the window only shows while Screen Recording is not allowed or to confirm something just done. *About* links to the source code, release notes, and issue reports instead of repeating the privacy summary. `myshot://preferences?tab=watermark` now opens *Beautify*.
 - **Preferences is now called Settings** everywhere (menus, window title, README), as in macOS 13 and later.
 - **Quick Start is no longer a Settings page**; its content was the welcome window’s. Settings opens on *General* the first time, where *Show…* brings the welcome window back, which now also mentions the `?` key sheet. `myshot://preferences?tab=start` opens *General*.
 - **A QR code or barcode in the selection shows as a small badge** under the toolbar instead of the full bar; click it for the content, Copy, and Open.
