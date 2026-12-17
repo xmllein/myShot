@@ -620,7 +620,6 @@ final class AppConfigStore: ObservableObject {
             guard !isLoading else { return }
             scheduleSave()
             if oldValue.language != config.language {
-                statusMessage = L10n.t("界面语言已更新", "Interface language updated")
                 onLanguageChanged?()
             }
             if oldValue.hotkeys != config.hotkeys {
@@ -628,7 +627,6 @@ final class AppConfigStore: ObservableObject {
             }
         }
     }
-    @Published var statusMessage: String = ""
     /// A Preferences page to show, set by `myshot://preferences?tab=…`; Preferences clears it.
     @Published var requestedPreferencesCategory: PrefCategory?
     @Published var hasScreenPermission: Bool = false
@@ -675,7 +673,6 @@ final class AppConfigStore: ObservableObject {
         self.config = loaded
         self.unreportedProblem = problem
         self.hasScreenPermission = CGPreflightScreenCaptureAccess()
-        self.statusMessage = L10n.t("按 \(HotkeyDisplay.symbols(loaded.hotkeys.capture_area)) 截图", "Press \(HotkeyDisplay.symbols(loaded.hotkeys.capture_area)) to capture")
     }
 
     private static var configURL: URL {
@@ -806,7 +803,6 @@ final class AppConfigStore: ObservableObject {
         L10n.sync(language: config.language)
         isLoading = false
         scheduleSave()
-        statusMessage = L10n.t("已恢复默认设置", "Defaults restored")
         onLanguageChanged?()
         onHotkeysChanged?()
     }

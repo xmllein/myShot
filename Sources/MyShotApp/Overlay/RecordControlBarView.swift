@@ -45,7 +45,7 @@ final class RecordSessionState: ObservableObject {
 
     func refreshMicDevices() {
         self.availableMicDevices = AudioInputDeviceManager.listInputDevices()
-        self.defaultMicName = AudioInputDeviceManager.defaultInputDeviceName() ?? L10n.t("默认麦克风", "Default Mic")
+        self.defaultMicName = AudioInputDeviceManager.defaultInputDeviceName() ?? L10n.t("默认麦克风", "Default Microphone")
         if let uid = selectedMicDeviceUID, !availableMicDevices.contains(where: { $0.uid == uid }) {
             selectedMicDeviceUID = nil
         }
@@ -215,8 +215,8 @@ struct RecordControlBarView: View {
                         if state.showInputHighlights && !RecordInputHighlightController.hasInputMonitoringPermission() {
                             RecordInputHighlightController.requestInputMonitoringPermission()
                             state.errorMessage = L10n.t(
-                                "全局按键提示需在「系统设置 > 隐私与安全性 > 输入监控」中授权 myShot",
-                                "Global keystroke HUD requires Input Monitoring permission in System Settings"
+                                "显示按键需要在“系统设置 › 隐私与安全性 › 输入监控”中允许 myShot",
+                                "Showing keystrokes needs myShot allowed in System Settings › Privacy & Security › Input Monitoring"
                             )
                         } else if !state.showInputHighlights {
                             state.errorMessage = nil
@@ -230,7 +230,7 @@ struct RecordControlBarView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .iconToggleHelp(L10n.t("按键与鼠标点击高亮提示", "Keystroke & Mouse Click Highlights"), isOn: state.showInputHighlights)
+                    .iconToggleHelp(L10n.t("显示按键与点击", "Show keystrokes and clicks"), isOn: state.showInputHighlights)
 
                     Button {
                         state.showCursor.toggle()
@@ -257,7 +257,7 @@ struct RecordControlBarView: View {
                     Button(action: onStart) {
                         HStack(spacing: 5) {
                             Circle().fill(Color.white).frame(width: 7, height: 7)
-                            Text(L10n.t("开始录制", "Start")).font(.system(size: 12, weight: .semibold))
+                            Text(L10n.t("开始录制", "Start Recording")).font(.system(size: 12, weight: .semibold))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -339,7 +339,7 @@ struct RecordControlBarView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(L10n.t("停止并保存 (\(state.recordHotkey))", "Stop & Save (\(state.recordHotkey))"))
+                    .help(L10n.t("停止并保存 (\(state.recordHotkey))", "Stop and Save (\(state.recordHotkey))"))
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)

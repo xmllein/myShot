@@ -12,9 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Input Monitoring** in *Settings → General → Permissions*, which keystroke highlights need. It used to be listed under Accessibility.
 
 ### Changed
+- **Settings → General** starts with startup, language, permissions, and updates; the privacy summary moved to the bottom. Optional permissions that are off (Accessibility, Input Monitoring, Microphone, Camera) show a gray *Off* instead of an orange warning; only Screen Recording, which captures need, is shown as a problem.
+- **The delayed capture's wait** is set on *Settings → Capture*, with the other capture options; the Hotkeys page shows it next to *Try*. *Restore Default Hotkeys…* asks first.
+- **Both save folders on Settings → Output**: *Save recordings to* moved there from *Recording*, next to *Save Location*. Folders show with `~` for the home folder (the full path on hover), and a recordings folder goes back with *Same as Captures*.
+- The pin opacity preview in *Settings → Pin* shows a pin over a window, so what shows through is visible.
+- Watermark presets mark the one the watermark matches now, and deleting one asks first.
+- **Settings → Hotkeys** opens on the hotkeys that can be changed; the fixed keys for capturing and pins are folded under *Keys While Capturing and in Pins* (*Show* / *Hide*, remembered), and shown while searching Settings.
+- Watermark presets can be renamed (right-click a preset).
+- *Settings → Advanced* links to the Raycast scripts on GitHub, since a DMG or Homebrew install has no copy of the repository. *Check for Updates* is no longer repeated on the About page; it is under *General → Updates*.
+- The capture toolbar’s *More* row is grouped: other capture modes (Scrolling Capture, Record), changes to this capture (Size, Auto-Redact), and other ways to finish (Recognize Text, Save As).
+- Pin, recording, and scrolling-capture bars use the same words as the rest of myShot: *Copy* on the scrolling-capture bar, *Start Recording* and *Stop and Save* on the recording bar, *Allow…* instead of *Grant Access*, *Show keystrokes and clicks*, *Click-Through: On*, and macOS-style English throughout. Messages that send you to System Settings name the pane the same way (System Settings › Privacy & Security › …; Login Items under General).
 - Interface text: Chinese and English say the same thing everywhere (the countdown says *About to capture* / *About to record*; *Record mouse cursor*), one term is used per feature (redact, backdrop, scrolling capture, settings file, save folder, *Show in Finder*), and English follows macOS style (curly quotes and apostrophes, title case in menus).
 
 ### Fixed
+- **The capture toolbar stays put** when *More*, the size row, the beautify bar, or a tool’s options open: they open away from the selection (further down under it, further up over it or inside a full-screen selection) instead of moving the whole toolbar to the other side of the selection. Dragging the toolbar moves its main row; the rows follow on whichever side fits.
+- **Copy only copies** in *Capture with Frame*: Enter and the Copy button put the framed capture on the clipboard and show the thumbnail, as in any capture. Before, they followed *Send framed images to*, which by default also saved a file. That setting, now *Framed clipboard images go to*, is for *Frame Clipboard Image* only.
+- *Settings → General → Permissions* has *Allowed? Reopen myShot* while Screen Recording is not allowed, as the welcome window does, instead of asking to quit and reopen by hand.
 - **Window captures follow the window’s own corners**: what was behind a rounded corner (the desktop, another window) is left out, whatever radius the system gives that window. On macOS 13, or when a window’s outline can’t be read, window captures get the usual 10 pt corner (or the radius set in *Rounded corners*). ⇧-click multi-window captures do the same, and the shadow follows the corners.
 - **Several displays**: with a selection on one display, moving the pointer to another no longer takes its keys (a tool key such as R was read there as a color pick and ended the capture), and a click on the other display no longer throws away the annotations.
 - Text being typed in the capture overlay or the re-edit window keeps the keyboard when the pointer leaves and comes back.

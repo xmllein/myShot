@@ -212,6 +212,9 @@ final class OverlayToolbarState: ObservableObject {
         }
     }
     @Published var editOnlyMode: Bool = false
+    /// Whether the panels (More, size, sub-panel, …) are stacked over the primary bar instead of
+    /// under it. Set by the canvas, which places the bar, so they open away from the selection.
+    @Published var panelsAbove: Bool = false
     @Published var isSmartRedacting: Bool = false
     @Published var isDraggingToolbar: Bool = false
     /// How `statusToast` looks: a confirmation, a reason something could not be done, or a note.
@@ -329,6 +332,14 @@ final class OverlayToolbarState: ObservableObject {
     }
 }
 
+/// Sizes the capture canvas needs to place the toolbar. Kept outside the view, so they can be read
+/// from anywhere without the view's main-actor isolation.
+enum OverlayToolbarMetrics {
+    /// Height of the primary bar. Fixed, so the canvas can place the bar itself (not the whole
+    /// stack of panels) next to the selection, and keep it there while panels open and close.
+    static let primaryBarHeight: CGFloat = 42
+}
+
 struct OverlayToolbarView: View {
     @ObservedObject var state: OverlayToolbarState
     let onUndo: () -> Void
@@ -376,59 +387,37 @@ struct OverlayToolbarView: View {
     /// Width of the labels in front of the sub-panel sliders, so the sliders line up.
     private let sliderLabelWidth: CGFloat = 50
 
+    /// The rows that open under the primary bar (or over it, when the bar sits above the
+    /// selection), nearest the bar first.
+    private enum Panel: Hashable {
+        case toast, moreActions, sizeBar, barcode, beautify, subPanel
+    }
+
+    private var visiblePanels: [Panel] {
+        var panels: [Panel] = []
+        if let toast = state.statusToast, !toast.isEmpty { panels.append(.toast) }
+        if state.showsMoreActions { panels.append(.moreActions) }
+        if state.showsSizeBar && !state.editOnlyMode { panels.append(.sizeBar) }
+        if !state.detectedBarcodes.isEmpty { panels.append(.barcode) }
+        if state.beautifyEnabled { panels.append(.beautify) }
+        if state.showsSubPanel { panels.append(.subPanel) }
+        // Stacked upward, the nearest row is the last one in the column.
+        return state.panelsAbove ? panels.reversed() : panels
+    }
+
     var body: some View {
+        let panelTransition = AnyTransition.opacity.combined(with: .move(edge: state.panelsAbove ? .bottom : .top))
         VStack(alignment: .leading, spacing: 6) {
-            primaryBar
-
-            if let toast = state.statusToast, !toast.isEmpty {
-                // Every overlay message comes through here: what was done, why an action could not
-                // start, or a note. The icon and outline tell them apart at a glance.
-                let kind = state.statusToastKind
-                HStack(spacing: 6) {
-                    Image(systemName: kind.symbol)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(kind.tint)
-                    Text(toast)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.white)
+            if state.panelsAbove {
+                ForEach(visiblePanels, id: \.self) { panel in
+                    panelView(panel).transition(panelTransition)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: Capsule())
-                .overlay(Capsule().stroke(kind.tint.opacity(0.45), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
-                .transition(.opacity)
-            }
-
-            if state.showsMoreActions {
-                moreActionsBar
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            if state.showsSizeBar && !state.editOnlyMode {
-                sizeBar
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            if !state.detectedBarcodes.isEmpty {
-                Group {
-                    if state.barcodeBarExpanded {
-                        barcodeRecognitionBar
-                    } else {
-                        barcodeBadge
-                    }
+                primaryBar
+            } else {
+                primaryBar
+                ForEach(visiblePanels, id: \.self) { panel in
+                    panelView(panel).transition(panelTransition)
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            if state.beautifyEnabled {
-                beautifyBar
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-
-            if state.showsSubPanel {
-                contextualSubPanel
-                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .animation(.easeOut(duration: 0.14), value: state.showsSubPanel)
@@ -440,8 +429,52 @@ struct OverlayToolbarView: View {
         .animation(.easeOut(duration: 0.14), value: state.statusToast)
     }
 
+    @ViewBuilder
+    private func panelView(_ panel: Panel) -> some View {
+        switch panel {
+        case .toast:
+            if let toast = state.statusToast {
+                toastView(toast)
+            }
+        case .moreActions:
+            moreActionsBar
+        case .sizeBar:
+            sizeBar
+        case .barcode:
+            if state.barcodeBarExpanded {
+                barcodeRecognitionBar
+            } else {
+                barcodeBadge
+            }
+        case .beautify:
+            beautifyBar
+        case .subPanel:
+            contextualSubPanel
+        }
+    }
+
+    /// Every overlay message comes through here: what was done, why an action could not start,
+    /// or a note. The icon and outline tell them apart at a glance.
+    private func toastView(_ toast: String) -> some View {
+        let kind = state.statusToastKind
+        return HStack(spacing: 6) {
+            Image(systemName: kind.symbol)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(kind.tint)
+            Text(toast)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(FloatingBarStyle.background, in: Capsule())
+        .overlay(Capsule().stroke(kind.tint.opacity(0.45), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
+    }
+
     /// The less frequent actions, with their names and keys spelled out.
     private var moreActionsBar: some View {
+        // Three groups: other capture modes, changes to this capture, and other ways to finish it.
         HStack(spacing: 4) {
             if !state.editOnlyMode {
                 MoreActionButton(
@@ -458,6 +491,7 @@ struct OverlayToolbarView: View {
                     disabled: false,
                     action: onStartRecord
                 )
+                barDivider
                 MoreActionButton(
                     symbol: "aspectratio",
                     title: L10n.t("尺寸", "Size"),
@@ -471,19 +505,20 @@ struct OverlayToolbarView: View {
                 )
             }
             MoreActionButton(
-                symbol: "text.viewfinder",
-                title: L10n.t("识别文字", "Recognize Text"),
-                key: "O",
-                disabled: false,
-                action: onOCR
-            )
-            MoreActionButton(
                 symbol: state.isSmartRedacting ? "hourglass" : "wand.and.stars",
                 title: L10n.t("自动打码", "Auto-Redact"),
                 key: "I",
                 disabled: state.isSmartRedacting,
                 help: L10n.t("在本机识别并打码邮箱、手机号和 Token", "Find and redact emails, phone numbers, and tokens, on this Mac"),
                 action: onSmartRedact
+            )
+            barDivider
+            MoreActionButton(
+                symbol: "text.viewfinder",
+                title: L10n.t("识别文字", "Recognize Text"),
+                key: "O",
+                disabled: false,
+                action: onOCR
             )
             MoreActionButton(
                 symbol: "square.and.arrow.down.on.square",
@@ -495,7 +530,7 @@ struct OverlayToolbarView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.white.opacity(0.15), lineWidth: 1)
@@ -526,7 +561,7 @@ struct OverlayToolbarView: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: Capsule())
+            .background(FloatingBarStyle.background, in: Capsule())
             .overlay(Capsule().stroke(Color.green.opacity(0.45), lineWidth: 1))
             .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
         }
@@ -637,7 +672,7 @@ struct OverlayToolbarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.green.opacity(0.45), lineWidth: 1)
@@ -765,8 +800,8 @@ struct OverlayToolbarView: View {
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color(nsColor: NSColor(white: 0.12, alpha: 0.92)), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(height: OverlayToolbarMetrics.primaryBarHeight)
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .stroke(Color.white.opacity(state.isDraggingToolbar ? 0.34 : 0.16), lineWidth: 1)
@@ -1008,7 +1043,7 @@ struct OverlayToolbarView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.93)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.white.opacity(0.15), lineWidth: 1)
@@ -1068,7 +1103,7 @@ struct OverlayToolbarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.white.opacity(0.15), lineWidth: 1)
@@ -1164,7 +1199,7 @@ struct OverlayToolbarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.indigo.opacity(0.5), lineWidth: 1)

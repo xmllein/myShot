@@ -379,7 +379,7 @@ final class RecordSessionController {
                 self.inputHighlightController?.close()
                 self.inputHighlightController = nil
                 guard !self.cancelRequested else { return }
-                self.state.errorMessage = L10n.t("启动录屏失败：\(error.localizedDescription)", "Failed to start recording: \(error.localizedDescription)")
+                self.state.errorMessage = L10n.t("无法开始录屏：\(error.localizedDescription)", "Couldn’t start recording: \(error.localizedDescription)")
                 self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
             }

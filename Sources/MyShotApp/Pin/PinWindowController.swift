@@ -366,7 +366,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         tf.drawsBackground = true
         tf.isBordered = true
         tf.focusRingType = .none
-        tf.placeholderString = L10n.t("输入文字，回车确认", "Type & Enter")
+        tf.placeholderString = L10n.t("输入文字，回车确认", "Type text, press Enter")
         tf.delegate = self
         addSubview(tf)
         window?.makeFirstResponder(tf)
