@@ -1824,15 +1824,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = L10n.t("发现新版本 \(info.tagName)", "Update Available: \(info.tagName)")
-        let notesPreview = info.releaseNotes
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .prefix(360)
         let current = updateChecker.currentVersionString
-        let baseText = L10n.t(
+        alert.informativeText = L10n.t(
             "当前 v\(current)，最新 \(info.tagName)",
             "Current v\(current), latest \(info.tagName)"
         )
-        alert.informativeText = notesPreview.isEmpty ? baseText : "\(baseText)\n\n\(notesPreview)"
+        let notes = ReleaseNotesText.plain(info.releaseNotes)
+        if !notes.isEmpty {
+            alert.accessoryView = releaseNotesView(notes)
+        }
         alert.addButton(withTitle: L10n.t("下载", "Download"))
         alert.addButton(withTitle: L10n.t("跳过此版本", "Skip This Version"))
         alert.addButton(withTitle: L10n.t("稍后", "Later"))
@@ -1843,5 +1843,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else if response == .alertSecondButtonReturn {
             configStore.config.skipped_update_version = info.tagName
         }
+    }
+
+    /// The whole release notes, scrollable, instead of a cut-off preview in the alert's text.
+    private func releaseNotesView(_ notes: String) -> NSView {
+        let size = NSSize(width: 380, height: 180)
+        let scroll = NSScrollView(frame: NSRect(origin: .zero, size: size))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        scroll.autohidesScrollers = true
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.drawsBackground = false
+        textView.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.minSize = NSSize(width: 0, height: scroll.contentSize.height)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.string = notes
+        scroll.documentView = textView
+        return scroll
     }
 }

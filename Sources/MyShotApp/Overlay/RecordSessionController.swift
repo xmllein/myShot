@@ -165,7 +165,13 @@ final class RecordSessionController {
         }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, !self.state.isRecording else { return event }
+            guard let self else { return event }
+            if self.state.isRecording {
+                // Esc while recording asks before discarding, and a second Esc keeps recording.
+                guard event.keyCode == 53 else { return event }
+                self.state.confirmingDiscard.toggle()
+                return nil
+            }
             if event.keyCode == 53 { self.cancel(); return nil }
             if event.keyCode == 36 || event.keyCode == 76 { self.startRecording(); return nil }
             return event

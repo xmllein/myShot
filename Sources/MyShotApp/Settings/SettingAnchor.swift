@@ -6,7 +6,7 @@ enum SettingAnchor: String, CaseIterable, Hashable {
     // Hotkeys
     case globalHotkeys, fixedKeys
     // Capture
-    case crosshair, magnifier, doubleClick, delay, dim, captureCursor, desktopIcons, captureSound
+    case crosshair, magnifier, doubleClick, delay, barcodes, dim, captureCursor, desktopIcons, captureSound
     // Annotate
     case annotationColor, strokeWidth, textSize, redaction, rememberStyle
     // Output
@@ -27,7 +27,7 @@ enum SettingAnchor: String, CaseIterable, Hashable {
         switch self {
         case .globalHotkeys, .fixedKeys:
             return .hotkeys
-        case .crosshair, .magnifier, .doubleClick, .delay, .dim, .captureCursor, .desktopIcons, .captureSound:
+        case .crosshair, .magnifier, .doubleClick, .delay, .barcodes, .dim, .captureCursor, .desktopIcons, .captureSound:
             return .capture
         case .annotationColor, .strokeWidth, .textSize, .redaction, .rememberStyle:
             return .annotation
@@ -61,6 +61,7 @@ enum SettingAnchor: String, CaseIterable, Hashable {
         case .magnifier: return ("放大镜", "magnifier loupe")
         case .doubleClick: return ("选区内双击 双击", "double-click selection")
         case .delay: return ("延时截图 延时 等待 计时", "delayed capture delay wait timer")
+        case .barcodes: return ("二维码 条形码 扫码 识别", "qr code barcode scan detect")
         case .dim: return ("选区外变暗 变暗 遮罩 暗度", "dim outside selection overlay darken")
         case .captureCursor: return ("截取鼠标光标 光标 鼠标", "capture mouse cursor pointer")
         case .desktopIcons: return ("隐藏桌面图标 桌面图标 壁纸", "hide desktop icons wallpaper")

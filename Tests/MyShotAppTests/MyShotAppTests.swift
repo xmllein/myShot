@@ -2085,4 +2085,47 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(SizeEntryFieldKind.width.other, .height)
         XCTAssertEqual(SizeEntryFieldKind.height.other, .width)
     }
+
+    func testReleaseNotesShowAsPlainText() {
+        let markdown = """
+        ## What's Fixed in v1.0.6\r
+        \r
+        - **Enter Size…** no longer freezes. `Return` applies.
+        * See [the docs](https://example.com/docs) ![shot](a.png)
+        \r
+        ---
+        <!-- Release notes generated using configuration -->
+
+
+        **Full Changelog**: https://github.com/o/r/compare/v1.0.5...v1.0.6
+        """
+        XCTAssertEqual(ReleaseNotesText.plain(markdown), """
+        What's Fixed in v1.0.6
+
+        • Enter Size… no longer freezes. Return applies.
+        • See the docs
+
+        Full Changelog: https://github.com/o/r/compare/v1.0.5...v1.0.6
+        """)
+        XCTAssertEqual(ReleaseNotesText.plain("  \n\n"), "")
+    }
+
+    func testGIFOffersOnlyFrameRatesItCanPlay() {
+        XCTAssertEqual(RecordFormat.mp4.frameRates, [15, 30, 60])
+        XCTAssertEqual(RecordFormat.gif.frameRates, [15, 30])
+        XCTAssertEqual(RecordFormat.gif.supportedFrameRate(60), 30)
+        XCTAssertEqual(RecordFormat.gif.supportedFrameRate(15), 15)
+        XCTAssertEqual(RecordFormat.mov.supportedFrameRate(60), 60)
+        XCTAssertEqual(RecordFormat.mp4.supportedFrameRate(5), 15)
+    }
+
+    func testBarcodeDetectionIsOnUnlessTurnedOff() throws {
+        XCTAssertTrue(AppConfigModel.defaultConfig().detect_barcodes)
+        let old = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"save_dir":"/tmp"}"#.utf8))
+        XCTAssertTrue(old.detect_barcodes)
+        let off = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"detect_barcodes":false}"#.utf8))
+        XCTAssertFalse(off.detect_barcodes)
+        XCTAssertEqual(SettingAnchor.firstMatch("二维码", in: .capture), .barcodes)
+        XCTAssertEqual(SettingAnchor.barcodes.category, .capture)
+    }
 }
