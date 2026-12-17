@@ -372,7 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         menu.addItem(.separator())
 
-        add("截图识别文字", "Capture Text (OCR)", #selector(menuCaptureOCR), hotkey: hotkeys.capture_ocr)
+        add("识别文字", "Recognize Text", #selector(menuCaptureOCR), hotkey: hotkeys.capture_ocr)
         recordMenuItem = add("开始录屏", "Start Recording", #selector(menuRecordScreen), hotkey: hotkeys.capture_record)
         add("从剪贴板贴图", "Pin from Clipboard", #selector(menuPinFromClipboard), hotkey: hotkeys.pin_from_clipboard)
         add("给剪贴板图片加壳", "Frame Clipboard Image", #selector(menuBeautifyClipboard), hotkey: hotkeys.frame_clipboard)

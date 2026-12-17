@@ -72,7 +72,7 @@ struct DelayedCaptureAppIntent: AppIntent {
 
 @available(macOS 13.0, *)
 struct CaptureOCRAppIntent: AppIntent {
-    static var title: LocalizedStringResource = "Capture Text (OCR)"
+    static var title: LocalizedStringResource = "Recognize Text"
     static var description = IntentDescription("Select an area of the screen and recognize its text.")
     static var openAppWhenRun: Bool = true
 
@@ -153,7 +153,7 @@ struct MyShotAppShortcuts: AppShortcutsProvider {
                 "Extract text with \(.applicationName)",
                 "OCR screen with \(.applicationName)"
             ],
-            shortTitle: "Capture Text",
+            shortTitle: "Recognize Text",
             systemImageName: "text.viewfinder"
         )
         AppShortcut(

@@ -235,7 +235,7 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "myShot OCR"
+        win.title = L10n.t("识别文字", "Recognize Text")
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.level = .floating

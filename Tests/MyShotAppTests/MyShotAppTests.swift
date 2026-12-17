@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon
 import CoreGraphics
 import CoreImage
 import Foundation
@@ -1562,10 +1563,10 @@ final class MyShotAppTests: XCTestCase {
     func testHotkeyConfigSubscriptAndDuplicates() {
         var hotkeys = HotkeyConfigModel()
         XCTAssertTrue(HotkeyManager.duplicateActions(in: hotkeys).isEmpty)
-        XCTAssertEqual(hotkeys[.captureOCR], "Opt + O")
+        XCTAssertEqual(hotkeys[.captureOCR], "Ctrl + Shift + O")
 
-        hotkeys[.captureOCR] = "opt+a"
-        XCTAssertEqual(hotkeys.capture_ocr, "opt+a")
+        hotkeys[.captureOCR] = "ctrl+shift+a"
+        XCTAssertEqual(hotkeys.capture_ocr, "ctrl+shift+a")
         XCTAssertEqual(HotkeyManager.duplicateActions(in: hotkeys), [.captureArea, .captureOCR])
 
         for action in HotkeyAction.allCases {
@@ -1769,6 +1770,28 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(decoded.capture_area, "")
         XCTAssertNotNil(HotkeyDisplay.menuKeyEquivalent(decoded.scroll_capture))
         XCTAssertNil(HotkeyDisplay.menuKeyEquivalent(decoded.capture_area))
+    }
+
+    func testDefaultHotkeysTakeNoTypedCharacter() throws {
+        let defaults = HotkeyConfigModel()
+        // ⌥ and a letter types a character (å, ß, ø…); no default may take one.
+        for action in HotkeyAction.allCases where !defaults[action].isEmpty {
+            let parsed = try XCTUnwrap(HotkeyManager.parse(defaults[action]), "\(action)")
+            XCTAssertEqual(parsed.1 & UInt32(optionKey), 0, "\(action) uses ⌥")
+            XCTAssertNotEqual(parsed.1 & UInt32(controlKey), 0, "\(action) has no ⌃")
+        }
+        XCTAssertEqual(HotkeyDisplay.symbols(defaults.capture_area), "⌃⇧A")
+        XCTAssertEqual(defaults.capture_last_area, "")
+        XCTAssertEqual(defaults.open_history, "")
+        XCTAssertTrue(HotkeyManager.duplicateActions(in: defaults).isEmpty)
+
+        // Settings from an earlier myShot keep the ⌥ hotkeys it was using, also for missing keys.
+        let earlier = try JSONDecoder().decode(HotkeyConfigModel.self, from: Data(#"{"capture_area": "Opt + Q"}"#.utf8))
+        XCTAssertEqual(earlier.capture_area, "Opt + Q")
+        XCTAssertEqual(earlier.capture_ocr, "Opt + O")
+        XCTAssertEqual(earlier.open_history, "Opt + H")
+        let noHotkeys = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"save_dir": "/tmp"}"#.utf8))
+        XCTAssertEqual(noHotkeys.hotkeys, HotkeyConfigModel.earlierDefaults)
     }
 
     func testPreferencesReopenOnTheLastPage() {

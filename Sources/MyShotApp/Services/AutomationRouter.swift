@@ -31,7 +31,7 @@ enum AutomationRouter {
         AutomationEndpointDoc(id: "capture-last", url: "myshot://capture-last", zhTitle: "截取上次区域", enTitle: "Capture Last Area"),
         AutomationEndpointDoc(id: "capture-window", url: "myshot://capture-window", zhTitle: "截取光标下窗口", enTitle: "Capture Window Under Cursor"),
         AutomationEndpointDoc(id: "capture-fullscreen", url: "myshot://capture-fullscreen", zhTitle: "全屏截图", enTitle: "Capture Full Screen"),
-        AutomationEndpointDoc(id: "ocr", url: "myshot://ocr", zhTitle: "截图识别文字", enTitle: "Capture Text (OCR)"),
+        AutomationEndpointDoc(id: "ocr", url: "myshot://ocr", zhTitle: "识别文字", enTitle: "Recognize Text"),
         AutomationEndpointDoc(id: "record", url: "myshot://record", zhTitle: "开始 / 停止录屏", enTitle: "Start / Stop Recording"),
         AutomationEndpointDoc(id: "pin", url: "myshot://pin", zhTitle: "从剪贴板贴图", enTitle: "Pin from Clipboard"),
         AutomationEndpointDoc(id: "delayed", url: "myshot://delayed?seconds=3", zhTitle: "延时截图", enTitle: "Delayed Capture"),

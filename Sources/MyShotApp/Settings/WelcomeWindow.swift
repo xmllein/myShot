@@ -125,7 +125,7 @@ struct WelcomeView: View {
                     }
                     Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
                         hotkeyRow(L10n.t("截图", "Capture"), hotkeys.capture_area)
-                        hotkeyRow(L10n.t("识别文字", "Capture Text (OCR)"), hotkeys.capture_ocr)
+                        hotkeyRow(L10n.t("识别文字", "Recognize Text"), hotkeys.capture_ocr)
                         hotkeyRow(L10n.t("录屏", "Record Screen"), hotkeys.capture_record)
                         hotkeyRow(L10n.t("从剪贴板贴图", "Pin from Clipboard"), hotkeys.pin_from_clipboard)
                     }

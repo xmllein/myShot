@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **New default hotkeys take no typed character**: *Capture* `⌃⇧A`, *Recognize Text* `⌃⇧O`, *Start / Stop Recording* `⌃⇧W`, and *Pin from Clipboard* `⌃⇧S`. The old defaults were `⌥` and a letter, which types characters such as å, ß, and ø that a global hotkey took away. *Capture Last Area*, *Capture Window Under Cursor*, *Delayed Capture*, and *History* have no hotkey by default now; set them in *Settings → Hotkeys*. Updating keeps the hotkeys you have; *Restore Default Hotkeys…* switches to the new ones.
+- **One name for text recognition**: the menu bar, *Settings → Hotkeys*, the welcome window, the Shortcuts action, and the Raycast script say *Recognize Text* (识别文字), as the capture toolbar and pins already did, instead of *Capture Text (OCR)*.
+
+### Fixed
+- VoiceOver says which annotation tool is in use, whether Beautify is on, and whether the *More* row is open in the capture toolbar, and which device frame, backdrop, and color are chosen in Settings. The watermark colors in *Settings → Beautify* have names.
+
 ## [1.0.6] - 2026-12-17
 
 ### Fixed

@@ -2,7 +2,7 @@
 
 # Required parameters:
 # @raycast.schemaVersion 1
-# @raycast.title Offline OCR Capture
+# @raycast.title Recognize Text
 # @raycast.mode silent
 
 # Optional parameters:

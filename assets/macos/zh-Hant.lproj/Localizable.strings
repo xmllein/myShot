@@ -10,7 +10,7 @@
 "Delayed Screenshot" = "延遲截圖";
 "Start a countdown before capturing the screen with myShot." = "倒數結束後再用 myShot 截圖。";
 "Delay (Seconds)" = "延遲（秒）";
-"Capture Text (OCR)" = "辨識文字 (OCR)";
+"Recognize Text" = "辨識文字";
 "Select an area of the screen and recognize its text." = "框選螢幕區域並辨識其中的文字。";
 "Toggle Screen Recording" = "開始或停止錄影";
 "Start or stop myShot screen recording (MP4 / MOV / GIF)." = "開始或停止 myShot 錄影（MP4 / MOV / GIF）。";
@@ -21,7 +21,6 @@
 "Open Screenshot History" = "打開截圖歷史";
 "Open myShot screenshot history." = "打開 myShot 截圖歷史。";
 "Capture Area" = "截取區域";
-"Capture Text" = "辨識文字";
 "Record Screen" = "錄影";
 "Pin Clipboard" = "貼圖剪貼簿";
 "Screenshot History" = "截圖歷史";

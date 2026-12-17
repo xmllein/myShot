@@ -55,15 +55,17 @@ enum ImageFormatModel: String, Codable, CaseIterable, Identifiable {
 }
 
 struct HotkeyConfigModel: Codable, Equatable {
-    var capture_area: String = "Opt + A"
-    var capture_last_area: String = "Opt + L"
-    var capture_window_under_cursor: String = "Opt + Z"
-    var pin_from_clipboard: String = "Opt + S"
-    var capture_delayed: String = "Opt + D"
-    var capture_ocr: String = "Opt + O"
-    var capture_record: String = "Opt + W"
-    var open_history: String = "Opt + H"
-    /// Off by default (empty): every ⌥-letter taken globally is one the user can no longer type.
+    // Defaults for a new install. ⌃⇧ and a letter types nothing, unlike ⌥ and a letter (å, ß, ø…),
+    // so a global hotkey here takes no character from the user. Only the four main actions get
+    // one; the rest are off (empty) until the user sets them.
+    var capture_area: String = "Ctrl + Shift + A"
+    var capture_last_area: String = ""
+    var capture_window_under_cursor: String = ""
+    var pin_from_clipboard: String = "Ctrl + Shift + S"
+    var capture_delayed: String = ""
+    var capture_ocr: String = "Ctrl + Shift + O"
+    var capture_record: String = "Ctrl + Shift + W"
+    var open_history: String = ""
     var scroll_capture: String = ""
     var frame_clipboard: String = ""
     var capture_full_screen: String = ""
@@ -72,18 +74,36 @@ struct HotkeyConfigModel: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        capture_area = (try? c.decode(String.self, forKey: .capture_area)) ?? "Opt + A"
-        capture_last_area = (try? c.decode(String.self, forKey: .capture_last_area)) ?? "Opt + L"
-        capture_window_under_cursor = (try? c.decode(String.self, forKey: .capture_window_under_cursor)) ?? "Opt + Z"
-        pin_from_clipboard = (try? c.decode(String.self, forKey: .pin_from_clipboard)) ?? "Opt + S"
-        capture_delayed = (try? c.decode(String.self, forKey: .capture_delayed)) ?? "Opt + D"
-        capture_ocr = (try? c.decode(String.self, forKey: .capture_ocr)) ?? "Opt + O"
-        capture_record = (try? c.decode(String.self, forKey: .capture_record)) ?? "Opt + W"
-        open_history = (try? c.decode(String.self, forKey: .open_history)) ?? "Opt + H"
+        // A settings file is written by an earlier myShot. A key missing from it keeps the hotkey
+        // that myShot was using then, rather than the new default.
+        let earlier = HotkeyConfigModel.earlierDefaults
+        capture_area = (try? c.decode(String.self, forKey: .capture_area)) ?? earlier.capture_area
+        capture_last_area = (try? c.decode(String.self, forKey: .capture_last_area)) ?? earlier.capture_last_area
+        capture_window_under_cursor = (try? c.decode(String.self, forKey: .capture_window_under_cursor)) ?? earlier.capture_window_under_cursor
+        pin_from_clipboard = (try? c.decode(String.self, forKey: .pin_from_clipboard)) ?? earlier.pin_from_clipboard
+        capture_delayed = (try? c.decode(String.self, forKey: .capture_delayed)) ?? earlier.capture_delayed
+        capture_ocr = (try? c.decode(String.self, forKey: .capture_ocr)) ?? earlier.capture_ocr
+        capture_record = (try? c.decode(String.self, forKey: .capture_record)) ?? earlier.capture_record
+        open_history = (try? c.decode(String.self, forKey: .open_history)) ?? earlier.open_history
         scroll_capture = (try? c.decode(String.self, forKey: .scroll_capture)) ?? ""
         frame_clipboard = (try? c.decode(String.self, forKey: .frame_clipboard)) ?? ""
         capture_full_screen = (try? c.decode(String.self, forKey: .capture_full_screen)) ?? ""
     }
+
+    /// The defaults before 1.0.7, ⌥ and a letter. Settings written by those versions read with
+    /// these, so updating myShot never changes a hotkey someone is used to.
+    static let earlierDefaults: HotkeyConfigModel = {
+        var hotkeys = HotkeyConfigModel()
+        hotkeys.capture_area = "Opt + A"
+        hotkeys.capture_last_area = "Opt + L"
+        hotkeys.capture_window_under_cursor = "Opt + Z"
+        hotkeys.pin_from_clipboard = "Opt + S"
+        hotkeys.capture_delayed = "Opt + D"
+        hotkeys.capture_ocr = "Opt + O"
+        hotkeys.capture_record = "Opt + W"
+        hotkeys.open_history = "Opt + H"
+        return hotkeys
+    }()
 
     /// The spec configured for `action`.
     subscript(action: HotkeyAction) -> String {
@@ -128,7 +148,7 @@ extension HotkeyAction {
         case .captureWindowUnderCursor: return L10n.t("截取光标下窗口", "Capture Window Under Cursor", isEnglish: isEnglish)
         case .pinFromClipboard: return L10n.t("从剪贴板贴图", "Pin from Clipboard", isEnglish: isEnglish)
         case .captureDelayed: return L10n.t("延时截图", "Delayed Capture", isEnglish: isEnglish)
-        case .captureOCR: return L10n.t("截图识别文字", "Capture Text (OCR)", isEnglish: isEnglish)
+        case .captureOCR: return L10n.t("识别文字", "Recognize Text", isEnglish: isEnglish)
         case .captureRecord: return L10n.t("开始 / 停止录屏", "Start / Stop Recording", isEnglish: isEnglish)
         case .openHistory: return L10n.t("截图历史", "History", isEnglish: isEnglish)
         case .scrollCapture: return L10n.t("长截图", "Scrolling Capture", isEnglish: isEnglish)
@@ -591,7 +611,8 @@ struct AppConfigModel: Codable, Equatable {
         check_updates_automatically = (try? c.decode(Bool.self, forKey: .check_updates_automatically)) ?? def.check_updates_automatically
         skipped_update_version = (try? c.decodeIfPresent(String.self, forKey: .skipped_update_version)) ?? def.skipped_update_version
         language = (try? c.decode(AppLanguage.self, forKey: .language)) ?? def.language
-        hotkeys = (try? c.decode(HotkeyConfigModel.self, forKey: .hotkeys)) ?? def.hotkeys
+        // A settings file without hotkeys comes from an earlier myShot too (see `earlierDefaults`).
+        hotkeys = (try? c.decode(HotkeyConfigModel.self, forKey: .hotkeys)) ?? HotkeyConfigModel.earlierDefaults
         // A saved config without this key comes from a version before the welcome window: that
         // user already knows myShot, so it is not shown to them. A fresh install has no file at all.
         onboarding_completed = (try? c.decode(Bool.self, forKey: .onboarding_completed)) ?? true

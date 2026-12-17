@@ -1028,6 +1028,8 @@ struct PreferencesView: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .iconHelp(col.paletteName ?? L10n.t("颜色", "Color", isEnglish: en))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     ColorPicker(
                         "",
@@ -1487,6 +1489,7 @@ struct PreferencesView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func backdropSwatchButton(preset: BeautifyPreset) -> some View {
@@ -1520,6 +1523,7 @@ struct PreferencesView: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var checkerboardSwatch: some View {
@@ -1645,6 +1649,7 @@ struct PreferencesView: View {
                 }
                 .buttonStyle(.plain)
                 .iconHelp(col.paletteName ?? "")
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
             ColorPicker(
                 "",
