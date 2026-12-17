@@ -525,7 +525,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onCopy: { [weak self] in self?.finishWithAction(.copy) },
             onApplyAspectRatio: { [weak self] ratio in self?.applySelectionAspectRatio(ratio) },
             onApplyPixelSize: { [weak self] width, height in self?.applySelectionPixelSize(width: width, height: height) },
-            onEnterSize: { [weak self] in self?.promptForSelectionSize() }
+            onEnterSize: { [weak self] in self?.beginSelectionSizeEntry() },
+            onCommitSize: { [weak self] in self?.commitSelectionSizeEntry() },
+            onCancelSizeEntry: { [weak self] in self?.endSelectionSizeEntry() }
         )
         let host = NSHostingView(rootView: view)
         host.isHidden = true
@@ -680,9 +682,24 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard host.frame.contains(pt) else { return }
         if isInPrimaryToolbarDragArea(pt) {
             NSCursor.openHand.set()
+        } else if isOverToolbarTextField(pt) {
+            NSCursor.iBeam.set()
         } else {
             NSCursor.arrow.set()
         }
+    }
+
+    /// Whether `pt` (in the canvas) is over a text field in the toolbar, such as the size row's
+    /// width and height, which should show the text cursor rather than the toolbar's arrow.
+    private func isOverToolbarTextField(_ pt: CGPoint) -> Bool {
+        guard let host = toolbarHost, !host.isHidden else { return false }
+        var view = host.hitTest(pt)
+        while let current = view, current !== host {
+            if current is NSText { return true }
+            if let field = current as? NSTextField, field.isEditable { return true }
+            view = current.superview
+        }
+        return false
     }
 
     func handleToolbarWindowEvent(_ event: NSEvent, replay: (NSEvent) -> Void) -> Bool {
@@ -920,8 +937,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
-    /// Asks where to save, in a panel raised above the overlay. The file name follows the
-    /// file name template, and the format is the default one unless another extension is typed.
+    /// Asks where to save. The file name follows the file name template, and the format is the
+    /// default one unless another extension is typed.
+    ///
+    /// The overlays (on every display) step aside while the panel is open: it runs modally, so
+    /// one left over it, at screen-saver level, would hide the panel and take no clicks or keys
+    /// until the panel was answered, and the capture would look frozen. Cancelling puts them
+    /// back, annotations and all; choosing a file closes them anyway.
     private func chooseSaveAsURL(width: Int, height: Int, appName: String?) -> URL? {
         let format = config.default_format.effectiveFormat
         let panel = NSSavePanel()
@@ -938,10 +960,16 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             format: format.fileExtension
         )
         panel.nameFieldStringValue = "\(baseName).\(format.fileExtension)"
-        panel.level = NSWindow.Level(rawValue: (window?.level ?? .screenSaver).rawValue + 1)
+        // The color panel sits above the overlay; it would cover the save panel.
+        dismissColorPanel()
+        let overlays = NSApp.windows.filter { $0 is CaptureOverlayPanel && $0.isVisible }
+        overlays.forEach { $0.orderOut(nil) }
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
+        guard panel.runModal() == .OK, let url = panel.url else {
+            overlays.forEach { $0.orderFrontRegardless() }
+            return nil
+        }
+        return url
     }
 
     // MARK: - Selection Size
@@ -991,40 +1019,39 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         resizeSelection(to: size)
     }
 
-    /// A small dialog above the overlay for an exact width and height in pixels.
-    private func promptForSelectionSize() {
+    /// Opens the width and height fields in the size row, filled with the selection's size in
+    /// pixels, with the keyboard in the width field. They sit in the toolbar, not in a dialog:
+    /// a modal alert opened under the screen-saver-level overlay, out of sight, and held every
+    /// click and key until it was answered, so the capture looked frozen.
+    private func beginSelectionSizeEntry() {
         guard let sel = selection else { return }
+        commitActiveTextField()
         let scale = max(1, capture.scaleFactor)
-        let alert = NSAlert()
-        alert.messageText = L10n.t("选区尺寸", "Selection Size")
-        alert.informativeText = L10n.t("宽和高，单位为像素。", "Width and height, in pixels.")
-        let widthField = NSTextField(string: "\(Int((sel.width * scale).rounded()))")
-        let heightField = NSTextField(string: "\(Int((sel.height * scale).rounded()))")
-        for field in [widthField, heightField] {
-            field.alignment = .right
-            field.frame.size = NSSize(width: 80, height: 22)
-        }
-        let times = NSTextField(labelWithString: "×")
-        let row = NSStackView(views: [widthField, times, heightField])
-        row.orientation = .horizontal
-        row.spacing = 6
-        row.frame = NSRect(x: 0, y: 0, width: 190, height: 24)
-        alert.accessoryView = row
-        alert.addButton(withTitle: L10n.t("应用", "Apply"))
-        alert.addButton(withTitle: L10n.t("取消", "Cancel"))
-        alert.window.level = NSWindow.Level(rawValue: (window?.level ?? .screenSaver).rawValue + 1)
-        alert.window.initialFirstResponder = widthField
-        let response = alert.runModal()
-        window?.makeKeyAndOrderFront(nil)
-        window?.makeFirstResponder(self)
-        guard response == .alertFirstButtonReturn else { return }
-        let width = Int(widthField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 0
-        let height = Int(heightField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 0
+        toolbarState.sizeEntryWidth = "\(Int((sel.width * scale).rounded()))"
+        toolbarState.sizeEntryHeight = "\(Int((sel.height * scale).rounded()))"
+        toolbarState.showsSizeBar = true
+        toolbarState.isEnteringSize = true
+        toolbarState.sizeEntryFocus = .width
+    }
+
+    /// Applies the typed size. A value that is not a whole number above 0 keeps the fields open.
+    private func commitSelectionSizeEntry() {
+        let width = Int(toolbarState.sizeEntryWidth) ?? 0
+        let height = Int(toolbarState.sizeEntryHeight) ?? 0
         guard width > 0, height > 0 else {
             showOverlayToast(L10n.t("请输入大于 0 的整数", "Enter whole numbers above 0"), kind: .warning)
+            toolbarState.sizeEntryFocus = width > 0 ? SizeEntryFieldKind.height : SizeEntryFieldKind.width
             return
         }
+        endSelectionSizeEntry()
         applySelectionPixelSize(width: width, height: height)
+    }
+
+    /// Back to the ratio and common-size chips; the canvas takes the keyboard again, so its
+    /// shortcuts (Esc, ⌘C, tool keys) work as before.
+    private func endSelectionSizeEntry() {
+        toolbarState.isEnteringSize = false
+        window?.makeFirstResponder(self)
     }
 
     private func pushUndoSnapshot(_ snapshot: [AnnotationItem]? = nil) {
@@ -1570,9 +1597,17 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         // Text being typed keeps the keyboard when the pointer leaves and comes back.
         if let field = activeTextField {
             window?.makeFirstResponder(field)
-        } else {
+        } else if !isEditingInToolbar {
             window?.makeFirstResponder(self)
         }
+    }
+
+    /// Whether a text field in the toolbar (the size row's width or height) has the keyboard.
+    private var isEditingInToolbar: Bool {
+        guard let host = toolbarHost,
+              let editor = window?.firstResponder as? NSText,
+              let field = editor.delegate as? NSView else { return false }
+        return field.isDescendant(of: host)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -3093,6 +3128,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 NSCursor.closedHand.set()
             } else if isInPrimaryToolbarDragArea(pt) {
                 NSCursor.openHand.set()
+            } else if isOverToolbarTextField(pt) {
+                NSCursor.iBeam.set()
             } else {
                 NSCursor.arrow.set()
             }

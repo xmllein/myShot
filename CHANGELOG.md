@@ -5,6 +5,14 @@ All notable changes to **myShot** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Enter Size… no longer freezes the capture.** Its dialog opened under the capture overlay, out of sight, and held every click and key until it was answered. The width and height fields are now in the size row itself: Return applies, Esc goes back to the ratios and common sizes, Tab moves between the two fields.
+- **Save As… (⌘⇧S) during a capture** puts the capture aside while the save panel is open, so the panel can't open under it and freeze the screen. Cancelling brings the capture back, annotations and all.
+- **Check for Updates…** shows its answer once nothing is being captured. A capture started while the check was running used to cover the answer and freeze.
+- **A capture hotkey pressed while a dialog or a save or open panel waits for an answer** brings that dialog forward with a beep instead of opening a capture over it that could not be clicked or typed into.
+
 ## [1.0.5] - 2026-12-17
 
 ### Added

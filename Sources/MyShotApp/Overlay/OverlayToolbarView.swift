@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The annotation style Preferences sets for a new capture (*Preferences → Annotate*).
@@ -204,6 +205,7 @@ final class OverlayToolbarState: ObservableObject {
     /// Opened from "More" or by clicking the size shown above the selection.
     @Published var showsSizeBar: Bool = false {
         didSet {
+            if !showsSizeBar { isEnteringSize = false }
             if oldValue != showsSizeBar {
                 DispatchQueue.main.async { [weak self] in
                     self?.onLayoutChange?()
@@ -211,6 +213,24 @@ final class OverlayToolbarState: ObservableObject {
             }
         }
     }
+    /// Whether the size row holds the width and height fields instead of its chips. The fields
+    /// sit in the row itself: a modal dialog would open under the overlay, out of sight, and
+    /// block every click and key until it was answered.
+    @Published var isEnteringSize: Bool = false {
+        didSet {
+            if !isEnteringSize { sizeEntryFocus = nil }
+            if oldValue != isEnteringSize {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
+    /// The typed width and height, in pixels, as text.
+    @Published var sizeEntryWidth: String = ""
+    @Published var sizeEntryHeight: String = ""
+    /// Which size field should hold the keyboard; nil leaves it where it is.
+    @Published var sizeEntryFocus: SizeEntryFieldKind? = nil
     @Published var editOnlyMode: Bool = false
     /// Whether the panels (More, size, sub-panel, …) are stacked over the primary bar instead of
     /// under it. Set by the canvas, which places the bar, so they open away from the selection.
@@ -361,8 +381,12 @@ struct OverlayToolbarView: View {
     let onApplyAspectRatio: (CGFloat) -> Void
     /// Resizes the selection to a size in pixels, keeping its center.
     let onApplyPixelSize: (Int, Int) -> Void
-    /// Asks for an exact width and height.
+    /// Opens the width and height fields in the size row, filled with the selection's size.
     let onEnterSize: () -> Void
+    /// Applies the typed width and height.
+    let onCommitSize: () -> Void
+    /// Leaves the size fields without changing the selection.
+    let onCancelSizeEntry: () -> Void
 
     @State private var isCopyHovered = false
 
@@ -1067,6 +1091,77 @@ struct OverlayToolbarView: View {
                 .foregroundStyle(.white.opacity(0.75))
                 .accessibilityHidden(true)
 
+            if state.isEnteringSize {
+                sizeEntryRow
+            } else {
+                sizePresetChips
+            }
+
+            Button {
+                state.showsSizeBar = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .frame(width: 18, height: 20)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white.opacity(0.7))
+            .iconHelp(L10n.t("收起", "Close"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
+    }
+
+    /// Width × height fields, in pixels. Return applies, Esc goes back to the chips, Tab moves
+    /// between the two fields.
+    private var sizeEntryRow: some View {
+        HStack(spacing: 6) {
+            SizeEntryField(
+                kind: .width,
+                text: $state.sizeEntryWidth,
+                focus: $state.sizeEntryFocus,
+                placeholder: L10n.t("宽", "Width"),
+                onSubmit: onCommitSize,
+                onCancel: onCancelSizeEntry
+            )
+            .frame(width: 64, height: 22)
+            .accessibilityLabel(L10n.t("宽（像素）", "Width in pixels"))
+
+            Text("×")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.7))
+                .accessibilityHidden(true)
+
+            SizeEntryField(
+                kind: .height,
+                text: $state.sizeEntryHeight,
+                focus: $state.sizeEntryFocus,
+                placeholder: L10n.t("高", "Height"),
+                onSubmit: onCommitSize,
+                onCancel: onCancelSizeEntry
+            )
+            .frame(width: 64, height: 22)
+            .accessibilityLabel(L10n.t("高（像素）", "Height in pixels"))
+
+            Text("px")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.6))
+
+            barDivider
+
+            sizeChip(L10n.t("应用", "Apply"), help: L10n.t("改成这个尺寸，保持中心（回车）", "Use this size, keeping the center (Return)"), action: onCommitSize)
+            sizeChip(L10n.t("返回", "Back"), help: L10n.t("不改尺寸，回到比例和常用尺寸（Esc）", "Keep the size and go back to ratios and common sizes (Esc)"), action: onCancelSizeEntry)
+        }
+    }
+
+    private var sizePresetChips: some View {
+        HStack(spacing: 8) {
             HStack(spacing: 4) {
                 ForEach(Self.aspectRatios, id: \.label) { item in
                     sizeChip(item.label, help: L10n.t("改成 \(item.label)，保持中心", "Make it \(item.label), keeping the center")) {
@@ -1089,26 +1184,7 @@ struct OverlayToolbarView: View {
             barDivider
 
             sizeChip(L10n.t("输入尺寸…", "Enter Size…"), help: L10n.t("输入宽和高（像素）", "Type a width and height in pixels"), action: onEnterSize)
-
-            Button {
-                state.showsSizeBar = false
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .frame(width: 18, height: 20)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.white.opacity(0.7))
-            .iconHelp(L10n.t("收起", "Close"))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.15), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
     }
 
     private func sizeChip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
@@ -1441,5 +1517,112 @@ private struct SubPanelOptionButton: View {
             return isSelected ? "largecircle.fill.circle" : "circle"
         }
         return isSelected ? "checkmark.square.fill" : "square"
+    }
+}
+
+// MARK: - Size Entry Field
+
+enum SizeEntryFieldKind: Hashable {
+    case width, height
+
+    var other: SizeEntryFieldKind { self == .width ? .height : .width }
+}
+
+/// A width or height field for the size row. AppKit's text field, so Return, Esc, and Tab are
+/// answered here, by the field's delegate, before they can reach the canvas (where Esc would end
+/// the capture).
+struct SizeEntryField: NSViewRepresentable {
+    let kind: SizeEntryFieldKind
+    @Binding var text: String
+    /// A request to move the keyboard to a field; the field asked for clears it once it has it.
+    @Binding var focus: SizeEntryFieldKind?
+    let placeholder: String
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+
+    /// Pixel sizes past five digits are no screen's.
+    private static let maxDigits = 5
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField(string: text)
+        field.delegate = context.coordinator
+        field.alignment = .right
+        field.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        field.placeholderString = placeholder
+        field.bezelStyle = .roundedBezel
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byClipping
+        field.cell?.isScrollable = true
+        field.appearance = NSAppearance(named: .darkAqua)
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+        if focus == kind {
+            // After this update, once the field is in its window.
+            DispatchQueue.main.async {
+                let coordinator = context.coordinator
+                guard coordinator.parent.focus == kind, let window = field.window else { return }
+                window.makeKey()
+                window.makeFirstResponder(field)  // selects the whole value, so typing replaces it
+                coordinator.parent.focus = nil
+            }
+        }
+    }
+
+    /// Keeps ASCII digits, and full-width ones (typed with a Chinese input method) as ASCII.
+    static func digits(in string: String) -> String {
+        var result = ""
+        for scalar in string.unicodeScalars {
+            switch scalar.value {
+            case 0x30...0x39:
+                result.unicodeScalars.append(scalar)
+            case 0xFF10...0xFF19:
+                result.unicodeScalars.append(Unicode.Scalar(scalar.value - 0xFF10 + 0x30)!)
+            default:
+                continue
+            }
+        }
+        return String(result.prefix(maxDigits))
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: SizeEntryField
+
+        init(_ parent: SizeEntryField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            let digits = SizeEntryField.digits(in: field.stringValue)
+            if digits != field.stringValue {
+                field.stringValue = digits
+            }
+            parent.text = digits
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            switch commandSelector {
+            case #selector(NSResponder.insertNewline(_:)):
+                parent.text = SizeEntryField.digits(in: textView.string)
+                parent.onSubmit()
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                parent.onCancel()
+                return true
+            case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+                parent.focus = parent.kind.other
+                return true
+            default:
+                return false
+            }
+        }
     }
 }
