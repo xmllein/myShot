@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Scrolling capture no longer misaligns its seams.** It used to match one band of about 140 rows and always picked some shift, so a hover highlight under the auto-scroll cursor, a blinking caret, or an animation was stitched as a scroll and left a repeated or skipped strip; repeating rows could also match one row off. Each frame is now matched by the rows that moved: a shift counts only when the changed rows agree on it, so changes in place are ignored. Pages that scroll by fractions of a pixel still use the old band matching, which now gives up instead of guessing when nothing matches clearly.
+- A sticky footer taller than the bottom 18% of the selection appears once at the end, instead of once per strip.
+- A scroll that jumps past everything seen before is not stitched across the gap; scroll back up a little and the capture carries on.
+
 ## [1.0.7] - 2026-12-18
 
 ### Added
