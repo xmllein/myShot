@@ -127,9 +127,28 @@ enum FilenameTemplateFormatter {
             .replacingOccurrences(of: "{year}", with: yearStr)
     }
 
+    /// Characters a file name can't hold; `sanitize` turns each into "_".
+    static let forbiddenScalars = CharacterSet(charactersIn: "/\\:*?\"<>|\0\n\r\t")
+
+    /// The characters in `template` that `sanitize` will replace, each once, in order of
+    /// appearance, so Settings can say which ones before a file is saved.
+    static func forbiddenCharacters(in template: String) -> [Character] {
+        var found: [Character] = []
+        for character in template where character.unicodeScalars.contains(where: { forbiddenScalars.contains($0) }) {
+            if !found.contains(character) { found.append(character) }
+        }
+        return found
+    }
+
+    /// What to type for `token` after `prefix`: a "_" in between, unless the prefix is empty or
+    /// already ends with a separator.
+    static func tokenInsertion(_ token: String, after prefix: String) -> String {
+        guard let last = prefix.last, !"_- .".contains(last) else { return token }
+        return "_" + token
+    }
+
     static func sanitize(_ raw: String) -> String {
-        let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|\0\n\r\t")
-        let replaced = raw.unicodeScalars.map { forbidden.contains($0) ? "_" : String($0) }.joined()
+        let replaced = raw.unicodeScalars.map { forbiddenScalars.contains($0) ? "_" : String($0) }.joined()
         var trimmed = replaced.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         while trimmed.contains("__") {
             trimmed = trimmed.replacingOccurrences(of: "__", with: "_")

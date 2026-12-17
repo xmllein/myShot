@@ -169,7 +169,9 @@ enum PrefCategory: String, CaseIterable, Identifiable {
             keywords.en, keywords.zh, L10n.t(keywords.zh, keywords.en, isEnglish: false),
             rawValue,
         ].joined(separator: " ").lowercased()
-        return words.allSatisfy { haystack.contains($0) }
+        if words.allSatisfy({ haystack.contains($0) }) { return true }
+        // A setting on the page may be named by words the page's own list leaves out.
+        return SettingAnchor.allCases.contains { $0.category == self && $0.matches(search: query) }
     }
 }
 
@@ -221,6 +223,12 @@ struct PreferencesView: View {
     @State private var showHideMenuBarIconConfirm = false
     /// How much the history folder takes on disk, measured when the Output page opens.
     @State private var historyDiskUsage: String?
+    /// The setting a link from another page went to, tinted for a moment so the eye finds it.
+    @State private var flashedAnchor: SettingAnchor?
+    /// Set to scroll the page to a setting: the first one a search finds, or a link's target.
+    @State private var scrollRequest: SettingScrollRequest?
+    /// Whether the Beautify page shows its sample above the settings; remembered.
+    @AppStorage("preferencesShowsBeautifyPreview") private var showsBeautifyPreview = true
 
     private var en: Bool { store.isEnglish }
     /// False outside an app bundle (for example `swift run`), where myShot cannot reopen itself.
@@ -229,6 +237,36 @@ struct PreferencesView: View {
         PrefCategory.allCases.filter { $0.matches(search: searchText) }
     }
     private var captureKey: String { HotkeyDisplay.symbols(store.config.hotkeys.capture_area) }
+
+    /// The settings tinted on the page: what the search finds, and a link's target.
+    private var highlightedAnchors: Set<SettingAnchor> {
+        var anchors = SettingAnchor.matching(searchText)
+        if let flashedAnchor { anchors.insert(flashedAnchor) }
+        return anchors
+    }
+
+    /// Opens the page holding `anchor`, scrolls to it, and tints it for a moment.
+    private func jump(to anchor: SettingAnchor) {
+        if anchor == .fixedKeys { showsFixedKeys = true }
+        selectedCategory = anchor.category
+        flashedAnchor = anchor
+        scrollRequest = SettingScrollRequest(anchor: anchor)
+    }
+
+    /// A link to a setting on another page, for the notes under a setting.
+    private func settingLink(_ title: String, to anchor: SettingAnchor) -> some View {
+        Button(title) { jump(to: anchor) }
+            .buttonStyle(.link)
+            .font(.caption)
+            .help(L10n.t("前往“\(anchor.category.title(isEnglish: false))”页", "Go to the \(anchor.category.title(isEnglish: true)) page", isEnglish: en))
+    }
+
+    /// Scrolls to the first setting on this page that the search finds.
+    private func scrollToFirstSearchMatch() {
+        guard let anchor = SettingAnchor.firstMatch(searchText, in: selectedCategory) else { return }
+        if anchor == .fixedKeys { showsFixedKeys = true }
+        scrollRequest = SettingScrollRequest(anchor: anchor)
+    }
 
     private func showNotice(_ text: String, isError: Bool = false) {
         notice = text
@@ -266,12 +304,16 @@ struct PreferencesView: View {
                 prompt: L10n.t("搜索设置", "Search Settings", isEnglish: en)
             )
             .onChange(of: searchText) { _ in
-                // Show a page that matches, so the result is visible without another click.
+                // Show a page that matches, so the result is visible without another click, and
+                // scroll to the first setting found there.
                 if let first = visibleCategories.first, !visibleCategories.contains(selectedCategory) {
                     selectedCategory = first
                 }
+                scrollToFirstSearchMatch()
             }
             .navigationSplitViewColumnWidth(min: 185, ideal: 200, max: 225)
+            // Settings always shows its pages: no button to fold the sidebar away.
+            .modifier(HidesSidebarToggle())
         } detail: {
             VStack(spacing: 0) {
                 // Consistent detail header bar
@@ -279,21 +321,32 @@ struct PreferencesView: View {
 
                 Divider()
 
-                Group {
-                    switch selectedCategory {
-                    case .hotkeys: hotkeysPage
-                    case .capture: capturePage
-                    case .output: outputPage
-                    case .record: recordPage
-                    case .beautify: beautifyPage
-                    case .annotation: annotationPage
-                    case .pin: pinPage
-                    case .general: generalPage
-                    case .advanced: advancedPage
-                    case .about: aboutPage
+                ScrollViewReader { proxy in
+                    Group {
+                        switch selectedCategory {
+                        case .hotkeys: hotkeysPage
+                        case .capture: capturePage
+                        case .output: outputPage
+                        case .record: recordPage
+                        case .beautify: beautifyPage
+                        case .annotation: annotationPage
+                        case .pin: pinPage
+                        case .general: generalPage
+                        case .advanced: advancedPage
+                        case .about: aboutPage
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onChange(of: scrollRequest) { request in
+                        guard let request else { return }
+                        // A page just switched to is laid out on the next pass; scroll after it.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(request.anchor, anchor: .center)
+                            }
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 // A bottom bar only when there is something to say: a confirmation of what was just
                 // done here, or that captures can't work yet. Every page has room otherwise.
@@ -304,7 +357,19 @@ struct PreferencesView: View {
             }
         }
         .frame(minWidth: 780, minHeight: 540)
-        .onChange(of: selectedCategory) { PrefCategory.lastViewed = $0 }
+        .onChange(of: selectedCategory) {
+            PrefCategory.lastViewed = $0
+            // While searching, a page picked in the sidebar opens on what was found there.
+            // A link's own target wins over that.
+            if !searchText.isEmpty, flashedAnchor?.category != $0 { scrollToFirstSearchMatch() }
+        }
+        // A link's target stays tinted long enough to be found, then fades.
+        .task(id: flashedAnchor) {
+            guard flashedAnchor != nil else { return }
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard !Task.isCancelled else { return }
+            flashedAnchor = nil
+        }
         // Permissions and Login Items are changed in System Settings; coming back shows the change
         // without a Refresh button.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -434,9 +499,10 @@ struct PreferencesView: View {
                         // The wait itself is set on the Capture page, with the other capture options.
                         HStack(spacing: 8) {
                             tryButton(onTriggerDelayed)
-                            Text(L10n.t("等 \(store.config.delay_seconds) 秒，在“截图”页修改", "Waits \(store.config.delay_seconds) sec; change it on the Capture page", isEnglish: en))
+                            Text(L10n.t("等 \(store.config.delay_seconds) 秒", "Waits \(store.config.delay_seconds) sec", isEnglish: en))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            settingLink(L10n.t("修改", "Change", isEnglish: en), to: .delay)
                         }
                     }
                     hotkeyTableRow(.captureOCR) {
@@ -462,6 +528,7 @@ struct PreferencesView: View {
                             .controlSize(.small)
                     }
                 }
+                .settingAnchor(.globalHotkeys, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("全局快捷键", "Global Hotkeys", isEnglish: en))
             } footer: {
@@ -486,7 +553,7 @@ struct PreferencesView: View {
             Section {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("截图和贴图时的按键", "Keys While Capturing and in Pins", isEnglish: en))
+                        Text(L10n.t("截图和贴图时的按键", "Keys while capturing and in pins", isEnglish: en))
                         Text(L10n.t("这些按键是固定的。截图时按 ? 也能查看。", "These keys are fixed. Press ? while capturing to see them too.", isEnglish: en))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -498,6 +565,7 @@ struct PreferencesView: View {
                     .controlSize(.small)
                     .disabled(!searchText.isEmpty)
                 }
+                .settingAnchor(.fixedKeys, highlighted: highlightedAnchors)
             }
 
             // A search may have brought the user here for one of these keys: show them then.
@@ -565,13 +633,16 @@ struct PreferencesView: View {
         Form {
             Section {
                 Toggle(L10n.t("显示十字线", "Show crosshair", isEnglish: en), isOn: $store.config.show_crosshair)
+                    .settingAnchor(.crosshair, highlighted: highlightedAnchors)
                 Toggle(L10n.t("显示放大镜", "Show magnifier", isEnglish: en), isOn: $store.config.show_magnifier)
+                    .settingAnchor(.magnifier, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("选区内双击", "Double-click in selection", isEnglish: en), selection: $store.config.double_click_action) {
                     ForEach(SelectionDoubleClickAction.allCases) { action in
                         Text(action.displayName(isEnglish: en)).tag(action)
                     }
                 }
+                .settingAnchor(.doubleClick, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("延时截图等待", "Delayed capture waits", isEnglish: en), selection: $store.config.delay_seconds) {
                     Text(L10n.t("1 秒", "1 sec", isEnglish: en)).tag(UInt32(1))
@@ -579,6 +650,7 @@ struct PreferencesView: View {
                     Text(L10n.t("5 秒", "5 sec", isEnglish: en)).tag(UInt32(5))
                     Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(UInt32(10))
                 }
+                .settingAnchor(.delay, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("选区", "Selection", isEnglish: en))
             }
@@ -593,7 +665,9 @@ struct PreferencesView: View {
                     range: 0.1...0.8,
                     readout: "\(Int((store.config.overlay_dim_opacity * 100).rounded()))%"
                 )
+                .settingAnchor(.dim, highlighted: highlightedAnchors)
                 Toggle(L10n.t("截取鼠标光标", "Capture mouse cursor", isEnglish: en), isOn: $store.config.capture_cursor)
+                    .settingAnchor(.captureCursor, highlighted: highlightedAnchors)
                 Toggle(isOn: $store.config.hide_desktop_icons) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("截图时隐藏桌面图标", "Hide desktop icons in captures", isEnglish: en))
@@ -602,7 +676,9 @@ struct PreferencesView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .settingAnchor(.desktopIcons, highlighted: highlightedAnchors)
                 Toggle(L10n.t("播放截图声音", "Play capture sound", isEnglish: en), isOn: $store.config.play_capture_sound)
+                    .settingAnchor(.captureSound, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("截图画面", "Capture Screen", isEnglish: en))
             }
@@ -616,7 +692,7 @@ struct PreferencesView: View {
         Form {
             Section {
                 HStack(spacing: 8) {
-                    Text(L10n.t("保存位置", "Save Location", isEnglish: en))
+                    Text(L10n.t("保存位置", "Save location", isEnglish: en))
                     Spacer()
                     Text(Self.displayPath(store.config.save_dir))
                         .font(.caption)
@@ -632,6 +708,7 @@ struct PreferencesView: View {
                     }
                     .controlSize(.small)
                 }
+                .settingAnchor(.saveLocation, highlighted: highlightedAnchors)
 
                 // Both save folders in one place, so where files go is read in one look.
                 HStack(spacing: 8) {
@@ -657,6 +734,7 @@ struct PreferencesView: View {
                     }
                     .controlSize(.small)
                 }
+                .settingAnchor(.recordSaveLocation, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("图片格式", "Image format", isEnglish: en), selection: Binding(
                     get: { store.config.default_format.effectiveFormat },
@@ -666,6 +744,7 @@ struct PreferencesView: View {
                         Text(fmt.displayName).tag(fmt)
                     }
                 }
+                .settingAnchor(.imageFormat, highlighted: highlightedAnchors)
 
                 // Rule on these pages: a setting that only matters when a switch is on is hidden
                 // while it is off; one that the chosen format cannot use stays visible, disabled,
@@ -688,6 +767,7 @@ struct PreferencesView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .settingAnchor(.quality, highlighted: highlightedAnchors)
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -704,7 +784,7 @@ struct PreferencesView: View {
                         .frame(width: 100)
                     }
 
-                    TextField("myShot_{date}_{time}", text: $store.config.filename_template)
+                    TextField(Self.filenamePlaceholder, text: $store.config.filename_template)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
 
@@ -726,15 +806,23 @@ struct PreferencesView: View {
                             .truncationMode(.middle)
                     }
 
+                    // Said before saving, instead of a file name that quietly differs from the template.
+                    let forbidden = FilenameTemplateFormatter.forbiddenCharacters(in: store.config.filename_template)
+                    if !forbidden.isEmpty {
+                        let list = forbidden.map(String.init).joined(separator: " ")
+                        Label(
+                            L10n.t("文件名不能包含 \(list)，保存时会换成 _", "File names can’t contain \(list); each becomes _ when saved", isEnglish: en),
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    }
+
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(FilenameTemplateFormatter.availableTokens, id: \.token) { item in
                                 Button {
-                                    if store.config.filename_template.isEmpty {
-                                        store.config.filename_template = item.token
-                                    } else {
-                                        store.config.filename_template += "_\(item.token)"
-                                    }
+                                    insertFilenameToken(item.token)
                                 } label: {
                                     Text(item.token)
                                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -749,12 +837,14 @@ struct PreferencesView: View {
                     }
                 }
                 .padding(.vertical, 2)
+                .settingAnchor(.fileName, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("保存", "Saving", isEnglish: en))
             }
 
             Section {
                 Toggle(L10n.t("保存后同时复制", "Also copy after saving", isEnglish: en), isOn: $store.config.copy_to_clipboard_after_save)
+                    .settingAnchor(.afterSaving, highlighted: highlightedAnchors)
                 Toggle(L10n.t("保存后在访达中显示", "Show in Finder after saving", isEnglish: en), isOn: $store.config.reveal_after_save)
                     .help(L10n.t("对截图、长截图、带壳、录屏和贴图的保存都有效", "Applies to captures, scrolling captures, frames, recordings, and pins", isEnglish: en))
                 // One choice instead of two switches, so turning confirmations off no longer hides
@@ -764,6 +854,7 @@ struct PreferencesView: View {
                     Text(L10n.t("一行提示", "A one-line confirmation", isEnglish: en)).tag(DoneFeedbackStyle.message)
                     Text(L10n.t("不显示", "Nothing", isEnglish: en)).tag(DoneFeedbackStyle.nothing)
                 }
+                .settingAnchor(.whenDone, highlighted: highlightedAnchors)
                 if doneFeedbackBinding.wrappedValue == .thumbnail {
                     Picker(L10n.t("缩略图位置", "Thumbnail position", isEnglish: en), selection: $store.config.thumbnail_corner) {
                         ForEach(ThumbnailCorner.allCases) { corner in
@@ -787,6 +878,7 @@ struct PreferencesView: View {
 
             Section {
                 Toggle(L10n.t("保存到截图历史", "Keep in history", isEnglish: en), isOn: $store.config.history_enabled)
+                    .settingAnchor(.history, highlighted: highlightedAnchors)
                 if store.config.history_enabled {
                     Picker(L10n.t("最多保留", "Keep up to", isEnglish: en), selection: $store.config.history_max_items) {
                         Text("50").tag(50)
@@ -812,6 +904,25 @@ struct PreferencesView: View {
         }
         .formStyle(.grouped)
         .onAppear { refreshHistoryDiskUsage() }
+    }
+
+    static let filenamePlaceholder = "myShot_{date}_{time}"
+
+    /// Puts a token where the cursor is in the file name field, or at the end when the field is
+    /// not being edited, with a "_" before it when it would run into the text in front.
+    private func insertFilenameToken(_ token: String) {
+        // A click on a token does not take the keyboard, so while the file name is being typed its
+        // field editor is still the first responder.
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+           let field = editor.delegate as? NSTextField,
+           (field.placeholderString ?? field.placeholderAttributedString?.string) == Self.filenamePlaceholder {
+            let range = editor.selectedRange()
+            let prefix = (editor.string as NSString).substring(to: range.location)
+            editor.insertText(FilenameTemplateFormatter.tokenInsertion(token, after: prefix), replacementRange: range)
+            return
+        }
+        let template = store.config.filename_template
+        store.config.filename_template = template + FilenameTemplateFormatter.tokenInsertion(token, after: template)
     }
 
     /// The two settings behind "When done, show", as one choice.
@@ -851,6 +962,7 @@ struct PreferencesView: View {
     private var watermarkSection: some View {
         Section {
             Toggle(L10n.t("添加水印", "Add watermark", isEnglish: en), isOn: $store.config.watermark_enabled)
+                .settingAnchor(.watermark, highlighted: highlightedAnchors)
 
             if store.config.watermark_enabled {
                 TextField(
@@ -1074,29 +1186,37 @@ struct PreferencesView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .settingAnchor(.recordFormat, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("帧率", "Frame rate", isEnglish: en), selection: $store.config.record_fps) {
                     Text("15 fps").tag(15)
                     Text("30 fps").tag(30)
                     Text("60 fps").tag(60)
                 }
+                .settingAnchor(.frameRate, highlighted: highlightedAnchors)
 
                 Group {
                     Toggle(L10n.t("录制系统声音", "Record system audio", isEnglish: en), isOn: $store.config.record_system_audio)
                     Toggle(L10n.t("录制麦克风", "Record microphone", isEnglish: en), isOn: $store.config.record_microphone)
                 }
                 .disabled(store.config.record_format == .gif)
+                .settingAnchor(.recordAudio, highlighted: highlightedAnchors)
 
                 Toggle(L10n.t("摄像头画中画", "Camera picture-in-picture", isEnglish: en), isOn: $store.config.record_camera_pip)
+                    .settingAnchor(.camera, highlighted: highlightedAnchors)
                 Toggle(L10n.t("显示按键与点击", "Show keystrokes and clicks", isEnglish: en), isOn: $store.config.record_input_highlights)
+                    .settingAnchor(.inputHighlights, highlighted: highlightedAnchors)
                 Toggle(L10n.t("录制鼠标光标", "Record mouse cursor", isEnglish: en), isOn: $store.config.record_show_cursor)
+                    .settingAnchor(.recordCursor, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("默认参数", "Defaults", isEnglish: en))
             } footer: {
-                Text((store.config.record_format == .gif
-                    ? L10n.t("GIF 不含声音。录制前仍可在悬浮条里调整。", "GIF has no audio. You can still adjust these in the floating bar before recording. ", isEnglish: en)
-                    : L10n.t("录制前仍可在悬浮条里调整。", "You can still adjust these in the floating bar before recording. ", isEnglish: en))
-                    + L10n.t("录屏保存位置在“输出”页。", "Where recordings are saved is set on the Output page.", isEnglish: en))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(store.config.record_format == .gif
+                        ? L10n.t("GIF 不含声音。录制前仍可在悬浮条里调整。", "GIF has no audio. You can still adjust these in the floating bar before recording.", isEnglish: en)
+                        : L10n.t("录制前仍可在悬浮条里调整。", "You can still adjust these in the floating bar before recording.", isEnglish: en))
+                    settingLink(L10n.t("录屏保存位置…", "Where recordings are saved…", isEnglish: en), to: .recordSaveLocation)
+                }
             }
 
             Section {
@@ -1106,11 +1226,13 @@ struct PreferencesView: View {
                     }
                 }
                 .disabled(store.config.record_format == .gif)
+                .settingAnchor(.videoQuality, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("分辨率", "Resolution", isEnglish: en), selection: $store.config.record_retina) {
                     Text(L10n.t("Retina 原始分辨率", "Full Retina", isEnglish: en)).tag(true)
                     Text(L10n.t("标准（1 倍）", "Standard (1×)", isEnglish: en)).tag(false)
                 }
+                .settingAnchor(.resolution, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("GIF 最大宽度", "GIF maximum width", isEnglish: en), selection: $store.config.record_gif_max_width) {
                     Text("480 px").tag(480)
@@ -1119,12 +1241,14 @@ struct PreferencesView: View {
                     Text("1280 px").tag(1280)
                 }
                 .disabled(store.config.record_format != .gif)
+                .settingAnchor(.gifWidth, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("开始前倒计时", "Countdown", isEnglish: en), selection: $store.config.record_countdown_seconds) {
                     Text(L10n.t("不倒计时", "None", isEnglish: en)).tag(0)
                     Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
                     Text(L10n.t("5 秒", "5 sec", isEnglish: en)).tag(5)
                 }
+                .settingAnchor(.countdown, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("画质", "Quality", isEnglish: en))
             } footer: {
@@ -1147,14 +1271,43 @@ struct PreferencesView: View {
     // MARK: - 6. Beautify Page (corners, shadow, device frames, watermark)
 
     private var beautifyPage: some View {
-        Form {
-            Section {
-                BeautifyPreviewView(config: store.config, isEnglish: en)
-            } header: {
+        // The sample stays above the settings rather than scrolling away with them, so a backdrop
+        // or watermark change further down is seen as it is made.
+        VStack(spacing: 0) {
+            beautifyPreviewBar
+            Divider()
+            beautifyForm
+        }
+    }
+
+    /// The sample window above the Beautify settings; it can be folded to give the page more room.
+    private var beautifyPreviewBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(L10n.t("预览", "Preview", isEnglish: en))
-            } footer: {
-                Text(L10n.t("用示例窗口实时显示下面的设置效果。", "A sample window, showing the settings below as you change them.", isEnglish: en))
+                    .font(.system(size: 12, weight: .semibold))
+                Text(L10n.t("示例窗口，随下面的设置实时更新", "A sample window, updated as you change the settings below", isEnglish: en))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+                Button(showsBeautifyPreview ? L10n.t("隐藏", "Hide", isEnglish: en) : L10n.t("显示", "Show", isEnglish: en)) {
+                    withAnimation(.easeOut(duration: 0.18)) { showsBeautifyPreview.toggle() }
+                }
+                .controlSize(.small)
             }
+            if showsBeautifyPreview {
+                BeautifyPreviewView(config: store.config, isEnglish: en)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
+    private var beautifyForm: some View {
+        Form {
 
             // Rounded corners and window shadow: the beautifying applied to every capture that is
             // not put in a device frame.
@@ -1172,6 +1325,7 @@ struct PreferencesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .settingAnchor(.corners, highlighted: highlightedAnchors)
                 if store.config.auto_round_corners {
                     sliderRow(
                         title: L10n.t("半径", "Radius", isEnglish: en),
@@ -1197,6 +1351,7 @@ struct PreferencesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .settingAnchor(.shadow, highlighted: highlightedAnchors)
                 if store.config.add_shadow {
                     sliderRow(
                         title: L10n.t("大小", "Size", isEnglish: en),
@@ -1224,6 +1379,7 @@ struct PreferencesView: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .settingAnchor(.deviceFrame, highlighted: highlightedAnchors)
 
                 Toggle(
                     captureKey.isEmpty
@@ -1258,7 +1414,7 @@ struct PreferencesView: View {
                     }
                     .padding(.vertical, 2)
                 }
-
+                .settingAnchor(.backdrop, highlighted: highlightedAnchors)
                 sliderRow(
                     title: L10n.t("边距", "Padding", isEnglish: en),
                     value: Binding(
@@ -1387,6 +1543,7 @@ struct PreferencesView: View {
         Form {
             Section {
                 annotationColorRow
+                    .settingAnchor(.annotationColor, highlighted: highlightedAnchors)
 
                 sliderRow(
                     title: L10n.t("线宽", "Stroke width", isEnglish: en),
@@ -1397,6 +1554,7 @@ struct PreferencesView: View {
                     range: Double(AnnotationStyleMemory.strokeWidthRange.lowerBound)...Double(AnnotationStyleMemory.strokeWidthRange.upperBound),
                     readout: String(format: "%.0f px", store.config.default_stroke_width)
                 )
+                .settingAnchor(.strokeWidth, highlighted: highlightedAnchors)
 
                 HStack {
                     Text(L10n.t("预览", "Preview", isEnglish: en))
@@ -1418,12 +1576,14 @@ struct PreferencesView: View {
                     range: Double(AnnotationStyleMemory.fontSizeRange.lowerBound)...Double(AnnotationStyleMemory.fontSizeRange.upperBound),
                     readout: "\(Int(store.config.default_font_size.rounded())) pt"
                 )
+                .settingAnchor(.textSize, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("打码方式", "Redaction style", isEnglish: en), selection: $store.config.default_mosaic_mode) {
                     Text(L10n.t("马赛克", "Mosaic", isEnglish: en)).tag(MosaicMode.pixelate)
                     Text(L10n.t("毛玻璃", "Frosted", isEnglish: en)).tag(MosaicMode.frostedGlass)
                 }
                 .pickerStyle(.segmented)
+                .settingAnchor(.redaction, highlighted: highlightedAnchors)
 
                 sliderRow(
                     title: L10n.t("打码强度", "Redaction strength", isEnglish: en),
@@ -1437,7 +1597,10 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("默认样式", "Default Style", isEnglish: en))
             } footer: {
-                Text(L10n.t("标注时滚动滚轮，可调粗细、字号和马赛克大小。标注按键在“快捷键”页。", "While annotating, scroll to adjust width, font size, or mosaic size. The annotation keys are on the Hotkeys page.", isEnglish: en))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.t("标注时滚动滚轮，可调粗细、字号和马赛克大小。", "While annotating, scroll to adjust width, font size, or mosaic size.", isEnglish: en))
+                    settingLink(L10n.t("标注按键…", "Annotation keys…", isEnglish: en), to: .fixedKeys)
+                }
             }
 
             Section {
@@ -1454,6 +1617,7 @@ struct PreferencesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .settingAnchor(.rememberStyle, highlighted: highlightedAnchors)
             }
 
         }
@@ -1513,6 +1677,7 @@ struct PreferencesView: View {
                     range: 0.2...1.0,
                     readout: "\(Int((store.config.pin_default_opacity * 100).rounded()))%"
                 )
+                .settingAnchor(.pinOpacity, highlighted: highlightedAnchors)
 
                 HStack {
                     Text(L10n.t("预览", "Preview", isEnglish: en))
@@ -1522,14 +1687,18 @@ struct PreferencesView: View {
                 }
 
                 Toggle(L10n.t("双击关闭贴图", "Double-click closes a pin", isEnglish: en), isOn: $store.config.pin_double_click_closes)
+                    .settingAnchor(.pinDoubleClick, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("默认参数", "Defaults", isEnglish: en))
             } footer: {
-                Text(L10n.t(
-                    "贴图在所有桌面和全屏应用中置顶。误关的贴图可以从菜单栏的“重新打开关闭的贴图”找回。贴图的按键在“快捷键”页。",
-                    "Pins stay on top in every Space and full-screen app. A pin closed by mistake comes back with Reopen Closed Pin in the menu bar menu. The pin keys are on the Hotkeys page.",
-                    isEnglish: en
-                ))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.t(
+                        "贴图在所有桌面和全屏应用中置顶。误关的贴图可以从菜单栏的“重新打开关闭的贴图”找回。",
+                        "Pins stay on top in every Space and full-screen app. A pin closed by mistake comes back with Reopen Closed Pin in the menu bar menu.",
+                        isEnglish: en
+                    ))
+                    settingLink(L10n.t("贴图按键…", "Pin keys…", isEnglish: en), to: .fixedKeys)
+                }
             }
 
         }
@@ -1618,6 +1787,7 @@ struct PreferencesView: View {
                     get: { launchAtLogin },
                     set: { setLaunchAtLogin($0) }
                 ))
+                .settingAnchor(.login, highlighted: highlightedAnchors)
                 if launchAtLoginNeedsApproval {
                     HStack {
                         Text(L10n.t("需要在“系统设置 › 通用 › 登录项”中允许 myShot。", "Allow myShot in System Settings › General › Login Items.", isEnglish: en))
@@ -1668,12 +1838,14 @@ struct PreferencesView: View {
                         isEnglish: en
                     ))
                 }
+                .settingAnchor(.menuBarIcon, highlighted: highlightedAnchors)
                 HStack {
                     Text(L10n.t("欢迎窗口", "Welcome window", isEnglish: en))
                     Spacer()
                     Button(L10n.t("显示…", "Show…", isEnglish: en), action: onShowWelcome)
                         .controlSize(.small)
                 }
+                .settingAnchor(.welcome, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("启动", "Startup", isEnglish: en))
             }
@@ -1685,6 +1857,7 @@ struct PreferencesView: View {
                         Text(lang.displayName(isEnglish: en)).tag(lang)
                     }
                 }
+                .settingAnchor(.language, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("语言", "Language", isEnglish: en))
             } footer: {
@@ -1699,6 +1872,7 @@ struct PreferencesView: View {
                     isRequired: true,
                     openSettings: onOpenScreenPermission
                 )
+                .settingAnchor(.permissions, highlighted: highlightedAnchors)
                 permissionRow(
                     title: L10n.t("辅助功能", "Accessibility", isEnglish: en),
                     detail: L10n.t("可选：长截图自动滚动", "Optional: Auto-Scroll", isEnglish: en),
@@ -1765,6 +1939,7 @@ struct PreferencesView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .settingAnchor(.updates, highlighted: highlightedAnchors)
 
                 HStack(spacing: 10) {
                     updateStatusView
@@ -1788,6 +1963,7 @@ struct PreferencesView: View {
             // comes after the settings.
             Section {
                 privacyRow("person.crop.circle.badge.xmark", L10n.t("不需要账号，没有遥测。", "No account, no telemetry.", isEnglish: en))
+                    .settingAnchor(.privacy, highlighted: highlightedAnchors)
                 privacyRow("desktopcomputer", L10n.t("截图、录屏、文字识别都在本机完成。", "Capture, recording, and text recognition run on your Mac.", isEnglish: en))
                 privacyRow("network", L10n.t("唯一的网络请求是检查更新，默认关闭。", "The only network request is the update check, which is off by default.", isEnglish: en))
                 privacyRow("internaldrive", L10n.t("截图历史只存在本机，可随时清空。", "History stays on your Mac and can be cleared anytime.", isEnglish: en))
@@ -1843,6 +2019,7 @@ struct PreferencesView: View {
                     }
                 }
                 .padding(.vertical, 2)
+                .settingAnchor(.automation, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("自动化", "Automation", isEnglish: en))
             } footer: {
@@ -1882,14 +2059,16 @@ struct PreferencesView: View {
                     }
                     .controlSize(.small)
                 }
+                .settingAnchor(.settingsFile, highlighted: highlightedAnchors)
                 HStack {
-                    Text(L10n.t("恢复默认设置", "Restore Defaults", isEnglish: en))
+                    Text(L10n.t("恢复默认设置", "Restore defaults", isEnglish: en))
                     Spacer()
                     Button(L10n.t("恢复默认…", "Restore Defaults…", isEnglish: en), role: .destructive) {
                         showResetConfirm = true
                     }
                     .controlSize(.small)
                 }
+                .settingAnchor(.restoreDefaults, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("设置文件", "Settings File", isEnglish: en))
             }
@@ -2323,6 +2502,18 @@ struct PreferencesView: View {
         panel.directoryURL = URL(fileURLWithPath: store.config.save_dir)
         if panel.runModal() == .OK, let url = panel.url {
             store.config.save_dir = url.path
+        }
+    }
+}
+
+/// Removes the toolbar button that folds the sidebar away (macOS 14 and later).
+private struct HidesSidebarToggle: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content.toolbar(removing: .sidebarToggle)
+        } else {
+            content
         }
     }
 }
