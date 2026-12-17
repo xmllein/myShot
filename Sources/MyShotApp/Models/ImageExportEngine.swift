@@ -163,7 +163,8 @@ enum ImageExportEngine {
         config: AppConfigModel,
         beautifyOverride: Bool? = nil,
         watermarkOverride: Bool? = nil,
-        isWindowCapture: Bool = false
+        isWindowCapture: Bool = false,
+        windowMask: CGImage? = nil
     ) -> CGImage? {
         let srcW = CGFloat(source.width)
         let srcH = CGFloat(source.height)
@@ -338,13 +339,22 @@ enum ImageExportEngine {
             }
         }
 
-        let roundEnabled = config.auto_round_corners && config.corner_radius_px > 0
+        // A window capture takes the window's own outline, so nothing from behind its rounded
+        // corners is left in them. Without the outline (macOS 13, or the window could not be
+        // read) it gets the chosen radius, or the usual macOS window corner.
+        var shapedByWindow = false
+        if isWindowCapture, let windowMask, let shaped = WindowShapeMask.apply(windowMask, to: result) {
+            result = shaped
+            shapedByWindow = true
+        }
+        let roundEnabled = !shapedByWindow && config.auto_round_corners && config.corner_radius_px > 0
+        let windowCornerFallback = isWindowCapture && !shapedByWindow && !roundEnabled
         let shadowEnabled = isWindowCapture && config.add_shadow && config.shadow_size_px > 0
 
-        if roundEnabled || shadowEnabled {
-            let radius = roundEnabled
-                ? min(CGFloat(config.corner_radius_px) * s, min(CGFloat(w), CGFloat(h)) * 0.5)
-                : 0.0
+        if roundEnabled || windowCornerFallback || shadowEnabled {
+            let radiusPoints = roundEnabled ? CGFloat(config.corner_radius_px)
+                : windowCornerFallback ? fallbackWindowCornerRadius : 0.0
+            let radius = min(radiusPoints * s, min(CGFloat(w), CGFloat(h)) * 0.5)
             let blur = shadowEnabled ? max(4.0, min(80.0, CGFloat(config.shadow_size_px) * s * 1.15)) : 0.0
             let yOffset = shadowEnabled ? (blur * 0.25).rounded() : 0.0
             let padX = shadowEnabled ? Int((blur * 1.6).ceilToInt()) : 0
@@ -368,24 +378,38 @@ enum ImageExportEngine {
                     ? clampedRoundedPath(targetRect, radius: radius)
                     : CGPath(rect: targetRect, transform: nil)
 
-                if shadowEnabled {
+                if shapedByWindow {
+                    // The shaped image casts its own shadow, following the window's corners.
                     postCtx.saveGState()
-                    postCtx.setShadow(
-                        offset: CGSize(width: 0, height: -yOffset),
-                        blur: blur,
-                        color: NSColor(white: 0, alpha: 0.42).cgColor
-                    )
-                    postCtx.setFillColor(NSColor.black.cgColor)
+                    if shadowEnabled {
+                        postCtx.setShadow(
+                            offset: CGSize(width: 0, height: -yOffset),
+                            blur: blur,
+                            color: NSColor(white: 0, alpha: 0.42).cgColor
+                        )
+                    }
+                    postCtx.draw(result, in: targetRect)
+                    postCtx.restoreGState()
+                } else {
+                    if shadowEnabled {
+                        postCtx.saveGState()
+                        postCtx.setShadow(
+                            offset: CGSize(width: 0, height: -yOffset),
+                            blur: blur,
+                            color: NSColor(white: 0, alpha: 0.42).cgColor
+                        )
+                        postCtx.setFillColor(NSColor.black.cgColor)
+                        postCtx.addPath(clipPath)
+                        postCtx.fillPath()
+                        postCtx.restoreGState()
+                    }
+
+                    postCtx.saveGState()
                     postCtx.addPath(clipPath)
-                    postCtx.fillPath()
+                    postCtx.clip()
+                    postCtx.draw(result, in: targetRect)
                     postCtx.restoreGState()
                 }
-
-                postCtx.saveGState()
-                postCtx.addPath(clipPath)
-                postCtx.clip()
-                postCtx.draw(result, in: targetRect)
-                postCtx.restoreGState()
 
                 if let finalCG = postCtx.makeImage() {
                     result = finalCG
@@ -396,21 +420,32 @@ enum ImageExportEngine {
         return result
     }
 
+    /// Corner radius, in points, of a window capture whose outline could not be read: that of
+    /// macOS 11–15 windows.
+    static let fallbackWindowCornerRadius: CGFloat = 10
+
     /// Composite multiple selected windows from `source` onto a transparent canvas preserving relative positions.
+    /// - Parameter windowMasks: each window's outline (see `WindowShapeMask`), in the order of
+    ///   `rectsPx`; a window without one gets the chosen radius, or the usual macOS window corner.
     static func renderMultiWindowExport(
         source: CGImage,
         rectsPx: [CGRect],
+        windowMasks: [CGImage?] = [],
         scale: Float,
         config: AppConfigModel
     ) -> CGImage? {
         guard !rectsPx.isEmpty else { return nil }
         let srcBounds = CGRect(x: 0, y: 0, width: source.width, height: source.height)
-        let validRects = rectsPx.map { $0.intersection(srcBounds) }.filter { !$0.isNull && $0.width >= 2 && $0.height >= 2 }
-        guard let first = validRects.first else { return nil }
+        let windows: [(rect: CGRect, mask: CGImage?)] = rectsPx.enumerated().compactMap { index, rect in
+            let r = rect.intersection(srcBounds)
+            guard !r.isNull, r.width >= 2, r.height >= 2 else { return nil }
+            return (r, index < windowMasks.count ? windowMasks[index] : nil)
+        }
+        guard let first = windows.first?.rect else { return nil }
 
         var unionRect = first
-        for r in validRects.dropFirst() {
-            unionRect = unionRect.union(r)
+        for window in windows.dropFirst() {
+            unionRect = unionRect.union(window.rect)
         }
 
         let s = CGFloat(max(1.0, scale))
@@ -430,15 +465,27 @@ enum ImageExportEngine {
             bitmapInfo: bitmapInfo
         ) else { return nil }
 
-        let radius = config.auto_round_corners ? CGFloat(config.corner_radius_px) * s : 10.0 * s
+        let radius = config.auto_round_corners ? CGFloat(config.corner_radius_px) * s : fallbackWindowCornerRadius * s
         let blur = config.add_shadow ? max(6.0, CGFloat(config.shadow_size_px) * s) : 0.0
 
-        for r in validRects {
+        for (r, mask) in windows {
             guard let sub = source.cropping(to: r) else { continue }
             let localX = (r.minX - unionRect.minX) + CGFloat(shadowPad)
             // Convert top-left Y to bottom-left CGContext Y
             let localY = CGFloat(outH) - ((r.maxY - unionRect.minY) + CGFloat(shadowPad))
             let dst = CGRect(x: localX, y: localY, width: r.width, height: r.height)
+
+            if let mask, let shaped = WindowShapeMask.apply(mask, to: sub) {
+                // The shaped window casts its own shadow, following its corners.
+                ctx.saveGState()
+                if config.add_shadow {
+                    ctx.setShadow(offset: CGSize(width: 0, height: -blur * 0.2), blur: blur, color: NSColor(white: 0, alpha: 0.38).cgColor)
+                }
+                ctx.draw(shaped, in: dst)
+                ctx.restoreGState()
+                continue
+            }
+
             let cr = min(radius, min(dst.width, dst.height) * 0.5)
             let path = clampedRoundedPath(dst, radius: cr)
 

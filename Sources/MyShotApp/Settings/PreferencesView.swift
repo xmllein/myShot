@@ -1041,7 +1041,19 @@ struct PreferencesView: View {
             // Rounded corners and window shadow: the beautifying applied to every capture that is
             // not put in a device frame.
             Section {
-                Toggle(L10n.t("圆角", "Rounded corners", isEnglish: en), isOn: $store.config.auto_round_corners)
+                Toggle(isOn: $store.config.auto_round_corners) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("圆角", "Rounded corners", isEnglish: en))
+                        Text(L10n.t(
+                            "点选窗口截图时始终沿窗口自身的圆角裁切；打开后，框选区域也切成圆角。",
+                            "Window captures always follow the window’s own corners. Turn this on to round area captures too.",
+                            isEnglish: en
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if store.config.auto_round_corners {
                     sliderRow(
                         title: L10n.t("半径", "Radius", isEnglish: en),

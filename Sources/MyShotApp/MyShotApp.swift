@@ -1560,13 +1560,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 logicalSize: CGSize(width: capture.logicalWidth, height: capture.logicalHeight)
             )
             let cropPx = geometry.pixelRect(for: sel)
+            let windowMask = await ScreenCaptureService.windowShapeMask(for: target, scale: geometry.averageScale)
             if let exported = ImageExportEngine.renderExport(
                 source: capture.image,
                 cropPx: cropPx,
                 annotations: [],
                 scale: Float(geometry.averageScale),
                 config: self.configStore.config,
-                isWindowCapture: true
+                isWindowCapture: true,
+                windowMask: windowMask
             ) {
                 ClipboardService.copyImage(exported, scaleFactor: capture.scaleFactor)
                 self.playCaptureSoundIfEnabled()
