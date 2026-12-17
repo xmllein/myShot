@@ -2120,7 +2120,7 @@ final class MyShotAppTests: XCTestCase {
     }
 
     func testBarcodeDetectionIsOnUnlessTurnedOff() throws {
-        XCTAssertTrue(AppConfigModel().detect_barcodes)
+        XCTAssertTrue(AppConfigModel.defaultConfig().detect_barcodes)
         let old = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"save_dir":"/tmp"}"#.utf8))
         XCTAssertTrue(old.detect_barcodes)
         let off = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"detect_barcodes":false}"#.utf8))
