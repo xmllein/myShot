@@ -116,6 +116,33 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(PrefCategory.allCases.filter { $0.matches(search: "zzqx") }.isEmpty)
     }
 
+    func testSettingsSearchPointsAtTheSetting() {
+        XCTAssertEqual(SettingAnchor.firstMatch("watermark", in: .beautify), .watermark)
+        XCTAssertEqual(SettingAnchor.firstMatch("水印", in: .beautify), .watermark)
+        XCTAssertEqual(SettingAnchor.firstMatch("倒计时", in: .record), .countdown)
+        XCTAssertEqual(SettingAnchor.firstMatch("file name", in: .output), .fileName)
+        XCTAssertEqual(SettingAnchor.firstMatch("delay", in: .capture), .delay)
+        XCTAssertNil(SettingAnchor.firstMatch("watermark", in: .output))
+        // One Latin letter is too vague to mark settings; one Chinese character is not.
+        XCTAssertTrue(SettingAnchor.matching("a").isEmpty)
+        XCTAssertTrue(SettingAnchor.matching("").isEmpty)
+        XCTAssertTrue(SettingAnchor.matching("色").contains(.annotationColor))
+        // Every word has to match the same setting.
+        XCTAssertTrue(SettingAnchor.matching("watermark countdown").isEmpty)
+        // A page is listed for any setting on it the search finds.
+        XCTAssertTrue(PrefCategory.record.matches(search: "pip"))
+        XCTAssertTrue(PrefCategory.pin.matches(search: "transparency"))
+    }
+
+    func testFilenameTemplateTokensAndForbiddenCharacters() {
+        XCTAssertEqual(FilenameTemplateFormatter.tokenInsertion("{date}", after: ""), "{date}")
+        XCTAssertEqual(FilenameTemplateFormatter.tokenInsertion("{date}", after: "myShot"), "_{date}")
+        XCTAssertEqual(FilenameTemplateFormatter.tokenInsertion("{date}", after: "myShot_"), "{date}")
+        XCTAssertEqual(FilenameTemplateFormatter.tokenInsertion("{date}", after: "myShot-"), "{date}")
+        XCTAssertEqual(FilenameTemplateFormatter.forbiddenCharacters(in: "myShot_{date}"), [])
+        XCTAssertEqual(FilenameTemplateFormatter.forbiddenCharacters(in: "a/b:c/d"), ["/", ":"])
+    }
+
     func testSettingsSidebarStartsWithGeneral() {
         XCTAssertEqual(PrefCategory.allCases.first, .general)
         XCTAssertEqual(PrefCategory.allCases.last, .about)

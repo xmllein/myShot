@@ -10,14 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - *Capture Full Screen* as a Shortcuts action and a Raycast script command (`capture-fullscreen.sh`).
 - **Input Monitoring** in *Settings → General → Permissions*, which keystroke highlights need. It used to be listed under Accessibility.
+- **Search in Settings finds the setting**, not just the page: the page scrolls to the first match and tints every setting the search names (“countdown”, “水印”, “pip”). Picking another page in the sidebar while searching opens on its match.
+- Notes that point to another page are links now: *Change* next to the delayed capture’s wait, *Where recordings are saved…* on *Recording*, and *Annotation keys…* / *Pin keys…* open that page, scroll to the setting, and tint it for a moment.
+- *Settings → Output → File name* says which characters a file name can’t hold (`/`, `:`, …) and that they become `_`, before a capture is saved with a name that differs from the template.
 
 ### Changed
 - **Settings → General** starts with startup, language, permissions, and updates; the privacy summary moved to the bottom. Optional permissions that are off (Accessibility, Input Monitoring, Microphone, Camera) show a gray *Off* instead of an orange warning; only Screen Recording, which captures need, is shown as a problem.
 - **The delayed capture's wait** is set on *Settings → Capture*, with the other capture options; the Hotkeys page shows it next to *Try*. *Restore Default Hotkeys…* asks first.
-- **Both save folders on Settings → Output**: *Save recordings to* moved there from *Recording*, next to *Save Location*. Folders show with `~` for the home folder (the full path on hover), and a recordings folder goes back with *Same as Captures*.
+- **The Beautify preview stays in view**: the sample sits above the settings instead of scrolling away with them, so a backdrop or watermark change is seen as it is made. *Hide* folds it for more room (remembered).
+- File name tokens in *Settings → Output* go where the cursor is in the file name, with a `_` only when the text in front needs one; with the field not being edited they go at the end as before.
+- Settings has no button to fold its sidebar away (macOS 14 and later). Row labels use sentence case throughout (*Save location*, *Keys while capturing and in pins*, *Restore defaults*).
+- **Both save folders on Settings → Output**: *Save recordings to* moved there from *Recording*, next to *Save location*. Folders show with `~` for the home folder (the full path on hover), and a recordings folder goes back with *Same as Captures*.
 - The pin opacity preview in *Settings → Pin* shows a pin over a window, so what shows through is visible.
 - Watermark presets mark the one the watermark matches now, and deleting one asks first.
-- **Settings → Hotkeys** opens on the hotkeys that can be changed; the fixed keys for capturing and pins are folded under *Keys While Capturing and in Pins* (*Show* / *Hide*, remembered), and shown while searching Settings.
+- **Settings → Hotkeys** opens on the hotkeys that can be changed; the fixed keys for capturing and pins are folded under *Keys while capturing and in pins* (*Show* / *Hide*, remembered), and shown while searching Settings.
 - Watermark presets can be renamed (right-click a preset).
 - *Settings → Advanced* links to the Raycast scripts on GitHub, since a DMG or Homebrew install has no copy of the repository. *Check for Updates* is no longer repeated on the About page; it is under *General → Updates*.
 - The capture toolbar’s *More* row is grouped: other capture modes (Scrolling Capture, Record), changes to this capture (Size, Auto-Redact), and other ways to finish (Recognize Text, Save As).
