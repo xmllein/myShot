@@ -581,6 +581,75 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertGreaterThan(window.height, 50)
     }
 
+    func testWindowShapeMaskFollowsTheWindowCorners() throws {
+        let window = try makeWindowImage(width: 100, height: 60, radius: 12, alpha: 1)
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 60)
+        let mask = try XCTUnwrap(WindowShapeMask.make(windowImage: window, windowRect: rect, cropRect: rect, scale: 1))
+        XCTAssertEqual(mask.width, 100)
+        XCTAssertEqual(mask.height, 60)
+        XCTAssertEqual(try alphaAt(mask, x: 0, y: 0), 0)
+        XCTAssertEqual(try alphaAt(mask, x: 99, y: 59), 0)
+        XCTAssertEqual(try alphaAt(mask, x: 50, y: 30), 255)
+        XCTAssertEqual(try alphaAt(mask, x: 0, y: 30), 255)
+
+        // A see-through window keeps its whole inside; only its corners are cut.
+        let glass = try makeWindowImage(width: 100, height: 60, radius: 12, alpha: 0.5)
+        let glassMask = try XCTUnwrap(WindowShapeMask.make(windowImage: glass, windowRect: rect, cropRect: rect, scale: 1))
+        XCTAssertEqual(try alphaAt(glassMask, x: 20, y: 20), 255)
+        XCTAssertEqual(try alphaAt(glassMask, x: 0, y: 0), 0)
+
+        // A window reaching past the display's left edge keeps square corners where it is cut off.
+        let clipped = try XCTUnwrap(WindowShapeMask.make(
+            windowImage: window,
+            windowRect: CGRect(x: -20, y: 0, width: 100, height: 60),
+            cropRect: CGRect(x: 0, y: 0, width: 80, height: 60),
+            scale: 1
+        ))
+        XCTAssertEqual(clipped.width, 80)
+        XCTAssertEqual(try alphaAt(clipped, x: 0, y: 0), 255)
+        XCTAssertEqual(try alphaAt(clipped, x: 79, y: 0), 0)
+
+        // An image that is mostly transparent is not taken for the window.
+        let empty = try makeWindowImage(width: 100, height: 60, radius: 12, alpha: 0)
+        XCTAssertNil(WindowShapeMask.make(windowImage: empty, windowRect: rect, cropRect: rect, scale: 1))
+    }
+
+    func testWindowCaptureCornersAreTransparent() throws {
+        let source = try makeWindowImage(width: 120, height: 80, radius: 0, alpha: 1)
+        var config = AppConfigModel.defaultConfig()
+        config.add_shadow = false
+        config.auto_round_corners = false
+        config.watermark_enabled = false
+        let crop = CGRect(x: 10, y: 10, width: 100, height: 60)
+
+        // With the window's outline, its corners are cut along it.
+        let window = try makeWindowImage(width: 100, height: 60, radius: 12, alpha: 1)
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 60)
+        let mask = try XCTUnwrap(WindowShapeMask.make(windowImage: window, windowRect: rect, cropRect: rect, scale: 1))
+        let shaped = try XCTUnwrap(ImageExportEngine.renderExport(
+            source: source, cropPx: crop, annotations: [], scale: 1, config: config,
+            beautifyOverride: false, isWindowCapture: true, windowMask: mask
+        ))
+        XCTAssertEqual(shaped.width, 100)
+        XCTAssertEqual(try alphaAt(shaped, x: 0, y: 0), 0)
+        XCTAssertEqual(try alphaAt(shaped, x: 50, y: 30), 255)
+
+        // Without it, a window capture still gets the usual window corner.
+        let fallback = try XCTUnwrap(ImageExportEngine.renderExport(
+            source: source, cropPx: crop, annotations: [], scale: 1, config: config,
+            beautifyOverride: false, isWindowCapture: true
+        ))
+        XCTAssertEqual(fallback.width, 100)
+        XCTAssertEqual(try alphaAt(fallback, x: 0, y: 0), 0)
+
+        // An area capture with rounding off keeps square corners, and ignores a window outline.
+        let area = try XCTUnwrap(ImageExportEngine.renderExport(
+            source: source, cropPx: crop, annotations: [], scale: 1, config: config,
+            beautifyOverride: false, windowMask: mask
+        ))
+        XCTAssertEqual(try alphaAt(area, x: 0, y: 0), 255)
+    }
+
     func testWatermarkRenderingAndConfigRoundTrip() throws {
         var config = AppConfigModel.defaultConfig()
         config.filename_template = "{app}_{datetime}"
@@ -1772,6 +1841,42 @@ final class MyShotAppTests: XCTestCase {
     }
 
     /// Generates a deterministic, non-repeating horizontal stripe texture shifted vertically by `scrollOffset`.
+    /// A blue rounded rectangle filling the image, at `alpha`, on a transparent background.
+    private func makeWindowImage(width: Int, height: Int, radius: CGFloat, alpha: CGFloat) throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: alpha))
+        ctx.addPath(clampedRoundedPath(CGRect(x: 0, y: 0, width: width, height: height), radius: radius))
+        ctx.fillPath()
+        return try XCTUnwrap(ctx.makeImage())
+    }
+
+    /// The alpha of the pixel at (`x`, `y`), counted from the top-left.
+    private func alphaAt(_ image: CGImage, x: Int, y: Int) throws -> UInt8 {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { buffer in
+            let ctx = try XCTUnwrap(CGContext(
+                data: buffer.baseAddress,
+                width: 1,
+                height: 1,
+                bitsPerComponent: 8,
+                bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ))
+            ctx.setBlendMode(.copy)
+            ctx.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
+        }
+        return pixel[3]
+    }
+
     private func makePatternImage(width: Int, height: Int, scrollOffset: Int) -> CGImage? {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue

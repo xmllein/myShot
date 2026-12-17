@@ -17,8 +17,19 @@ struct DetectedWindow {
     let id: CGWindowID
     let appName: String
     let title: String
-    /// Bounds in display-local top-left coordinates (matching `CaptureCanvasView` flipped coordinates).
+    /// Bounds in display-local top-left coordinates (matching `CaptureCanvasView` flipped coordinates),
+    /// clipped to the display.
     let rectTopLeft: CGRect
+    /// The whole window in the same coordinates, which can reach past the display's edges.
+    let fullRectTopLeft: CGRect
+
+    init(id: CGWindowID, appName: String, title: String, rectTopLeft: CGRect, fullRectTopLeft: CGRect? = nil) {
+        self.id = id
+        self.appName = appName
+        self.title = title
+        self.rectTopLeft = rectTopLeft
+        self.fullRectTopLeft = fullRectTopLeft ?? rectTopLeft
+    }
 }
 
 enum ScreenCaptureService {
@@ -255,6 +266,36 @@ enum ScreenCaptureService {
         )
     }
 
+    /// The outline of `window` as a mask for its capture (see `WindowShapeMask`), read from an image
+    /// of the window alone, so its corners match whatever radius the system gives it. Nil before
+    /// macOS 14 or when the window can no longer be captured.
+    static func windowShapeMask(for window: DetectedWindow, scale: CGFloat) async -> CGImage? {
+        guard #available(macOS 14.0, *) else { return nil }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let scWindow = content.windows.first(where: { $0.windowID == window.id }) else { return nil }
+            let frame = window.fullRectTopLeft
+            let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+            let config = SCStreamConfiguration()
+            config.width = max(1, Int((frame.width * scale).rounded()))
+            config.height = max(1, Int((frame.height * scale).rounded()))
+            config.captureResolution = .best
+            config.showsCursor = false
+            // The window's outline only: myShot draws its own shadow.
+            config.ignoreShadowsSingleWindow = true
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            return WindowShapeMask.make(
+                windowImage: image,
+                windowRect: frame,
+                cropRect: window.rectTopLeft,
+                scale: scale
+            )
+        } catch {
+            NSLog("[myShot] Window outline of \(window.id) unavailable: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     /// Enumerate visible on-screen windows intersecting `displayBounds`, returning display-local top-left rects.
     static func listVisibleWindows(displayBounds: CGRect) -> [DetectedWindow] {
         guard let infoList = CGWindowListCopyWindowInfo(
@@ -305,9 +346,16 @@ enum ScreenCaptureService {
                 height: clippedGlobal.height
             )
 
+            let fullLocalRect = cgRect.offsetBy(dx: -displayBounds.origin.x, dy: -displayBounds.origin.y)
             let winID = (info[kCGWindowNumber as String] as? CGWindowID) ?? 0
             let title = (info[kCGWindowName as String] as? String) ?? ""
-            result.append(DetectedWindow(id: winID, appName: appName, title: title, rectTopLeft: localRect))
+            result.append(DetectedWindow(
+                id: winID,
+                appName: appName,
+                title: title,
+                rectTopLeft: localRect,
+                fullRectTopLeft: fullLocalRect
+            ))
         }
 
         return result

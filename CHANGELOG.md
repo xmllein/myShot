@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Interface text: Chinese and English say the same thing everywhere (the countdown says *About to capture* / *About to record*; *Record mouse cursor*), one term is used per feature (redact, backdrop, scrolling capture, settings file, save folder, *Show in Finder*), and English follows macOS style (curly quotes and apostrophes, title case in menus).
 
 ### Fixed
+- **Window captures follow the window’s own corners**: what was behind a rounded corner (the desktop, another window) is left out, whatever radius the system gives that window. On macOS 13, or when a window’s outline can’t be read, window captures get the usual 10 pt corner (or the radius set in *Rounded corners*). ⇧-click multi-window captures do the same, and the shadow follows the corners.
 - **Several displays**: with a selection on one display, moving the pointer to another no longer takes its keys (a tool key such as R was read there as a color pick and ended the capture), and a click on the other display no longer throws away the annotations.
 - Text being typed in the capture overlay or the re-edit window keeps the keyboard when the pointer leaves and comes back.
 - The toolbar's Delete, Undo, and Redo while editing a text annotation no longer write the text over another annotation.

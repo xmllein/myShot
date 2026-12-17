@@ -308,7 +308,16 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             "Annotations keep this selection. Undo them all to select again"
         )
     }
-    private var hoveredWindow: DetectedWindow?
+    private var hoveredWindow: DetectedWindow? {
+        didSet {
+            if let window = hoveredWindow, window.id != oldValue?.id { prefetchWindowMask(window) }
+        }
+    }
+    /// Window outlines (see `WindowShapeMask`) read while the overlay is open, by window ID. They are
+    /// read when the pointer first rests on a window, so a click on it usually finds one ready.
+    private var windowMasks: [CGWindowID: CGImage] = [:]
+    private var windowMaskTasks: [CGWindowID: Task<Void, Never>] = [:]
+    private var isAwaitingWindowMasks = false
     private var pointerPos: CGPoint?
     private var hoveredResizeHandlePoint: CGPoint?
     private var dragMode: OverlayDragMode = .none
@@ -398,6 +407,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 )
                 self.pointerPos = localPt
                 self.hoveredWindow = windows.first(where: { $0.rectTopLeft.contains(localPt) })
+                if let window = hoveredWindow { prefetchWindowMask(window) }
             }
         }
 
@@ -421,6 +431,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         barcodeTask?.cancel()
         smartRedactTask?.cancel()
         toastDismissWorkItem?.cancel()
+        windowMaskTasks.values.forEach { $0.cancel() }
     }
 
     override func updateTrackingAreas() {
@@ -737,7 +748,53 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         return sel
     }
 
-    private func finishWithAction(_ kind: ExportKind) {
+    /// Starts reading `window`'s outline unless it is already read or being read.
+    private func prefetchWindowMask(_ window: DetectedWindow) {
+        guard !recordMode, !scrollMode, !ocrMode, !editOnlyMode,
+              windowMasks[window.id] == nil, windowMaskTasks[window.id] == nil else { return }
+        let scale = CaptureGeometry(image: capture.image, logicalSize: bounds.size).averageScale
+        windowMaskTasks[window.id] = Task { @MainActor [weak self] in
+            let mask = await ScreenCaptureService.windowShapeMask(for: window, scale: scale)
+            if let mask { self?.windowMasks[window.id] = mask }
+        }
+    }
+
+    /// The windows whose outline the export would use: the ⇧-clicked ones, or the one window that
+    /// is exactly the selection.
+    private func windowsForExport(kind: ExportKind) -> [DetectedWindow] {
+        guard kind != .ocr else { return [] }
+        if !selectedWindows.isEmpty, selection == nil { return selectedWindows }
+        if let sel = selection, let window = windows.first(where: { $0.rectTopLeft == sel }) { return [window] }
+        return []
+    }
+
+    /// - Parameter masksAwaited: the outlines of the windows being exported were waited for
+    ///   already; any still missing are drawn with a plain rounded corner instead.
+    private func finishWithAction(_ kind: ExportKind, masksAwaited: Bool = false) {
+        guard !isAwaitingWindowMasks else { return }
+        if !masksAwaited {
+            let missing = windowsForExport(kind: kind).filter { windowMasks[$0.id] == nil }
+            missing.forEach(prefetchWindowMask)
+            let pending = missing.compactMap { windowMaskTasks[$0.id] }
+            if !pending.isEmpty {
+                // An outline takes a few hundredths of a second; wait at most 0.8 s for it.
+                isAwaitingWindowMasks = true
+                Task { @MainActor [weak self] in
+                    await withTaskGroup(of: Void.self) { group in
+                        group.addTask { for task in pending { await task.value } }
+                        group.addTask { try? await Task.sleep(nanoseconds: 800_000_000) }
+                        _ = await group.next()
+                        group.cancelAll()
+                    }
+                    guard let self else { return }
+                    self.isAwaitingWindowMasks = false
+                    // Escape may have closed the overlay meanwhile.
+                    guard self.window?.isVisible == true else { return }
+                    self.finishWithAction(kind, masksAwaited: true)
+                }
+                return
+            }
+        }
         toolbarState.remember(config: config)
         barcodeTask?.cancel()
         smartRedactTask?.cancel()
@@ -759,6 +816,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             exported = ImageExportEngine.renderMultiWindowExport(
                 source: capture.image,
                 rectsPx: rectsPx,
+                windowMasks: selectedWindows.map { windowMasks[$0.id] },
                 scale: avgScale,
                 config: config
             )
@@ -775,8 +833,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             // OCR runs on clean unframed & unwatermarked pixels for maximum text accuracy
             let beautify = (kind == .ocr) ? false : toolbarState.beautifyEnabled
             let watermarkOverride: Bool? = (kind == .ocr) ? false : nil
-            // A selection that is exactly a window (picked by clicking it) gets the window shadow.
-            let isWindowCapture = windows.contains { $0.rectTopLeft == sel }
+            // A selection that is exactly a window (picked by clicking it) gets the window's
+            // outline and shadow.
+            let pickedWindow = windows.first { $0.rectTopLeft == sel }
+            let isWindowCapture = pickedWindow != nil
             exported = ImageExportEngine.renderExport(
                 source: capture.image,
                 cropPx: cropPx,
@@ -785,7 +845,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 config: config,
                 beautifyOverride: beautify,
                 watermarkOverride: watermarkOverride,
-                isWindowCapture: isWindowCapture
+                isWindowCapture: isWindowCapture,
+                windowMask: pickedWindow.flatMap { windowMasks[$0.id] }
             )
             outSel = sel
         } else {
