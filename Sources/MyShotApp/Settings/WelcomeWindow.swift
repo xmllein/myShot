@@ -320,8 +320,8 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
         state.launchAtLogin = LaunchAtLoginService.isEnabled || needsApproval
         if enabled, needsApproval {
             state.launchAtLoginError = L10n.t(
-                "需要在系统设置的“登录项”中允许 myShot。",
-                "Allow myShot in System Settings → Login Items."
+                "需要在“系统设置 › 通用 › 登录项”中允许 myShot。",
+                "Allow myShot in System Settings › General › Login Items."
             )
             LaunchAtLoginService.openLoginItemsSettings()
         }

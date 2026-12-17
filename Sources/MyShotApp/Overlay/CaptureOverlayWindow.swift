@@ -577,26 +577,42 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             host.isHidden = true
             return
         }
+        // The primary bar is what is placed: next to the selection, or where it was dragged. The
+        // panels open from it, away from the selection, so opening one never moves the bar.
         let fitting = host.fittingSize
+        let primaryHeight = OverlayToolbarMetrics.primaryBarHeight
+        let primaryOrigin: CGPoint
         if let custom = toolbarCustomOrigin {
-            let cx = max(8, min(custom.x, bounds.width - fitting.width - 8))
-            let cy = max(8, min(custom.y, bounds.height - fitting.height - 8))
-            let clamped = CGPoint(x: cx, y: cy)
-            toolbarCustomOrigin = clamped
-            host.frame = CGRect(origin: clamped, size: fitting)
-            host.isHidden = false
-            return
+            primaryOrigin = CGPoint(
+                x: max(8, min(custom.x, bounds.width - fitting.width - 8)),
+                y: max(8, min(custom.y, bounds.height - primaryHeight - 8))
+            )
+            toolbarCustomOrigin = primaryOrigin
+        } else {
+            primaryOrigin = CGPoint(
+                x: max(8, min(sel.minX, bounds.width - fitting.width - 8)),
+                y: Self.toolbarOriginY(selection: sel, toolbarHeight: primaryHeight, boundsHeight: bounds.height)
+            )
         }
-        let x = max(8, min(sel.minX, bounds.width - fitting.width - 8))
-        let y = Self.toolbarOriginY(selection: sel, toolbarHeight: fitting.height, boundsHeight: bounds.height)
-        host.frame = CGRect(x: x, y: y, width: fitting.width, height: fitting.height)
+        let panelsAbove = Self.toolbarPanelsAbove(
+            primaryY: primaryOrigin.y,
+            primaryHeight: primaryHeight,
+            totalHeight: fitting.height,
+            selection: sel,
+            boundsHeight: bounds.height
+        )
+        if toolbarState.panelsAbove != panelsAbove {
+            toolbarState.panelsAbove = panelsAbove
+        }
+        let hostY = panelsAbove ? primaryOrigin.y + primaryHeight - fitting.height : primaryOrigin.y
+        host.frame = CGRect(x: primaryOrigin.x, y: hostY, width: fitting.width, height: fitting.height)
         host.isHidden = false
     }
 
-    /// Where the toolbar goes vertically (top-left coordinates): below the selection, else above it,
-    /// else, when the selection leaves no room on either side (a full-screen capture), inside its
-    /// bottom edge. It used to fall back to the top of the screen, where it covered the capture and
-    /// could sit under the menu bar or the camera notch.
+    /// Where the primary toolbar goes vertically (top-left coordinates): below the selection, else
+    /// above it, else, when the selection leaves no room on either side (a full-screen capture),
+    /// inside its bottom edge. It used to fall back to the top of the screen, where it covered the
+    /// capture and could sit under the menu bar or the camera notch.
     nonisolated static func toolbarOriginY(selection sel: CGRect, toolbarHeight h: CGFloat, boundsHeight: CGFloat) -> CGFloat {
         let margin: CGFloat = 8
         if sel.maxY + margin + h <= boundsHeight - margin {
@@ -609,16 +625,38 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         return max(margin, min(inside, boundsHeight - margin - h))
     }
 
+    /// Whether the panels under the primary bar (More, size, sub-panel, …) are stacked over it
+    /// instead: away from the selection (down when the bar is below it, up when the bar is above
+    /// or inside it), unless only the other way fits on the screen.
+    nonisolated static func toolbarPanelsAbove(
+        primaryY: CGFloat,
+        primaryHeight: CGFloat,
+        totalHeight: CGFloat,
+        selection sel: CGRect,
+        boundsHeight: CGFloat
+    ) -> Bool {
+        let margin: CGFloat = 8
+        guard totalHeight > primaryHeight else { return false }
+        let fitsBelow = primaryY + totalHeight <= boundsHeight - margin
+        let fitsAbove = primaryY + primaryHeight - totalHeight >= margin
+        let barIsBelowSelection = primaryY >= sel.maxY
+        if barIsBelowSelection {
+            return !fitsBelow && fitsAbove
+        }
+        return fitsAbove || !fitsBelow
+    }
+
     private func isInPrimaryToolbarDragArea(_ pt: CGPoint) -> Bool {
         guard let host = toolbarHost, !host.isHidden else { return false }
-        let primaryHeight = min(host.frame.height, 44)
-        let primaryRect = CGRect(
-            x: host.frame.minX,
-            y: host.frame.minY,
-            width: host.frame.width,
-            height: primaryHeight
-        )
-        return primaryRect.contains(pt)
+        return primaryToolbarFrame(in: host.frame).contains(pt)
+    }
+
+    /// The primary bar inside the toolbar's frame: its top row, or its bottom row when the panels
+    /// are stacked over it.
+    private func primaryToolbarFrame(in hostFrame: CGRect) -> CGRect {
+        let height = min(hostFrame.height, OverlayToolbarMetrics.primaryBarHeight)
+        let y = toolbarState.panelsAbove ? hostFrame.maxY - height : hostFrame.minY
+        return CGRect(x: hostFrame.minX, y: y, width: hostFrame.width, height: height)
     }
 
     private func resetToolbarDragTracking() {
@@ -656,7 +694,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 isTrackingToolbarPress = true
                 pendingToolbarMouseDown = event
                 toolbarDragStartPoint = pt
-                toolbarDragStartOrigin = host.frame.origin
+                toolbarDragStartOrigin = primaryToolbarFrame(in: host.frame).origin
                 return true
             }
             return false
@@ -680,12 +718,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 pendingToolbarMouseDown = nil
                 toolbarState.isDraggingToolbar = true
             }
-            let size = host.frame.size
-            let nextX = max(8, min(startOrigin.x + dx, bounds.width - size.width - 8))
-            let nextY = max(8, min(startOrigin.y + dy, bounds.height - size.height - 8))
-            let clamped = CGPoint(x: nextX, y: nextY)
-            toolbarCustomOrigin = clamped
-            host.frame = CGRect(origin: clamped, size: size)
+            // The primary bar is what is dragged; the panels follow it, on whichever side fits.
+            toolbarCustomOrigin = CGPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
+            updateToolbarVisibility()
             NSCursor.closedHand.set()
             return true
 

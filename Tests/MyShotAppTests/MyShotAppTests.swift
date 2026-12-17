@@ -100,6 +100,10 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(PrefCategory.general.matches(search: "raycast"))
         XCTAssertTrue(PrefCategory.record.matches(search: "倒计时"))
         XCTAssertTrue(PrefCategory.capture.matches(search: "dim"))
+        // The delayed capture's wait is set on the Capture page; the recording countdown stays on Recording.
+        XCTAssertTrue(PrefCategory.capture.matches(search: "延时"))
+        XCTAssertTrue(PrefCategory.capture.matches(search: "delay"))
+        XCTAssertFalse(PrefCategory.capture.matches(search: "倒计时"))
         XCTAssertTrue(PrefCategory.general.matches(search: "menu bar"))
         XCTAssertFalse(PrefCategory.pin.matches(search: "watermark"))
         // The fixed keys for capturing, annotating, and pins are listed on the Hotkeys page.
@@ -1591,6 +1595,29 @@ final class MyShotAppTests: XCTestCase {
             CaptureCanvasView.toolbarOriginY(selection: CGRect(x: 0, y: 0, width: 400, height: 30), toolbarHeight: toolbar, boundsHeight: 50),
             8
         )
+    }
+
+    func testCaptureToolbarPanelsOpenAwayFromTheSelection() {
+        let screenHeight: CGFloat = 900
+        let bar = OverlayToolbarMetrics.primaryBarHeight
+        func above(_ sel: CGRect, total: CGFloat) -> Bool {
+            let y = CaptureCanvasView.toolbarOriginY(selection: sel, toolbarHeight: bar, boundsHeight: screenHeight)
+            return CaptureCanvasView.toolbarPanelsAbove(
+                primaryY: y, primaryHeight: bar, totalHeight: total, selection: sel, boundsHeight: screenHeight
+            )
+        }
+        // The bar alone: nothing to stack.
+        XCTAssertFalse(above(CGRect(x: 100, y: 100, width: 300, height: 200), total: bar))
+        // Bar below the selection: panels go further down.
+        XCTAssertFalse(above(CGRect(x: 100, y: 100, width: 300, height: 200), total: 200))
+        // Bar below, but the panels only fit going up (over the selection): up.
+        XCTAssertTrue(above(CGRect(x: 100, y: 500, width: 300, height: 300), total: 200))
+        // Bar above the selection: panels go further up, not between the bar and the selection.
+        XCTAssertTrue(above(CGRect(x: 100, y: 500, width: 300, height: 380), total: 200))
+        // Full screen, bar inside the bottom edge: panels go up, onto the screen.
+        XCTAssertTrue(above(CGRect(x: 0, y: 0, width: 1440, height: screenHeight), total: 200))
+        // Bar above the selection with no room above for the panels: down.
+        XCTAssertFalse(above(CGRect(x: 100, y: 60, width: 300, height: 820), total: 200))
     }
 
     func testWelcomeWindowShowsOnlyOnFreshInstalls() throws {

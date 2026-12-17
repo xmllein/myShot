@@ -132,7 +132,7 @@ private final class CameraPiPContentView: NSView {
         let menu = NSMenu()
         let shapeTitle = isCircular
             ? L10n.t("切换为圆角矩形", "Switch to Rounded Rectangle")
-            : L10n.t("切换为圆形画中画", "Switch to Circular PiP")
+            : L10n.t("切换为圆形", "Switch to Circle")
         let item = NSMenuItem(title: shapeTitle, action: #selector(toggleShape), keyEquivalent: "")
         item.target = self
         menu.addItem(item)
@@ -164,18 +164,18 @@ final class RecordCameraPiPController {
             let granted = await AVCaptureDevice.requestAccess(for: .video)
             if !granted {
                 throw NSError(domain: "myShot", code: 20, userInfo: [
-                    NSLocalizedDescriptionKey: L10n.t("需要摄像头权限，请在系统设置中允许", "Camera permission needed — allow it in System Settings")
+                    NSLocalizedDescriptionKey: L10n.t("需要摄像头权限，请在系统设置中允许 myShot", "Camera access needed — allow myShot in System Settings")
                 ])
             }
         } else if status == .denied || status == .restricted {
             throw NSError(domain: "myShot", code: 21, userInfo: [
-                NSLocalizedDescriptionKey: L10n.t("摄像头权限被拒绝，请在系统设置 > 隐私与安全性 > 摄像头中允许", "Camera access denied — allow it in System Settings > Privacy & Security > Camera")
+                NSLocalizedDescriptionKey: L10n.t("摄像头权限已关闭，请在“系统设置 › 隐私与安全性 › 摄像头”中允许 myShot", "Camera access is off. Allow myShot in System Settings › Privacy & Security › Camera")
             ])
         }
 
         guard let device = AVCaptureDevice.default(for: .video) else {
             throw NSError(domain: "myShot", code: 22, userInfo: [
-                NSLocalizedDescriptionKey: L10n.t("未检测到可用的摄像头设备", "No available camera device found")
+                NSLocalizedDescriptionKey: L10n.t("没有找到可用的摄像头", "No camera found")
             ])
         }
 

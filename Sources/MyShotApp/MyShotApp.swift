@@ -605,7 +605,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.openSaveDir()
             },
             onOpenHistory: { [weak self] in self?.openHistoryGallery() },
-            onShowWelcome: { [weak self] in self?.showWelcome() }
+            onShowWelcome: { [weak self] in self?.showWelcome() },
+            onRelaunch: { [weak self] in self?.relaunch() }
         )
 
         let win = NSWindow(
@@ -713,10 +714,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func rePinHistoryItem(_ item: ScreenshotHistoryItem) {
         guard let cg = loadHistoryImage(item) else { return }
         spawnPin(cgImage: cg, targetDisplayID: nil, pixelsPerPoint: CGFloat(item.scaleFactor))
-        configStore.statusMessage = L10n.t(
-            "已从历史记录重新贴图（\(item.dimensionText)）",
-            "Re-pinned screenshot from history (\(item.dimensionText))"
-        )
     }
 
     private func saveOrRevealHistoryItem(_ item: ScreenshotHistoryItem) {
@@ -731,10 +728,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 showFeedback(saveFailedMessage(), isError: true)
                 return
             }
-            configStore.statusMessage = L10n.t(
-                "已保存到 \(url.lastPathComponent)",
-                "Saved to \(url.lastPathComponent)"
-            )
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
@@ -844,7 +837,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         pinAnchor: (displayID: CGDirectDisplayID, rect: CGRect)?,
         sourceAppName: String?
     ) {
-        configStore.statusMessage = message
         activeThumbnail?.close()
         activeThumbnail = nil
         guard configStore.config.show_action_feedback else { return }
@@ -881,7 +873,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         self.showFeedback(self.saveFailedMessage(), isError: true)
                         return
                     }
-                    self.configStore.statusMessage = L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)")
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             }
@@ -1078,7 +1069,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return true
         }
         configStore.hasScreenPermission = false
-        configStore.statusMessage = L10n.t("需要屏幕录制权限", "Screen Recording permission needed")
         // The welcome window walks through granting it and reopening myShot, which macOS requires.
         showWelcome()
         return false
@@ -1088,7 +1078,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// off, shows it as a short click-through HUD: copy, save and color pick otherwise finish with
     /// no visible sign. Failures are always shown; `force` shows a confirmation regardless.
     private func showFeedback(_ message: String, isError: Bool = false, force: Bool = false) {
-        configStore.statusMessage = message
         guard isError || force || configStore.config.show_action_feedback else { return }
         activeToast?.close()
         activeToast = ToastHUDController(
@@ -1258,40 +1247,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         activeBeautifySession = false
         switch result {
         case .cancel:
-            configStore.statusMessage = L10n.t("已取消截图", "Capture cancelled")
+            break
         case let .copy(payload):
             lastSelection = (payload.displayID, payload.selection)
-            if wasBeautifySession {
-                deliverBeautifiedOutput(
-                    payload.image,
-                    scaleFactor: payload.scaleFactor,
-                    rawImage: payload.rawCroppedImage,
-                    annotations: payload.annotationsLocal,
-                    sourceAppName: payload.sourceAppName
-                )
-            } else {
-                ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
-                recordToHistoryIfEnabled(
-                    image: payload.image,
-                    rawImage: payload.rawCroppedImage,
-                    annotations: payload.annotationsLocal,
-                    scaleFactor: payload.scaleFactor,
-                    actionKind: .copy,
-                    sourceAppName: payload.sourceAppName
-                )
-                showCaptureThumbnail(
-                    payload.image,
-                    scaleFactor: payload.scaleFactor,
-                    message: L10n.t(
-                        "已复制（\(payload.image.width)×\(payload.image.height)）",
-                        "Copied (\(payload.image.width)×\(payload.image.height))"
-                    ),
-                    savedURL: nil,
-                    editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
-                    pinAnchor: (displayID: payload.displayID, rect: payload.selection),
-                    sourceAppName: payload.sourceAppName
-                )
-            }
+            // Copy only copies, in a Capture with Frame session too: the frame is already in the
+            // image. "Framed clipboard images go to" is for Frame Clipboard Image, which has no
+            // Copy or Save of its own.
+            ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
+            recordToHistoryIfEnabled(
+                image: payload.image,
+                rawImage: payload.rawCroppedImage,
+                annotations: payload.annotationsLocal,
+                scaleFactor: payload.scaleFactor,
+                actionKind: wasBeautifySession ? .beautify : .copy,
+                sourceAppName: payload.sourceAppName
+            )
+            showCaptureThumbnail(
+                payload.image,
+                scaleFactor: payload.scaleFactor,
+                message: L10n.t(
+                    "已复制（\(payload.image.width)×\(payload.image.height)）",
+                    "Copied (\(payload.image.width)×\(payload.image.height))"
+                ),
+                savedURL: nil,
+                editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
+                pinAnchor: (displayID: payload.displayID, rect: payload.selection),
+                sourceAppName: payload.sourceAppName
+            )
         case let .pin(payload):
             lastSelection = (payload.displayID, payload.selection)
             spawnPin(cgImage: payload.image, targetDisplayID: payload.displayID, anchorRectTopLeft: payload.selection)
@@ -1302,10 +1284,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 scaleFactor: payload.scaleFactor,
                 actionKind: .pin,
                 sourceAppName: payload.sourceAppName
-            )
-            configStore.statusMessage = L10n.t(
-                "已贴图（\(payload.image.width)×\(payload.image.height)）",
-                "Pinned (\(payload.image.width)×\(payload.image.height))"
             )
         case let .save(payload):
             lastSelection = (payload.displayID, payload.selection)
@@ -1341,14 +1319,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             showFeedback(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode content"))
         case let .openBarcodeURL(url):
             NSWorkspace.shared.open(url)
-            configStore.statusMessage = L10n.t("已打开链接：\(url.absoluteString)", "Opened link: \(url.absoluteString)")
         }
     }
 
     /// - Parameter recordsToHistory: false when the image is already in history (a pin's image).
     private func presentOCR(for cgImage: CGImage, recordsToHistory: Bool = true) {
         activeOCRWindow?.close()
-        configStore.statusMessage = L10n.t("正在识别文字…", "Recognizing text…")
         activeOCRWindow = OCRResultWindowController(
             cgImage: cgImage,
             onRecognized: recordsToHistory ? { [weak self] text in
@@ -1381,10 +1357,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 ?? ScreenCaptureService.screenUnderCursor() else {
             return
         }
-        configStore.statusMessage = L10n.t(
-            "设置好后点击开始录制",
-            "Adjust settings, then start recording"
-        )
         activeRecordSession = RecordSessionController(
             screen: screen,
             displayID: displayID,
@@ -1405,7 +1377,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     "录屏已保存：\(url.lastPathComponent)",
                     "Recording saved: \(url.lastPathComponent)"
                 )
-                self.configStore.statusMessage = message
                 if self.configStore.config.reveal_after_save {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
@@ -1420,7 +1391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     }
                 }
             case .cancelled:
-                self.configStore.statusMessage = L10n.t("已取消录屏", "Recording cancelled")
+                break
             case .failed:
                 self.showFeedback(L10n.t("录屏未能保存", "The recording could not be saved"), isError: true)
             case let .interrupted(reason, savedURL):
@@ -1454,10 +1425,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         let cgBounds = CGDisplayBounds(displayID)
-        configStore.statusMessage = L10n.t(
-            "向下滚动页面，或点击自动滚动",
-            "Scroll down, or click Auto-Scroll"
-        )
 
         activeScrollCapture = ScrollCaptureController(
             screen: screen,
@@ -1471,7 +1438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.activeScrollCapture = nil
             switch result {
             case .cancel:
-                self.configStore.statusMessage = L10n.t("已取消长截图", "Scrolling capture cancelled")
+                break
             case let .copy(img, sf):
                 ClipboardService.copyImage(img, scaleFactor: sf)
                 self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
@@ -1520,10 +1487,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case let .pin(img, sf):
                 self.spawnPin(cgImage: img, targetDisplayID: displayID, anchorRectTopLeft: selectionTopLeft)
                 self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
-                self.configStore.statusMessage = L10n.t(
-                    "已贴图长截图（\(img.width)×\(img.height)）",
-                    "Pinned scrolling capture (\(img.width)×\(img.height))"
-                )
             case let .ocr(img):
                 self.presentOCR(for: img)
             }
@@ -1667,7 +1630,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         spawnPin(cgImage: cg, targetDisplayID: nil)
-        configStore.statusMessage = L10n.t("已从剪贴板贴图", "Pinned from clipboard")
     }
 
     /// - Parameter pixelsPerPoint: the image's scale when it is known and may differ from the
@@ -1759,7 +1721,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         activeCountdown?.cancel()
 
         let secs = max(1, overrideSeconds ?? Int(configStore.config.delay_seconds))
-        configStore.statusMessage = L10n.t("\(secs) 秒后开始截图…", "Capturing in \(secs)s…")
         activeCountdown = CountdownHUDController(
             seconds: secs,
             subtitle: L10n.t("即将截图", "About to capture")
@@ -1770,7 +1731,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func menuCheckForUpdates() {
-        configStore.statusMessage = L10n.t("正在检查更新…", "Checking for updates…")
         updateChecker.checkForUpdates(manual: true) { [weak self] status in
             guard let self else { return }
             switch status {

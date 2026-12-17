@@ -40,7 +40,7 @@ struct ScrollControlBarView: View {
                         .foregroundStyle(.orange)
                     Text(L10n.t("自动滚动需要辅助功能权限，手动滚动不需要", "Auto-Scroll needs Accessibility permission; manual scrolling doesn’t"))
                         .font(.system(size: 11))
-                    Button(L10n.t("前往授权", "Grant Access"), action: onOpenAccessibility)
+                    Button(L10n.t("允许…", "Allow…"), action: onOpenAccessibility)
                         .controlSize(.mini)
                 }
                 .padding(.horizontal, 10)
@@ -53,7 +53,7 @@ struct ScrollControlBarView: View {
                     Circle()
                         .fill(Color.red)
                         .frame(width: 7, height: 7)
-                    Text(L10n.t("长截图", "Scroll"))
+                    Text(L10n.t("长截图", "Scrolling Capture"))
                         .font(.system(size: 12, weight: .semibold))
                     if state.reachedMaxLength {
                         Text(L10n.t("已达最大长度，按 Enter 完成", "Maximum length reached — press Enter to finish"))
@@ -62,7 +62,7 @@ struct ScrollControlBarView: View {
                     } else {
                         Text(state.frameCount <= 1
                              ? L10n.t("向下滚动页面，或点击自动滚动", "Scroll down, or click Auto-Scroll")
-                             : L10n.t("\(state.widthPx)×\(state.heightPx) • \(state.frameCount)帧", "\(state.widthPx)×\(state.heightPx) • \(state.frameCount) frames"))
+                             : L10n.t("\(state.widthPx)×\(state.heightPx) • \(state.frameCount) 帧", "\(state.widthPx)×\(state.heightPx) • \(state.frameCount) frames"))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
@@ -72,7 +72,7 @@ struct ScrollControlBarView: View {
 
                 Button(action: onToggleAutoScroll) {
                     Label(
-                        state.isAutoScrolling ? L10n.t("停止滚动", "Stop Scroll") : L10n.t("自动滚动", "Auto-Scroll"),
+                        state.isAutoScrolling ? L10n.t("停止滚动", "Stop Scrolling") : L10n.t("自动滚动", "Auto-Scroll"),
                         systemImage: state.isAutoScrolling ? "pause.fill" : "play.fill"
                     )
                         .font(.system(size: 11.5, weight: .medium))
@@ -101,7 +101,7 @@ struct ScrollControlBarView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .iconHelp(L10n.t("保存长截图（Space）", "Save Image (Space)"))
+                .iconHelp(L10n.t("保存长截图 (Space)", "Save Scrolling Capture (Space)"))
 
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
@@ -113,7 +113,7 @@ struct ScrollControlBarView: View {
                 Button(action: onCopy) {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
-                        Text(L10n.t("完成复制", "Done & Copy")).font(.system(size: 12, weight: .semibold))
+                        Text(L10n.t("复制", "Copy")).font(.system(size: 12, weight: .semibold))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -122,7 +122,7 @@ struct ScrollControlBarView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help(L10n.t("复制长截图到剪贴板 (Enter)", "Copy Stitched Image (Enter)"))
+                .help(L10n.t("复制长截图 (Enter)", "Copy Scrolling Capture (Enter)"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
@@ -141,7 +141,7 @@ struct ScrollPreviewStripView: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Text(L10n.t("实时拼接预览", "Live Stitch Preview"))
+            Text(L10n.t("拼接预览", "Stitched Preview"))
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
             ScrollViewReader { proxy in

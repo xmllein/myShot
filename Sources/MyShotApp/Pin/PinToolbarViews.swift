@@ -205,13 +205,13 @@ struct PinAccessoryBarView: View {
                 .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("显示 16px 对齐网格与像素十字线", "Toggle 16px alignment grid & pixel crosshair"))
+            .help(L10n.t("显示 16 px 对齐网格和像素十字线 (G)", "Show a 16 px alignment grid and pixel crosshair (G)"))
 
             Button(action: onToggleClickThrough) {
                 HStack(spacing: 3) {
                     Image(systemName: state.isClickThrough ? "cursorarrow.click.badge.clock" : "hand.tap")
                         .font(.system(size: 11))
-                    Text(state.isClickThrough ? L10n.t("穿透中", "Click-Through On") : L10n.t("鼠标穿透", "Click-Through"))
+                    Text(state.isClickThrough ? L10n.t("点击穿透：开", "Click-Through: On") : L10n.t("点击穿透", "Click-Through"))
                         .font(.system(size: 11, weight: .medium))
                 }
                 .padding(.horizontal, 7)
@@ -220,7 +220,7 @@ struct PinAccessoryBarView: View {
                 .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("点击穿透到下方窗口（方向键微调 1px）", "Click through to the window below (arrow keys nudge 1px)"))
+            .help(L10n.t("点击会落到下方的窗口（方向键移动 1 px）", "Clicks go to the window below (arrow keys move 1 px)"))
 
             Button(action: onExitCompare) {
                 Image(systemName: "xmark")
@@ -233,7 +233,7 @@ struct PinAccessoryBarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: Capsule())
+        .background(FloatingBarStyle.background, in: Capsule())
         .overlay(Capsule().stroke(Color.cyan.opacity(0.55), lineWidth: 1))
         .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
     }
@@ -271,7 +271,7 @@ struct PinAccessoryBarView: View {
                             .background(isSelected ? Color.white.opacity(0.16) : Color.clear, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .iconHelp(L10n.t("线宽 \(Int(w.rounded()))px", "Stroke Width \(Int(w.rounded()))px"))
+                    .iconHelp(L10n.t("线宽 \(Int(w.rounded())) px", "Stroke Width \(Int(w.rounded())) px"))
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
@@ -368,7 +368,7 @@ struct PinAccessoryBarView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color(nsColor: NSColor(white: 0.11, alpha: 0.94)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 1))
         .shadow(color: .black.opacity(0.34), radius: 12, y: 4)
     }

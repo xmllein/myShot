@@ -213,13 +213,13 @@ final class MicrophoneAudioCapturer {
         let hwFormat = inputNode.outputFormat(forBus: 0)
         guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
             throw NSError(domain: "myShot", code: 13, userInfo: [
-                NSLocalizedDescriptionKey: L10n.t("麦克风输入格式无效，请检查耳机或系统声音输入设备", "Invalid microphone input format — check your headset or macOS Sound Input")
+                NSLocalizedDescriptionKey: L10n.t("麦克风的输入格式无法使用，请检查耳机或“声音”设置中的输入设备", "The microphone’s input format isn’t usable — check the headset or the input in Sound settings")
             ])
         }
 
         guard let conv = AVAudioConverter(from: hwFormat, to: targetFormat) else {
             throw NSError(domain: "myShot", code: 14, userInfo: [
-                NSLocalizedDescriptionKey: L10n.t("无法初始化麦克风重采样转换器", "Failed to initialize microphone resampler")
+                NSLocalizedDescriptionKey: L10n.t("无法准备麦克风录音", "Couldn’t prepare the microphone for recording")
             ])
         }
         self.converter = conv
@@ -805,12 +805,12 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 let granted = await AVCaptureDevice.requestAccess(for: .audio)
                 if !granted {
                     throw NSError(domain: "myShot", code: 10, userInfo: [
-                        NSLocalizedDescriptionKey: L10n.t("未授予麦克风权限，请在系统设置中允许 myShot 访问麦克风", "Microphone access denied — enable it in System Settings")
+                        NSLocalizedDescriptionKey: L10n.t("需要麦克风权限，请在系统设置中允许 myShot", "Microphone access needed — allow myShot in System Settings")
                     ])
                 }
             } else if status == .denied || status == .restricted {
                 throw NSError(domain: "myShot", code: 11, userInfo: [
-                    NSLocalizedDescriptionKey: L10n.t("麦克风权限被拒绝，请在“系统设置 › 隐私与安全性 › 麦克风”中允许 myShot", "Microphone access is off. Allow myShot in System Settings › Privacy & Security › Microphone")
+                    NSLocalizedDescriptionKey: L10n.t("麦克风权限已关闭，请在“系统设置 › 隐私与安全性 › 麦克风”中允许 myShot", "Microphone access is off. Allow myShot in System Settings › Privacy & Security › Microphone")
                 ])
             }
         }
@@ -880,7 +880,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         if options.format == .gif {
             self.gifScheduler = GIFFrameScheduler(frameBytes: targetW * targetH * 4, fps: max(5, options.fps))
             guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, UTType.gif.identifier as CFString, 0, nil) else {
-                throw NSError(domain: "myShot", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("无法创建 GIF 文件", "Failed to create GIF file")])
+                throw NSError(domain: "myShot", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("无法创建 GIF 文件", "Couldn’t create the GIF file")])
             }
             let fileProps: [CFString: Any] = [
                 kCGImagePropertyGIFDictionary: [
