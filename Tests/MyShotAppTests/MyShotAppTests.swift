@@ -1990,4 +1990,53 @@ final class MyShotAppTests: XCTestCase {
         }
         XCTAssertEqual(RecordStreamInterruption.other("boom").localizedReason, "boom")
     }
+
+    func testMenuBarIconIsMonochromeTemplate() throws {
+        let icon = AppBrandIcon.menuBarIcon()
+        XCTAssertTrue(icon.isTemplate)
+        XCTAssertEqual(icon.size, NSSize(width: 18, height: 18))
+        XCTAssertEqual(icon.accessibilityDescription, "myShot")
+
+        // Render at 2x Retina into an RGBA bitmap and verify it has visible strokes with no color.
+        let width = 36
+        let height = 36
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        rep.size = icon.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        icon.draw(in: NSRect(origin: .zero, size: icon.size))
+        NSGraphicsContext.restoreGraphicsState()
+
+        var opaqueCount = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let color = try XCTUnwrap(rep.colorAt(x: x, y: y))
+                if color.alphaComponent > 0.05 {
+                    opaqueCount += 1
+                    // Template images must be strictly monochrome (neutral grayscale / black).
+                    XCTAssertEqual(color.redComponent, color.greenComponent, accuracy: 0.01)
+                    XCTAssertEqual(color.greenComponent, color.blueComponent, accuracy: 0.01)
+                }
+            }
+        }
+        XCTAssertGreaterThan(opaqueCount, 300)
+        // Solid squircle rim, clear lens ring gap (r ~2.4pt -> ~5px at 2x), and solid lens core.
+        let centerColor = try XCTUnwrap(rep.colorAt(x: width / 2, y: height / 2))
+        XCTAssertGreaterThan(centerColor.alphaComponent, 0.8)
+        let lensRingColor = try XCTUnwrap(rep.colorAt(x: width / 2 + 5, y: height / 2))
+        XCTAssertLessThan(lensRingColor.alphaComponent, 0.05)
+        let squircleRimColor = try XCTUnwrap(rep.colorAt(x: width / 2, y: 5))
+        XCTAssertGreaterThan(squircleRimColor.alphaComponent, 0.8)
+    }
 }

@@ -49,7 +49,9 @@ struct WelcomeView: View {
 
             card {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(nsImage: AppBrandIcon.menuBarIcon(pointSize: 22))
+                    Image(nsImage: AppBrandIcon.menuBarIcon(pointSize: 18))
+                        .renderingMode(.template)
+                        .foregroundStyle(.primary)
                         .frame(width: 28, height: 28)
                         .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .accessibilityHidden(true)
