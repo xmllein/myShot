@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-18
+
 ### Added
 - **Discard a recording while it runs**: the trash button on the recording bar, or `Esc`, asks *Discard this recording?* in the bar itself; *Discard* deletes it, *Keep* (or `Esc` again) goes on recording.
 - *Settings → Capture → Detect QR codes and barcodes* turns off the tip that appears above a selection holding a code.
@@ -14,7 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **New default hotkeys take no typed character**: *Capture* `⌃⇧A`, *Recognize Text* `⌃⇧O`, *Start / Stop Recording* `⌃⇧W`, and *Pin from Clipboard* `⌃⇧S`. The old defaults were `⌥` and a letter, which types characters such as å, ß, and ø that a global hotkey took away. *Capture Last Area*, *Capture Window Under Cursor*, *Delayed Capture*, and *History* have no hotkey by default now; set them in *Settings → Hotkeys*. Updating keeps the hotkeys you have; *Restore Default Hotkeys…* switches to the new ones.
 - **One name for text recognition**: the menu bar, *Settings → Hotkeys*, the welcome window, the Shortcuts action, and the Raycast script say *Recognize Text* (识别文字), as the capture toolbar and pins already did, instead of *Capture Text (OCR)*.
-
 - **The scrolling capture bar puts Cancel at the far left**, away from Copy, as the capture toolbar does, so a slightly missed click on Copy no longer throws a long capture away. Its red dot, which read as recording, is now the scrolling capture symbol.
 - **Update Available shows the whole release notes** as plain text in a scrolling box, instead of the first 360 characters with their Markdown marks (`##`, `**`).
 - **GIF offers 15 and 30 fps** in *Settings → Recording*, as the recording bar already did. A GIF frame lasts at least 0.02 s, so 60 fps played at 50; a GIF set to 60 fps records at 30.
