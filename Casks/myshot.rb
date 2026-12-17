@@ -1,9 +1,9 @@
 cask "myshot" do
   arch arm: "arm64", intel: "universal"
 
-  version "1.0.4"
-  sha256 arm:   "ed7038bb7209d3f5a163a67fdb985fec0fa7d054d3e77112bf4e23e35e138d08",
-         intel: "98767fd6bfcb0276609016440b45d9d406b1cd5ac482f7ba27dece3638306403"
+  version "1.0.5"
+  sha256 arm:   "554088f6317bcdb0db7a16889bc7d0e7322f10acd661e98b7bddf876d306564f",
+         intel: "7094ce23950e6cefc467b1ccee73ae5ee9ef434e4600b41edd06755f32c63fb0"
 
   url "https://github.com/xmllein/myShot/releases/download/v#{version}/myShot-v#{version}-macos-#{arch}.dmg"
   name "myShot"

@@ -5,7 +5,7 @@ All notable changes to **myShot** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.5] - 2026-12-17
 
 ### Added
 - *Capture Full Screen* as a Shortcuts action and a Raycast script command (`capture-fullscreen.sh`).
@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *Settings → Output → File name* says which characters a file name can’t hold (`/`, `:`, …) and that they become `_`, before a capture is saved with a name that differs from the template.
 
 ### Changed
+- **Monochrome template menu bar icon**: matches macOS light/dark menu bars natively.
 - **Settings → General** starts with startup, language, permissions, and updates; the privacy summary moved to the bottom. Optional permissions that are off (Accessibility, Input Monitoring, Microphone, Camera) show a gray *Off* instead of an orange warning; only Screen Recording, which captures need, is shown as a problem.
 - **The delayed capture's wait** is set on *Settings → Capture*, with the other capture options; the Hotkeys page shows it next to *Try*. *Restore Default Hotkeys…* asks first.
 - **The Beautify preview stays in view**: the sample sits above the settings instead of scrolling away with them, so a backdrop or watermark change is seen as it is made. *Hide* folds it for more room (remembered).

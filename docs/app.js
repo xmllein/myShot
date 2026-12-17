@@ -7,7 +7,7 @@
 const SITE_CONFIG = {
   githubOwner: 'xmllein',
   githubRepo: 'myShot',
-  fallbackVersion: 'v1.0.4',
+  fallbackVersion: 'v1.0.5',
 };
 
 const I18N = {
