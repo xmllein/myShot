@@ -631,7 +631,7 @@ enum RecordStreamInterruption: Equatable {
         case .displayUnavailable:
             return L10n.t("正在录制的显示器已断开或进入睡眠", "The recorded display was disconnected or went to sleep")
         case .stoppedBySystem:
-            return L10n.t("系统停止了屏幕录制，请检查录屏权限", "macOS stopped the recording — check Screen Recording permission")
+            return L10n.t("系统停止了屏幕录制，请检查屏幕录制权限", "macOS stopped the recording — check Screen Recording permission")
         case let .other(description):
             return description
         }
@@ -696,6 +696,13 @@ struct GIFFrameScheduler {
         return .emitHeldAndHold(delay: min(delta, Self.maxFrameDelay))
     }
 
+    /// The held frame's delay when the recording stops `seconds` after it was taken (paused time
+    /// left out): at least one nominal frame, since the screen may have stayed still until Stop.
+    func finalDelay(heldFor seconds: Double) -> Double {
+        guard hasHeldFrame, seconds.isFinite else { return nominalDelay }
+        return min(Self.maxFrameDelay, max(nominalDelay, seconds))
+    }
+
     /// Returns true once, when accepted frames first reach `warningFraction` of the budget.
     mutating func consumeWarning() -> Bool {
         guard !hasWarned, Double(acceptedFrames) >= Double(maxFrames) * Self.warningFraction else {
@@ -721,6 +728,15 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var sessionStarted = false
     private var sessionStartPTS: CMTime = .invalid
     private var lastAppendedVideoPTS: CMTime = .invalid
+    /// The last frame written, repeated at the stop time (see `extendVideoToStopTime`).
+    private var lastVideoSample: CMSampleBuffer?
+    /// `systemUptime` when the last video frame was written, or the last GIF frame was held, and
+    /// the paused time counted by then. Measured on the uptime clock, the still time before Stop
+    /// does not depend on which clock the frames' timestamps use.
+    private var lastFrameUptime: TimeInterval?
+    private var pausedOffsetAtLastFrame: CMTime = .zero
+    /// `systemUptime` of Stop, or of the pause that was still on when Stop was pressed.
+    private var stopUptime: TimeInterval?
     private var totalPausedVideoOffset: CMTime = .zero
     private var totalAudioFramesWritten: Int64 = 0
     private var audioPumpStartUptime: TimeInterval = 0
@@ -739,6 +755,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var isStopping: Bool = false
     /// Set on `queue` when ScreenCaptureKit ended the stream on its own, so `stop()` skips `stopCapture()`.
     private var streamEndedBySystem = false
+    /// Set on `queue` once a failed file writer (a full disk, say) has been reported.
+    private var writerFailureReported = false
 
     var onMicrophoneLevel: ((Float) -> Void)?
     /// Called on the main queue when the stream ends without `stop()` being called.
@@ -758,9 +776,14 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.isPaused = false
         self.isStopping = false
         self.streamEndedBySystem = false
+        self.writerFailureReported = false
         self.sessionStarted = false
         self.sessionStartPTS = .invalid
         self.lastAppendedVideoPTS = .invalid
+        self.lastVideoSample = nil
+        self.lastFrameUptime = nil
+        self.pausedOffsetAtLastFrame = .zero
+        self.stopUptime = nil
         self.totalPausedVideoOffset = .zero
         self.totalAudioFramesWritten = 0
         self.audioPumpStartUptime = 0
@@ -787,7 +810,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 }
             } else if status == .denied || status == .restricted {
                 throw NSError(domain: "myShot", code: 11, userInfo: [
-                    NSLocalizedDescriptionKey: L10n.t("麦克风权限被拒绝，请在系统设置 > 隐私与安全性 > 麦克风中授权", "Microphone permission denied in System Settings")
+                    NSLocalizedDescriptionKey: L10n.t("麦克风权限被拒绝，请在“系统设置 › 隐私与安全性 › 麦克风”中允许 myShot", "Microphone access is off. Allow myShot in System Settings › Privacy & Security › Microphone")
                 ])
             }
         }
@@ -1045,6 +1068,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     func stop() async -> URL? {
         let streamAlreadyEnded = queue.sync {
             isStopping = true
+            stopUptime = isPaused ? (pauseStartUptime ?? ProcessInfo.processInfo.systemUptime) : ProcessInfo.processInfo.systemUptime
             audioPumpTimer?.cancel()
             audioPumpTimer = nil
             return streamEndedBySystem
@@ -1071,7 +1095,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
 
                 if let dest = self.gifDestination {
                     if let held = self.gifHeldFrame, let scheduler = self.gifScheduler {
-                        self.addGIFFrame(held, delay: scheduler.nominalDelay, to: dest)
+                        // Shown until Stop, however long the screen stayed still.
+                        self.addGIFFrame(held, delay: scheduler.finalDelay(heldFor: self.stillSecondsBeforeStop()), to: dest)
                     }
                     self.gifHeldFrame = nil
                     self.gifScheduler = nil
@@ -1085,6 +1110,10 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                     continuation.resume(returning: nil)
                     return
                 }
+                if self.sessionStarted && writer.status == .writing {
+                    self.extendVideoToStopTime(writer)
+                }
+                self.lastVideoSample = nil
                 self.videoInput?.markAsFinished()
                 self.audioInput?.markAsFinished()
 
@@ -1107,6 +1136,30 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
     }
 
+    /// ScreenCaptureKit sends a frame only when the screen changes, so a recording whose last
+    /// seconds were still (a slide, a paused video) would end at its last change. The last frame
+    /// is written again at the stop time and the session ends there. Runs on `queue`.
+    private func extendVideoToStopTime(_ writer: AVAssetWriter) {
+        let still = stillSecondsBeforeStop()
+        // Under a frame or so the file already ends where it should.
+        guard still.isFinite, still > 0.05, lastAppendedVideoPTS.isValid, let last = lastVideoSample else { return }
+        let end = CMTimeAdd(lastAppendedVideoPTS, CMTime(seconds: still, preferredTimescale: 600))
+        guard end.isValid, CMTimeCompare(end, lastAppendedVideoPTS) > 0 else { return }
+        if let input = videoInput, input.isReadyForMoreMediaData,
+           let tail = Self.offsetSampleBufferTiming(last, by: CMTimeSubtract(lastAppendedVideoPTS, end)),
+           input.append(tail) {
+            lastAppendedVideoPTS = end
+        }
+        writer.endSession(atSourceTime: end)
+    }
+
+    /// Seconds from the last frame to Stop, paused time left out; NaN when unknown. Runs on `queue`.
+    private func stillSecondsBeforeStop() -> Double {
+        guard let stop = stopUptime, let lastFrame = lastFrameUptime else { return .nan }
+        let pausedSince = CMTimeGetSeconds(CMTimeSubtract(totalPausedVideoOffset, pausedOffsetAtLastFrame))
+        return max(0, stop - lastFrame - max(0, pausedSince))
+    }
+
     // MARK: - SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
@@ -1117,7 +1170,13 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             return
         }
 
-        guard let writer = assetWriter, writer.status == .writing else { return }
+        guard let writer = assetWriter else { return }
+        guard writer.status == .writing else {
+            // Every later frame would be dropped while the timer kept counting; end the recording
+            // now and say why, as when the system ends the stream.
+            if writer.status == .failed { reportWriterFailure(writer.error) }
+            return
+        }
 
         if outputType == .screen {
             guard CMSampleBufferGetImageBuffer(sampleBuffer) != nil else { return }
@@ -1139,6 +1198,9 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             if let vIn = videoInput, vIn.isReadyForMoreMediaData {
                 if vIn.append(adjustedBuffer) {
                     lastAppendedVideoPTS = adjustedPTS
+                    lastVideoSample = adjustedBuffer
+                    lastFrameUptime = ProcessInfo.processInfo.systemUptime
+                    pausedOffsetAtLastFrame = totalPausedVideoOffset
                 }
             }
         } else if outputType == .audio {
@@ -1146,6 +1208,18 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             if let sysStereo = DualAudioMixer.extractInterleavedStereoFloat(from: sampleBuffer) {
                 audioMixer.enqueueSystemSamples(sysStereo)
             }
+        }
+    }
+
+    /// Runs on `queue`. The stream itself is still running, so `stop()` still stops it.
+    private func reportWriterFailure(_ error: Error?) {
+        guard !writerFailureReported, !isStopping else { return }
+        writerFailureReported = true
+        let reason = RecordStreamInterruption.other(
+            error?.localizedDescription ?? L10n.t("无法写入录屏文件", "The recording file could not be written")
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.onStreamInterrupted?(reason)
         }
     }
 
@@ -1175,6 +1249,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 addGIFFrame(held, delay: delay, to: dest)
             }
             gifHeldFrame = cg
+            lastFrameUptime = ProcessInfo.processInfo.systemUptime
+            pausedOffsetAtLastFrame = totalPausedVideoOffset
             if scheduler.consumeWarning() {
                 notifyGIFFrameLimit(.approaching)
             }

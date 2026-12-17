@@ -219,6 +219,11 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(L10n.t("保存后同时复制", "Also copy after saving"), "儲存後同時複製")
         XCTAssertEqual(L10n.t("截取光标下窗口", "Capture Window Under Cursor"), "截取游標下視窗")
         XCTAssertEqual(L10n.t("开始 / 停止录屏", "Start / Stop Recording"), "開始 / 停止錄影")
+        XCTAssertEqual(L10n.t("缩略图位置", "Thumbnail Position"), "縮圖位置")
+        XCTAssertEqual(L10n.t("隐藏菜单栏图标", "Hide Menu Bar Icon"), "隱藏選單列圖示")
+        XCTAssertEqual(L10n.t("打开登录项", "Open Login Items"), "打開登入項目")
+        XCTAssertEqual(L10n.t("按键与鼠标点击高亮提示", "Keystroke and Click Highlights"), "按鍵與滑鼠點按醒目提示")
+        XCTAssertEqual(L10n.t("圆角、窗口阴影、设备外壳、背景和水印", "Corners, shadow, frame, backdrop, and watermark"), "圓角、視窗陰影、裝置外框、背景和浮水印")
         XCTAssertEqual(L10n.t("跟随系统", "Follow System", isEnglish: true), "Follow System")
         XCTAssertEqual(AppLanguage.zhHans.displayName(isEnglish: false), "简体中文")
     }
@@ -481,6 +486,21 @@ final class MyShotAppTests: XCTestCase {
             date: date
         )
         XCTAssertEqual(secondURL.lastPathComponent, "shot_800x600_1.png")
+    }
+
+    func testLongChineseFileNamesStayWithinTheSystemLimit() throws {
+        let long = String(repeating: "截图", count: 60) // 120 characters, 360 bytes
+        let base = FilenameTemplateFormatter.sanitize(long)
+        XCTAssertLessThanOrEqual(base.utf8.count, FilenameTemplateFormatter.maxBaseNameBytes)
+        XCTAssertEqual(base.count, FilenameTemplateFormatter.maxBaseNameBytes / 3)
+        XCTAssertTrue(long.hasPrefix(base))
+        // Latin names under the limit are untouched.
+        XCTAssertEqual(FilenameTemplateFormatter.sanitize("myShot_2026-12-15"), "myShot_2026-12-15")
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-longname-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 16, height: 16, scrollOffset: 0))
+        XCTAssertNotNil(ClipboardService.saveImage(img, directory: tempDir.path, format: .Png, filenameTemplate: long))
     }
 
     func testExportKeepsTheCaptureColorSpace() throws {
@@ -747,6 +767,38 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(messages.first?.contains("history.damaged-") == true)
     }
 
+    func testHistoryRemovesImagesNoEntryListsAtLaunch() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-orphans-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let kept = try XCTUnwrap(recordAndWait(store, image: img, rawImage: img, actionKind: .copy))
+        store.waitForPendingWrites()
+
+        // Left behind by a force-quit while a delete could still be undone.
+        let orphanID = UUID().uuidString
+        let fm = FileManager.default
+        for name in ["\(orphanID).png", "\(orphanID)_raw.png", "notes.txt", "holiday.png"] {
+            try Data([0x89, 0x50]).write(to: tempDir.appendingPathComponent(name))
+        }
+
+        let reopened = ScreenshotHistoryStore(directoryURL: tempDir)
+        reopened.waitForPendingWrites()
+        XCTAssertEqual(reopened.items.map(\.id), [kept.id])
+        XCTAssertFalse(fm.fileExists(atPath: tempDir.appendingPathComponent("\(orphanID).png").path))
+        XCTAssertFalse(fm.fileExists(atPath: tempDir.appendingPathComponent("\(orphanID)_raw.png").path))
+        // Listed images, the index, and files myShot did not name are left alone.
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent(kept.imageFileName).path))
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent(try XCTUnwrap(kept.rawImageFileName)).path))
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent("history.json").path))
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent("notes.txt").path))
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent("holiday.png").path))
+
+        XCTAssertTrue(ScreenshotHistoryStore.isHistoryImageFileName("\(orphanID)_raw.png"))
+        XCTAssertFalse(ScreenshotHistoryStore.isHistoryImageFileName("\(orphanID).jpg"))
+    }
+
     func testConfigKeepsDamagedFileAndReportsIt() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-config-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -884,6 +936,26 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(CGImageSourceGetType(source) as String?, ImageFormatModel.Jpeg.utTypeIdentifier)
     }
 
+    func testSavedRetinaCaptureRecordsItsResolution() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-dpi-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 64, height: 48, scrollOffset: 0))
+
+        func dpi(of url: URL) throws -> Double? {
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            return (props?[kCGImagePropertyDPIWidth] as? NSNumber)?.doubleValue
+        }
+
+        for format in [ImageFormatModel.Png, .Jpeg] {
+            let retina = try XCTUnwrap(ClipboardService.saveImage(img, directory: tempDir.path, format: format, filenameTemplate: "retina", scaleFactor: 2))
+            XCTAssertEqual(try XCTUnwrap(dpi(of: retina)), 144, accuracy: 0.5)
+            // 1× captures keep the default resolution.
+            let plain = try XCTUnwrap(ClipboardService.saveImage(img, directory: tempDir.path, format: format, filenameTemplate: "plain"))
+            XCTAssertEqual(try dpi(of: plain) ?? 72, 72, accuracy: 0.5)
+        }
+    }
+
     // MARK: - v0.3.0 Tests
 
     func testV030RecordingConfigRoundTrip() throws {
@@ -996,6 +1068,23 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(matches.contains(where: { $0.matchedText.hasPrefix("sk-proj-") }))
         XCTAssertTrue(matches.contains(where: { $0.matchedText.hasPrefix("ghp_") }))
         XCTAssertTrue(matches.contains(where: { $0.matchedText == "mySuperSecretValue9988" }))
+    }
+
+    func testSensitiveTextMatcherKeepsWordsAndReadsPasswordsWithSymbols() {
+        // "sk-" inside a word is not a key.
+        XCTAssertTrue(SensitiveTextMatcher.findMatches(in: "risk-assessment-report-final").isEmpty)
+        XCTAssertTrue(SensitiveTextMatcher.findMatches(in: "my-task-runner-config-file").isEmpty)
+        XCTAssertEqual(
+            SensitiveTextMatcher.findMatches(in: "key=sk-AbCdEfGhIjKlMnOpQrSt").map(\.matchedText),
+            ["sk-AbCdEfGhIjKlMnOpQrSt"]
+        )
+        func secrets(_ text: String) -> [String] {
+            SensitiveTextMatcher.findMatches(in: text).filter { $0.category == .credential }.map(\.matchedText)
+        }
+        XCTAssertEqual(secrets("password: P@ssw0rd!"), ["P@ssw0rd!"])
+        XCTAssertEqual(secrets("密码：Abc123456"), ["Abc123456"])
+        XCTAssertEqual(secrets("PASSWORD = \"hunter22\", next"), ["hunter22"])
+        XCTAssertEqual(secrets("password: abc"), [])
     }
 
     func testBarcodeServiceDetectsGeneratedQRCode() async throws {
@@ -1229,6 +1318,19 @@ final class MyShotAppTests: XCTestCase {
         }
         XCTAssertEqual(longDelay, GIFFrameScheduler.maxFrameDelay, accuracy: 0.0001)
         XCTAssertEqual(GIFFrameScheduler.Decision.skip, scheduler.offer(frameTime: 2_000.001))
+    }
+
+    func testGIFFinalFrameLastsUntilStop() {
+        var scheduler = GIFFrameScheduler(frameBytes: 4, fps: 15)
+        // Nothing held yet, or the time unknown: one nominal frame.
+        XCTAssertEqual(scheduler.finalDelay(heldFor: 5), scheduler.nominalDelay, accuracy: 0.0001)
+        XCTAssertEqual(scheduler.offer(frameTime: 2.0), .hold)
+        XCTAssertEqual(scheduler.finalDelay(heldFor: .nan), scheduler.nominalDelay, accuracy: 0.0001)
+        // The screen stayed still for 5 s before Stop.
+        XCTAssertEqual(scheduler.finalDelay(heldFor: 5.0), 5.0, accuracy: 0.0001)
+        // Stop right after the last frame still shows it for one frame.
+        XCTAssertEqual(scheduler.finalDelay(heldFor: 0.01), scheduler.nominalDelay, accuracy: 0.0001)
+        XCTAssertEqual(scheduler.finalDelay(heldFor: 5_000), GIFFrameScheduler.maxFrameDelay, accuracy: 0.0001)
     }
 
     func testGIFFrameSchedulerStopsAtMemoryBudgetAndWarnsOnce() {

@@ -70,7 +70,8 @@ enum ClipboardService {
         format: ImageFormatModel,
         filenameTemplate: String = FilenameTemplateFormatter.defaultTemplate,
         appName: String? = nil,
-        lossyQuality: Double = 0.9
+        lossyQuality: Double = 0.9,
+        scaleFactor: CGFloat = 1
     ) -> URL? {
         let dirURL = URL(fileURLWithPath: directory, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
@@ -87,7 +88,7 @@ enum ClipboardService {
             fileExtension: resolved.fileExtension
         )
 
-        return writeImage(cgImage, to: fileURL, format: resolved, lossyQuality: lossyQuality) ? fileURL : nil
+        return writeImage(cgImage, to: fileURL, format: resolved, lossyQuality: lossyQuality, scaleFactor: scaleFactor) ? fileURL : nil
     }
 
     /// The format a file name asks for by its extension, or nil when it names none myShot writes.
@@ -100,8 +101,17 @@ enum ClipboardService {
     }
 
     /// Encodes `cgImage` as `format` into `fileURL`, replacing any file there.
+    /// - Parameter scaleFactor: pixels per point of the capture. Above 1 it is written as the
+    ///   resolution (144 dpi at 2×, as macOS screenshots are), so Preview, Keynote, Pages and
+    ///   Word open the image at the size it had on screen rather than twice that.
     @discardableResult
-    static func writeImage(_ cgImage: CGImage, to fileURL: URL, format: ImageFormatModel, lossyQuality: Double) -> Bool {
+    static func writeImage(
+        _ cgImage: CGImage,
+        to fileURL: URL,
+        format: ImageFormatModel,
+        lossyQuality: Double,
+        scaleFactor: CGFloat = 1
+    ) -> Bool {
         let resolved = format.effectiveFormat
         // JPEG has no alpha channel: transparent pixels (rounded corners, shadows, transparent
         // beautify backgrounds) would be written as black, so composite onto white first.
@@ -110,11 +120,17 @@ enum ClipboardService {
         guard let dest = CGImageDestinationCreateWithURL(fileURL as CFURL, resolved.utTypeIdentifier as CFString, 1, nil) else {
             return false
         }
-        // PNG is lossless; JPEG and WebP take the quality chosen in Preferences.
-        let properties: CFDictionary? = resolved == .Png
-            ? nil
-            : [kCGImageDestinationLossyCompressionQuality: min(1, max(0.1, lossyQuality))] as CFDictionary
-        CGImageDestinationAddImage(dest, encodedImage, properties)
+        var properties: [CFString: Any] = [:]
+        // PNG is lossless; JPEG and WebP take the quality chosen in Settings.
+        if resolved != .Png {
+            properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0.1, lossyQuality))
+        }
+        if scaleFactor > 1, scaleFactor.isFinite {
+            let dpi = Double(72 * scaleFactor)
+            properties[kCGImagePropertyDPIWidth] = dpi
+            properties[kCGImagePropertyDPIHeight] = dpi
+        }
+        CGImageDestinationAddImage(dest, encodedImage, properties.isEmpty ? nil : properties as CFDictionary)
         return CGImageDestinationFinalize(dest)
     }
 
@@ -125,11 +141,12 @@ enum ClipboardService {
         to fileURL: URL,
         fallbackFormat: ImageFormatModel,
         lossyQuality: Double,
+        scaleFactor: CGFloat = 1,
         completion: @escaping (Bool) -> Void
     ) {
         saveQueue.async {
             let format = self.format(forFileURL: fileURL) ?? fallbackFormat
-            let ok = writeImage(cgImage, to: fileURL, format: format, lossyQuality: lossyQuality)
+            let ok = writeImage(cgImage, to: fileURL, format: format, lossyQuality: lossyQuality, scaleFactor: scaleFactor)
             DispatchQueue.main.async {
                 completion(ok)
             }
@@ -145,6 +162,7 @@ enum ClipboardService {
         filenameTemplate: String = FilenameTemplateFormatter.defaultTemplate,
         appName: String? = nil,
         lossyQuality: Double = 0.9,
+        scaleFactor: CGFloat = 1,
         completion: @escaping (URL?) -> Void
     ) {
         saveQueue.async {
@@ -154,7 +172,8 @@ enum ClipboardService {
                 format: format,
                 filenameTemplate: filenameTemplate,
                 appName: appName,
-                lossyQuality: lossyQuality
+                lossyQuality: lossyQuality,
+                scaleFactor: scaleFactor
             )
             DispatchQueue.main.async {
                 completion(url)

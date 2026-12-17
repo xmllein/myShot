@@ -83,7 +83,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .beautify:
             return L10n.t("圆角、窗口阴影、设备外壳、背景和水印", "Rounded corners, window shadow, device frame, backdrop, and watermark", isEnglish: isEnglish)
         case .annotation:
-            return L10n.t("默认颜色、线宽、字号和打码方式", "Default color, stroke, text size, and blur", isEnglish: isEnglish)
+            return L10n.t("默认颜色、线宽、字号和打码方式", "Default color, stroke, text size, and redaction", isEnglish: isEnglish)
         case .pin:
             return L10n.t("让图片置顶显示", "Keep images on top", isEnglish: isEnglish)
         case .general:
@@ -445,7 +445,7 @@ struct PreferencesView: View {
                             .controlSize(.small)
                     }
                     hotkeyTableRow(.scrollCapture) {
-                        Text(L10n.t("或框选后按 S", "Or S after selecting", isEnglish: en))
+                        Text(L10n.t("或框选后按 S", "Or press S after selecting", isEnglish: en))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -619,7 +619,7 @@ struct PreferencesView: View {
                     HStack {
                         Text(L10n.t("文件名", "File name", isEnglish: en))
                         Spacer()
-                        Menu(L10n.t("模板", "Presets", isEnglish: en)) {
+                        Menu(L10n.t("预设", "Presets", isEnglish: en)) {
                             ForEach(FilenameTemplateFormatter.presetTemplates, id: \.template) { preset in
                                 Button(L10n.t(preset.labelZh, preset.labelEn, isEnglish: en)) {
                                     store.config.filename_template = preset.template
@@ -856,7 +856,7 @@ struct PreferencesView: View {
                         supportsOpacity: false
                     )
                     .labelsHidden()
-                    .help(L10n.t("其他颜色…", "Other color…", isEnglish: en))
+                    .help(L10n.t("自定义颜色…", "Custom Color…", isEnglish: en))
                 }
 
                 // Preset chips + Save current as preset
@@ -886,7 +886,7 @@ struct PreferencesView: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         .buttonStyle(.plain)
-                                        .iconHelp(L10n.t("删除预设「\(preset.name)」", "Delete preset \"\(preset.name)\"", isEnglish: en))
+                                        .iconHelp(L10n.t("删除预设「\(preset.name)」", "Delete preset “\(preset.name)”", isEnglish: en))
                                     }
                                 }
                                 .padding(.horizontal, 9)
@@ -946,7 +946,7 @@ struct PreferencesView: View {
 
                 Toggle(L10n.t("摄像头画中画", "Camera picture-in-picture", isEnglish: en), isOn: $store.config.record_camera_pip)
                 Toggle(L10n.t("显示按键与点击", "Show keystrokes and clicks", isEnglish: en), isOn: $store.config.record_input_highlights)
-                Toggle(L10n.t("录制鼠标光标", "Show mouse cursor", isEnglish: en), isOn: $store.config.record_show_cursor)
+                Toggle(L10n.t("录制鼠标光标", "Record mouse cursor", isEnglish: en), isOn: $store.config.record_show_cursor)
             } header: {
                 Text(L10n.t("默认参数", "Defaults", isEnglish: en))
             } footer: {
@@ -990,7 +990,7 @@ struct PreferencesView: View {
                         : L10n.t("GIF 最大宽度只用于 GIF。", "GIF maximum width applies to GIF only. ", isEnglish: en))
                     + L10n.t(
                         "“标准（1 倍）”和“小文件”能明显减小文件体积，适合发给别人；画面里的小字会没那么清晰。",
-                        "Standard (1×) and Small file make much smaller files, good for sharing; small text looks less sharp.",
+                        "Standard (1×) and Small File make much smaller files, good for sharing; small text looks less sharp.",
                         isEnglish: en
                     )
                 )
@@ -1009,7 +1009,7 @@ struct PreferencesView: View {
                         .truncationMode(.middle)
                         .frame(maxWidth: 240, alignment: .trailing)
                     if !store.config.record_save_dir.isEmpty {
-                        Button(L10n.t("还原", "Reset", isEnglish: en)) {
+                        Button(L10n.t("重置", "Reset", isEnglish: en)) {
                             store.config.record_save_dir = ""
                         }
                         .controlSize(.small)
@@ -1287,14 +1287,14 @@ struct PreferencesView: View {
                     readout: "\(Int(store.config.default_font_size.rounded())) pt"
                 )
 
-                Picker(L10n.t("打码方式", "Blur style", isEnglish: en), selection: $store.config.default_mosaic_mode) {
+                Picker(L10n.t("打码方式", "Redaction style", isEnglish: en), selection: $store.config.default_mosaic_mode) {
                     Text(L10n.t("马赛克", "Mosaic", isEnglish: en)).tag(MosaicMode.pixelate)
                     Text(L10n.t("毛玻璃", "Frosted", isEnglish: en)).tag(MosaicMode.frostedGlass)
                 }
                 .pickerStyle(.segmented)
 
                 sliderRow(
-                    title: L10n.t("打码强度", "Blur strength", isEnglish: en),
+                    title: L10n.t("打码强度", "Redaction strength", isEnglish: en),
                     value: Binding(
                         get: { Double(store.config.default_mosaic_block_size) },
                         set: { store.config.default_mosaic_block_size = UInt32($0.rounded()) }
@@ -1363,7 +1363,7 @@ struct PreferencesView: View {
                 supportsOpacity: false
             )
             .labelsHidden()
-            .help(L10n.t("其他颜色…", "Other color…", isEnglish: en))
+            .help(L10n.t("自定义颜色…", "Custom Color…", isEnglish: en))
         }
     }
 
@@ -1567,9 +1567,19 @@ struct PreferencesView: View {
                 )
                 permissionRow(
                     title: L10n.t("辅助功能", "Accessibility", isEnglish: en),
-                    detail: L10n.t("可选：长截图自动滚动、录屏时显示按键", "Optional: Auto-Scroll and keystroke highlights", isEnglish: en),
+                    detail: L10n.t("可选：长截图自动滚动", "Optional: Auto-Scroll", isEnglish: en),
                     state: optionalPermissions.accessibility ? .granted : .denied,
                     openSettings: { openPrivacyPane("Privacy_Accessibility") }
+                )
+                permissionRow(
+                    title: L10n.t("输入监控", "Input Monitoring", isEnglish: en),
+                    detail: L10n.t("可选：录屏时显示按键", "Optional: keystroke highlights while recording", isEnglish: en),
+                    state: optionalPermissions.inputMonitoring ? .granted : .denied,
+                    request: {
+                        RecordInputHighlightController.requestInputMonitoringPermission()
+                        optionalPermissions = OptionalPermissions.current()
+                    },
+                    openSettings: { openPrivacyPane("Privacy_ListenEvent") }
                 )
                 permissionRow(
                     title: L10n.t("麦克风", "Microphone", isEnglish: en),
@@ -1698,7 +1708,7 @@ struct PreferencesView: View {
                     .controlSize(.small)
                 }
             } header: {
-                Text(L10n.t("配置", "Configuration", isEnglish: en))
+                Text(L10n.t("设置文件", "Settings File", isEnglish: en))
             }
         }
         .formStyle(.grouped)
@@ -2032,7 +2042,7 @@ struct PreferencesView: View {
         store.config.watermark_font_size = preset.font_size
         store.config.watermark_color = preset.color
         store.config.watermark_angle = preset.angle
-        showNotice(L10n.t("已应用预设「\(preset.name)」", "Applied preset \"\(preset.name)\"", isEnglish: en))
+        showNotice(L10n.t("已应用预设「\(preset.name)」", "Applied preset “\(preset.name)”", isEnglish: en))
     }
 
     private func saveCurrentWatermarkPreset() {
@@ -2049,7 +2059,7 @@ struct PreferencesView: View {
         )
         store.config.watermark_presets.append(preset)
         newWatermarkPresetName = ""
-        showNotice(L10n.t("已保存预设「\(name)」", "Saved preset \"\(name)\"", isEnglish: en))
+        showNotice(L10n.t("已保存预设「\(name)」", "Saved preset “\(name)”", isEnglish: en))
     }
 
     private func privacyRow(_ symbol: String, _ text: String) -> some View {
@@ -2137,6 +2147,8 @@ private struct HotkeyRecorderField: View {
 
     @State private var isRecording = false
     @State private var monitor: Any?
+    /// The Settings window, whose keys are read while recording. Every other window keeps its keys.
+    @State private var recordingWindow: NSWindow?
 
     private var isUnset: Bool { spec.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -2164,13 +2176,26 @@ private struct HotkeyRecorderField: View {
             }
         }
         .onDisappear { stopRecording() }
+        // Settings hidden (e.g. by Try), another window brought forward, or another app in front:
+        // stop, so the hotkeys come back and no other window's keys are taken as a new hotkey.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if isRecording, (note.object as? NSWindow) === recordingWindow { stopRecording() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            stopRecording()
+        }
     }
 
     private func startRecording() {
         guard monitor == nil else { return }
         isRecording = true
+        recordingWindow = NSApp.keyWindow
         onRecordingChange(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window === recordingWindow else {
+                stopRecording()
+                return event
+            }
             if event.keyCode == 53 { // Esc
                 stopRecording()
                 return nil
@@ -2202,6 +2227,7 @@ private struct HotkeyRecorderField: View {
             NSEvent.removeMonitor(monitor)
         }
         monitor = nil
+        recordingWindow = nil
         if isRecording {
             isRecording = false
             onRecordingChange(false)
@@ -2227,12 +2253,15 @@ enum PermissionState: Equatable {
 /// The permissions myShot works without, each needed by one feature.
 struct OptionalPermissions: Equatable {
     var accessibility: Bool
+    /// Keystroke highlights read keys typed in other apps.
+    var inputMonitoring: Bool
     var microphone: AVAuthorizationStatus
     var camera: AVAuthorizationStatus
 
     static func current() -> OptionalPermissions {
         OptionalPermissions(
             accessibility: AXIsProcessTrusted(),
+            inputMonitoring: CGPreflightListenEventAccess(),
             microphone: AVCaptureDevice.authorizationStatus(for: .audio),
             camera: AVCaptureDevice.authorizationStatus(for: .video)
         )

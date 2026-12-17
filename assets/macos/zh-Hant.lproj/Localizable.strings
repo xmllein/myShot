@@ -5,6 +5,8 @@
 "Re-open myShot capture with the previous selection region." = "用上次的選取範圍重新開始 myShot 截圖。";
 "Capture Window Under Cursor" = "截取游標下的視窗";
 "Instantly capture the window beneath the mouse cursor." = "立即截取滑鼠游標下方的視窗。";
+"Capture Full Screen" = "全螢幕截圖";
+"Open myShot capture with the whole display under the pointer selected." = "打開 myShot 截圖，並選取滑鼠游標所在的整個螢幕。";
 "Delayed Screenshot" = "延遲截圖";
 "Start a countdown before capturing the screen with myShot." = "倒數結束後再用 myShot 截圖。";
 "Delay (Seconds)" = "延遲（秒）";
@@ -15,7 +17,7 @@
 "Pin Image from Clipboard" = "貼圖剪貼簿圖片";
 "Float the current clipboard image above all windows." = "把剪貼簿中的圖片固定顯示在所有視窗之上。";
 "Frame Clipboard Image" = "給剪貼簿圖片加外框";
-"Put the clipboard image in a device frame, as set in myShot Preferences." = "依 myShot 偏好設定，為剪貼簿中的圖片加上裝置外框。";
+"Put the clipboard image in a device frame, as set in myShot Settings." = "依 myShot 設定，為剪貼簿中的圖片加上裝置外框。";
 "Open Screenshot History" = "打開截圖歷史";
 "Open myShot screenshot history." = "打開 myShot 截圖歷史。";
 "Capture Area" = "截取區域";

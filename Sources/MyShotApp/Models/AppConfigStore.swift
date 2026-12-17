@@ -128,7 +128,7 @@ extension HotkeyAction {
         case .captureWindowUnderCursor: return L10n.t("截取光标下窗口", "Capture Window Under Cursor", isEnglish: isEnglish)
         case .pinFromClipboard: return L10n.t("从剪贴板贴图", "Pin from Clipboard", isEnglish: isEnglish)
         case .captureDelayed: return L10n.t("延时截图", "Delayed Capture", isEnglish: isEnglish)
-        case .captureOCR: return L10n.t("截图 OCR", "Capture Text (OCR)", isEnglish: isEnglish)
+        case .captureOCR: return L10n.t("截图识别文字", "Capture Text (OCR)", isEnglish: isEnglish)
         case .captureRecord: return L10n.t("开始 / 停止录屏", "Start / Stop Recording", isEnglish: isEnglish)
         case .openHistory: return L10n.t("截图历史", "History", isEnglish: isEnglish)
         case .scrollCapture: return L10n.t("长截图", "Scrolling Capture", isEnglish: isEnglish)
@@ -160,7 +160,7 @@ enum RecordQuality: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .high: return L10n.t("高", "High", isEnglish: isEnglish)
         case .standard: return L10n.t("标准", "Standard", isEnglish: isEnglish)
-        case .compact: return L10n.t("小文件", "Small file", isEnglish: isEnglish)
+        case .compact: return L10n.t("小文件", "Small File", isEnglish: isEnglish)
         }
     }
 
@@ -186,10 +186,10 @@ enum ThumbnailCorner: String, Codable, CaseIterable, Identifiable {
 
     func displayName(isEnglish: Bool) -> String {
         switch self {
-        case .bottomRight: return L10n.t("右下角", "Bottom right", isEnglish: isEnglish)
-        case .bottomLeft: return L10n.t("左下角", "Bottom left", isEnglish: isEnglish)
-        case .topRight: return L10n.t("右上角", "Top right", isEnglish: isEnglish)
-        case .topLeft: return L10n.t("左上角", "Top left", isEnglish: isEnglish)
+        case .bottomRight: return L10n.t("右下角", "Bottom Right", isEnglish: isEnglish)
+        case .bottomLeft: return L10n.t("左下角", "Bottom Left", isEnglish: isEnglish)
+        case .topRight: return L10n.t("右上角", "Top Right", isEnglish: isEnglish)
+        case .topLeft: return L10n.t("左上角", "Top Left", isEnglish: isEnglish)
         }
     }
 }
@@ -700,7 +700,7 @@ final class AppConfigStore: ObservableObject {
         } catch {
             NSLog("[myShot] Config could not be read: \(error)")
             return (AppConfigModel.defaultConfig(), L10n.t(
-                "无法读取配置文件，本次使用默认设置",
+                "无法读取设置文件，本次使用默认设置",
                 "Could not read the settings file — using default settings for now"
             ))
         }
@@ -710,12 +710,12 @@ final class AppConfigStore: ObservableObject {
             NSLog("[myShot] Config could not be decoded: \(error)")
             if let backupURL = DamagedFile.moveAside(url) {
                 return (AppConfigModel.defaultConfig(), L10n.t(
-                    "配置文件已损坏，已备份为 \(backupURL.lastPathComponent) 并恢复默认设置",
+                    "设置文件已损坏，已备份为 \(backupURL.lastPathComponent) 并恢复默认设置",
                     "The settings file was damaged. It was kept as \(backupURL.lastPathComponent) and defaults are in use"
                 ))
             }
             return (AppConfigModel.defaultConfig(), L10n.t(
-                "配置文件已损坏，本次使用默认设置",
+                "设置文件已损坏，本次使用默认设置",
                 "The settings file is damaged — using default settings for now"
             ))
         }
@@ -806,7 +806,7 @@ final class AppConfigStore: ObservableObject {
         L10n.sync(language: config.language)
         isLoading = false
         scheduleSave()
-        statusMessage = L10n.t("已恢复默认配置", "Defaults restored")
+        statusMessage = L10n.t("已恢复默认设置", "Defaults restored")
         onLanguageChanged?()
         onHotkeysChanged?()
     }

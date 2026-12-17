@@ -1025,6 +1025,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.png]
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         savePanel.nameFieldStringValue = "myShot_Pin_\(formatter.string(from: Date())).png"
         savePanel.level = .floating
@@ -1038,7 +1039,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             // The pin is still open, so the user can pick another place and try again.
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = L10n.t("无法保存到「\(url.lastPathComponent)」", "Couldn't save “\(url.lastPathComponent)”")
+            alert.messageText = L10n.t("无法保存到「\(url.lastPathComponent)」", "Couldn’t save “\(url.lastPathComponent)”")
             alert.informativeText = L10n.t(
                 "请检查该位置是否可写，或换一个位置再试。",
                 "Check that the location can be written to, or choose another one."
@@ -1059,6 +1060,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("myShot-drag", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let url = dir.appendingPathComponent("myShot_Pin_\(formatter.string(from: Date())).png")
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
@@ -1095,6 +1097,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         cgImage: CGImage,
         targetDisplayID: CGDirectDisplayID? = nil,
         anchorRectTopLeft: CGRect? = nil,
+        pixelsPerPoint: CGFloat? = nil,
         defaultOpacity: Float,
         onSave: ((CGImage) -> Void)? = nil,
         onCopied: (() -> Void)? = nil,
@@ -1111,7 +1114,10 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         } else {
             screen = ScreenCaptureService.screenUnderCursor()
         }
-        let scale = screen?.backingScaleFactor ?? 2.0
+        // The image's own pixels per point when known (a capture from history), so a Retina
+        // capture pinned on a 1× display opens at the size it was taken, not twice that.
+        let knownScale = pixelsPerPoint.flatMap { $0.isFinite && $0 >= 1 ? $0 : nil }
+        let scale = knownScale ?? screen?.backingScaleFactor ?? 2.0
         let baseScale = 1.0 / scale
         let logicalSize = PinGeometry.size(imageWidth: cgImage.width, imageHeight: cgImage.height, scale: baseScale)
 

@@ -205,7 +205,7 @@ struct PinAccessoryBarView: View {
                 .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .help(L10n.t("显示 16px 对齐网格与像素标尺", "Toggle 16px alignment grid & pixel crosshair"))
+            .help(L10n.t("显示 16px 对齐网格与像素十字线", "Toggle 16px alignment grid & pixel crosshair"))
 
             Button(action: onToggleClickThrough) {
                 HStack(spacing: 3) {

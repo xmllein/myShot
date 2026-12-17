@@ -482,7 +482,7 @@ struct OverlayToolbarView: View {
                 title: L10n.t("自动打码", "Auto-Redact"),
                 key: "I",
                 disabled: state.isSmartRedacting,
-                help: L10n.t("在本机识别并打码邮箱、手机号和 Token", "Find and blur emails, phone numbers, and tokens, on this Mac"),
+                help: L10n.t("在本机识别并打码邮箱、手机号和 Token", "Find and redact emails, phone numbers, and tokens, on this Mac"),
                 action: onSmartRedact
             )
             MoreActionButton(
@@ -704,7 +704,7 @@ struct OverlayToolbarView: View {
                     isSelected: state.beautifyEnabled,
                     activeColor: Color.indigo,
                     disabled: false,
-                    help: L10n.t("美化：加设备外壳和背景", "Beautify: Device Frame & Background")
+                    help: L10n.t("美化：加设备外壳和背景", "Beautify: Device Frame & Backdrop")
                 ) {
                     state.beautifyEnabled.toggle()
                 }

@@ -399,13 +399,16 @@ final class ScreenshotHistoryStore: ObservableObject {
         persistIndex()
     }
 
-    /// Puts back what the last delete removed, at the positions it had. Returns how many entries came back.
+    /// Puts back what the last delete removed, in date order (newest first, as history lists
+    /// them). Captures taken while the undo was offered shifted the old positions, so those are
+    /// not used. Returns how many entries came back.
     @discardableResult
     func undoDelete() -> Int {
         guard !pendingDeletion.isEmpty else { return 0 }
         var updated = items
         for entry in pendingDeletion.sorted(by: { $0.index < $1.index }) {
-            updated.insert(entry.item, at: min(entry.index, updated.count))
+            let position = updated.firstIndex(where: { $0.createdAt <= entry.item.createdAt }) ?? updated.count
+            updated.insert(entry.item, at: position)
             fileSizes[entry.item.id] = entry.bytes
         }
         let restored = pendingDeletion.count
@@ -524,6 +527,7 @@ final class ScreenshotHistoryStore: ObservableObject {
         if needsPersist {
             persistIndex()
         }
+        removeUnlistedImageFiles(keeping: items)
         // One-time scan at launch; afterwards sizes are tracked per entry as they are added or removed.
         var sizes: [UUID: UInt64] = [:]
         for item in items {
@@ -572,6 +576,29 @@ final class ScreenshotHistoryStore: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Images in the history folder that no entry lists: a delete that was still undoable when
+    /// myShot was force-quit, or an entry dropped because its image was gone. They would stay on
+    /// disk for good, un-redacted originals included. Only names myShot gives history images
+    /// (`<UUID>.png`, `<UUID>_raw.png`) are touched, and only after the index was read.
+    private func removeUnlistedImageFiles(keeping listed: [ScreenshotHistoryItem]) {
+        let referenced = Set(listed.flatMap { [$0.imageFileName, $0.rawImageFileName].compactMap { $0 } })
+        let dirURL = directoryURL
+        ioQueue.async {
+            let fm = FileManager.default
+            guard let names = try? fm.contentsOfDirectory(atPath: dirURL.path) else { return }
+            for name in names where !referenced.contains(name) && Self.isHistoryImageFileName(name) {
+                try? fm.removeItem(at: dirURL.appendingPathComponent(name))
+            }
+        }
+    }
+
+    static func isHistoryImageFileName(_ name: String) -> Bool {
+        guard name.hasSuffix(".png") else { return false }
+        var stem = String(name.dropLast(4))
+        if stem.hasSuffix("_raw") { stem = String(stem.dropLast(4)) }
+        return UUID(uuidString: stem) != nil
     }
 
     private func removeFilesInBackground(for removed: [ScreenshotHistoryItem]) {

@@ -57,6 +57,10 @@ final class RecordSessionController {
     private let borderView: RecordBorderView
     private let controlPanel: NSPanel
     private var countdownHUD: CountdownHUDController?
+    /// From Start until the recorder has started or failed. Starting takes a moment after the
+    /// countdown, and a second Enter in that moment must not start the recorder again.
+    private var isStarting = false
+    private var cameraPipInitAttempt: UUID?
     private var cameraPipController: RecordCameraPiPController?
     private var cameraPipInitTask: Task<Void, Never>?
     private var inputHighlightController: RecordInputHighlightController?
@@ -208,18 +212,25 @@ final class RecordSessionController {
     private func enableCameraPipOverlay(in appKitSel: NSRect) {
         guard cameraPipController == nil else { return }
         cameraPipInitTask?.cancel()
+        // Turning the camera off and on again while it is still starting runs a second setup;
+        // the first one must neither keep its camera nor clear the second one's task.
+        let attempt = UUID()
+        cameraPipInitAttempt = attempt
         cameraPipInitTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.cameraPipInitTask = nil }
+            defer {
+                if self.cameraPipInitAttempt == attempt { self.cameraPipInitTask = nil }
+            }
             do {
                 let pip = try await RecordCameraPiPController.create(in: appKitSel)
-                if self.state.cameraPipEnabled {
+                if !Task.isCancelled, self.state.cameraPipEnabled, self.cameraPipController == nil {
                     self.cameraPipController = pip
                     self.state.errorMessage = nil
                 } else {
                     pip.close()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 self.state.cameraPipEnabled = false
                 self.state.errorMessage = error.localizedDescription
                 self.repositionControlPanelAsync()
@@ -228,7 +239,8 @@ final class RecordSessionController {
     }
 
     private func startRecording() {
-        guard countdownHUD == nil, !state.isRecording else { return }
+        guard countdownHUD == nil, !isStarting, !state.isRecording else { return }
+        isStarting = true
 
         // Persist user's chosen recording preferences
         configStore.config.record_format = state.format
@@ -252,7 +264,7 @@ final class RecordSessionController {
             seconds: countdown,
             centerIn: appKitSel,
             accentColor: .red,
-            subtitle: L10n.t("即将开始录屏", "Recording")
+            subtitle: L10n.t("即将开始录屏", "About to record")
         ) { [weak self] in
             self?.countdownHUD = nil
             self?.beginActualRecording()
@@ -293,6 +305,7 @@ final class RecordSessionController {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.isStarting = false }
             // Ensure any in-flight Camera PiP initialization completes so its windowID is captured in SCContentFilter.
             if self.state.cameraPipEnabled, let initTask = self.cameraPipInitTask {
                 await initTask.value

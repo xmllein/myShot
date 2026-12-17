@@ -129,7 +129,7 @@ struct RecordControlBarView: View {
                     .buttonStyle(.plain)
                     .disabled(state.format == .gif)
                     .iconToggleHelp(
-                        state.format == .gif ? L10n.t("GIF 格式不含音频", "GIF does not include audio") : L10n.t("录制系统内音", "Capture system audio"),
+                        state.format == .gif ? L10n.t("GIF 格式不含音频", "GIF does not include audio") : L10n.t("录制系统声音", "Record system audio"),
                         label: L10n.t("系统声音", "System audio"),
                         isOn: state.captureSystemAudio && state.format != .gif
                     )
@@ -243,7 +243,7 @@ struct RecordControlBarView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .iconToggleHelp(L10n.t("录制鼠标光标", "Show mouse cursor"), isOn: state.showCursor)
+                    .iconToggleHelp(L10n.t("录制鼠标光标", "Record mouse cursor"), isOn: state.showCursor)
 
                     Divider().frame(height: 18)
 

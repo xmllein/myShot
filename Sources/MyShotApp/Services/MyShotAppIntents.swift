@@ -41,6 +41,19 @@ struct CaptureWindowUnderCursorAppIntent: AppIntent {
 }
 
 @available(macOS 13.0, *)
+struct CaptureFullScreenAppIntent: AppIntent {
+    static var title: LocalizedStringResource = "Capture Full Screen"
+    static var description = IntentDescription("Open myShot capture with the whole display under the pointer selected.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        AutomationBridge.shared.dispatch(.captureFullScreen)
+        return .result()
+    }
+}
+
+@available(macOS 13.0, *)
 struct DelayedCaptureAppIntent: AppIntent {
     static var title: LocalizedStringResource = "Delayed Screenshot"
     static var description = IntentDescription("Start a countdown before capturing the screen with myShot.")

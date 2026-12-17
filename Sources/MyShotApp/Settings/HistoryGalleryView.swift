@@ -22,6 +22,9 @@ struct HistoryGalleryView: View {
     @State private var deleteToken = UUID()
     /// The entry whose note is being edited, and the text typed so far.
     @State private var noteEditingID: UUID?
+    /// The entry the note is for. Kept apart from `noteEditingID`, which the alert clears when it
+    /// closes, possibly before its Save action runs.
+    @State private var noteTargetID: UUID?
     @State private var noteDraft = ""
 
     /// Card width the grid aims for, set with the size slider in the footer (like Finder's icon size).
@@ -177,6 +180,7 @@ struct HistoryGalleryView: View {
                                             onSaveOrReveal: { onSaveOrReveal(item) },
                                             onEditNote: {
                                                 noteDraft = item.note
+                                                noteTargetID = item.id
                                                 noteEditingID = item.id
                                             },
                                             onDelete: { deleteItems([item.id]) }
@@ -219,7 +223,7 @@ struct HistoryGalleryView: View {
                     )
                     Button(L10n.t("取消", "Cancel", isEnglish: isEnglish), role: .cancel) {}
                     Button(L10n.t("保存", "Save", isEnglish: isEnglish)) {
-                        if let id = noteEditingID {
+                        if let id = noteTargetID {
                             historyStore.updateNote(id: id, note: noteDraft.trimmingCharacters(in: .whitespacesAndNewlines))
                         }
                     }
@@ -711,7 +715,7 @@ private struct HistoryItemCard: View {
                 }
                 .controlSize(.small)
                 .iconHelp(item.savedFilePath != nil
-                      ? L10n.t("在访达中显示", "Reveal in Finder", isEnglish: isEnglish)
+                      ? L10n.t("在访达中显示", "Show in Finder", isEnglish: isEnglish)
                       : L10n.t("保存到文件", "Save to File", isEnglish: isEnglish))
 
                 Spacer(minLength: 0)
@@ -741,7 +745,7 @@ private struct HistoryItemCard: View {
             Button(L10n.t("编辑", "Edit", isEnglish: isEnglish), action: onReEdit)
             Button(L10n.t("重新贴图", "Pin Again", isEnglish: isEnglish), action: onRePin)
             Button(item.savedFilePath != nil
-                   ? L10n.t("在访达中显示", "Reveal in Finder", isEnglish: isEnglish)
+                   ? L10n.t("在访达中显示", "Show in Finder", isEnglish: isEnglish)
                    : L10n.t("保存到文件", "Save to File", isEnglish: isEnglish),
                    action: onSaveOrReveal)
             Divider()
