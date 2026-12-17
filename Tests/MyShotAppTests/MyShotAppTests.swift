@@ -2039,4 +2039,27 @@ final class MyShotAppTests: XCTestCase {
         let squircleRimColor = try XCTUnwrap(rep.colorAt(x: width / 2, y: 5))
         XCTAssertGreaterThan(squircleRimColor.alphaComponent, 0.8)
     }
+
+    func testSizeEntryFieldKeepsDigitsOnly() {
+        XCTAssertEqual(SizeEntryField.digits(in: "1920"), "1920")
+        XCTAssertEqual(SizeEntryField.digits(in: " 1,280 px"), "1280")
+        // Full-width digits from a Chinese input method count as digits.
+        XCTAssertEqual(SizeEntryField.digits(in: "１０８０"), "1080")
+        // Other number characters do not.
+        XCTAssertEqual(SizeEntryField.digits(in: "五百"), "")
+        XCTAssertEqual(SizeEntryField.digits(in: "-12.5"), "125")
+        XCTAssertEqual(SizeEntryField.digits(in: "1234567"), "12345")
+    }
+
+    func testClosingSizeBarLeavesSizeEntry() {
+        let state = OverlayToolbarState()
+        state.showsSizeBar = true
+        state.isEnteringSize = true
+        state.sizeEntryFocus = .width
+        state.showsSizeBar = false
+        XCTAssertFalse(state.isEnteringSize)
+        XCTAssertNil(state.sizeEntryFocus)
+        XCTAssertEqual(SizeEntryFieldKind.width.other, .height)
+        XCTAssertEqual(SizeEntryFieldKind.height.other, .width)
+    }
 }

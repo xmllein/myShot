@@ -31,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var activeOverlays: [CaptureOverlayController] = []
     private var activeReEditWindow: HistoryReEditWindowController?
     private var activeCountdown: CountdownHUDController?
+    /// Between asking for a capture and its overlays opening (the screen is being read).
+    private var isCaptureStarting = false
     private var activeScrollCapture: ScrollCaptureController?
     private var activeRecordSession: RecordSessionController?
     private var activeOCRWindow: OCRResultWindowController?
@@ -163,7 +165,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updateChecker.startAutomaticChecks(
             config: { [weak self] in self?.configStore.config },
             onUpdateFound: { [weak self] release in
-                self?.presentUpdateWhenIdle(release)
+                // A background check must not pop a modal alert over a capture or a recording.
+                self?.presentWhenIdle(retryAfter: 30) { [weak self] in
+                    self?.presentUpdateAvailableAlert(release)
+                }
             }
         )
         if !configStore.config.onboarding_completed {
@@ -1147,6 +1152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         scrollMode: Bool = false,
         beautifyMode: Bool = false
     ) {
+        guard !modalWindowBlocksCapture() else { return }
         guard ensurePermissionOrPrompt() else { return }
         // A delayed capture still counting down would otherwise end this one when it reaches 0.
         activeCountdown?.cancel()
@@ -1168,9 +1174,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let cursorDisplayID = ScreenCaptureService.screenUnderCursor().map { ScreenCaptureService.displayID(for: $0) }
             ?? CGMainDisplayID()
 
+        isCaptureStarting = true
         let runCapture: () -> Void = { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
+                defer { self.isCaptureStarting = false }
                 let showCursor = self.configStore.config.capture_cursor
                 let captures = await ScreenCaptureService.captureAllDisplays(
                     showCursor: showCursor,
@@ -1180,6 +1188,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     self.showFeedback(L10n.t("截图失败，请检查屏幕录制权限", "Capture failed — check Screen Recording permission"), isError: true)
                     return
                 }
+
+                // An alert or panel opened while the screen was read (none can be open earlier:
+                // see the check above) would be covered and unanswerable under the overlays.
+                guard !self.modalWindowBlocksCapture() else { return }
 
                 let preferredKeyID = initialSelection?.displayID ?? cursorDisplayID
                 var controllers: [CaptureOverlayController] = []
@@ -1716,6 +1728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         beautifyMode: Bool = false,
         ocrMode: Bool = false
     ) {
+        guard !modalWindowBlocksCapture() else { return }
         guard ensurePermissionOrPrompt() else { return }
         preferencesWindow?.orderOut(nil)
         activeCountdown?.cancel()
@@ -1730,33 +1743,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// The result of a check asked for from the menu waits, like a background one, until nothing
+    /// is being captured: the network takes a moment, and a capture started meanwhile would cover
+    /// the alert and get no clicks or keys until it was answered.
     @objc private func menuCheckForUpdates() {
         updateChecker.checkForUpdates(manual: true) { [weak self] status in
             guard let self else { return }
             switch status {
             case .updateAvailable(let info):
-                self.presentUpdateAvailableAlert(info)
+                self.presentWhenIdle(retryAfter: 1) { [weak self] in
+                    self?.presentUpdateAvailableAlert(info)
+                }
             case .upToDate(let current):
-                let alert = NSAlert()
-                alert.alertStyle = .informational
-                alert.messageText = L10n.t("当前已是最新版本", "You’re Up to Date")
-                alert.informativeText = L10n.t(
-                    "当前版本 v\(current)",
-                    "Current version: v\(current)"
-                )
-                alert.addButton(withTitle: L10n.t("好", "OK"))
-                NSApp.activate(ignoringOtherApps: true)
-                alert.runModal()
+                self.presentWhenIdle(retryAfter: 1) {
+                    let alert = NSAlert()
+                    alert.alertStyle = .informational
+                    alert.messageText = L10n.t("当前已是最新版本", "You’re Up to Date")
+                    alert.informativeText = L10n.t(
+                        "当前版本 v\(current)",
+                        "Current version: v\(current)"
+                    )
+                    alert.addButton(withTitle: L10n.t("好", "OK"))
+                    NSApp.activate(ignoringOtherApps: true)
+                    alert.runModal()
+                }
             case .failed(let message):
-                let alert = NSAlert()
-                alert.alertStyle = .warning
-                alert.messageText = L10n.t("检查更新失败", "Update Check Failed")
-                alert.informativeText = message
-                alert.addButton(withTitle: L10n.t("前往下载页", "Open Download Page"))
-                alert.addButton(withTitle: L10n.t("关闭", "Close"))
-                NSApp.activate(ignoringOtherApps: true)
-                if alert.runModal() == .alertFirstButtonReturn {
-                    self.updateChecker.openReleasesPage()
+                self.presentWhenIdle(retryAfter: 1) { [weak self] in
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = L10n.t("检查更新失败", "Update Check Failed")
+                    alert.informativeText = message
+                    alert.addButton(withTitle: L10n.t("前往下载页", "Open Download Page"))
+                    alert.addButton(withTitle: L10n.t("关闭", "Close"))
+                    NSApp.activate(ignoringOtherApps: true)
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        self?.updateChecker.openReleasesPage()
+                    }
                 }
             case .idle, .checking:
                 break
@@ -1764,17 +1786,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// A background check must not pop a modal alert over a capture or a recording. The check
-    /// is not repeated for a day, so the alert waits until nothing is being captured instead of
-    /// being dropped.
-    private func presentUpdateWhenIdle(_ release: GitHubReleaseInfo) {
-        guard activeOverlays.isEmpty, activeRecordSession == nil, activeScrollCapture == nil else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-                self?.presentUpdateWhenIdle(release)
+    /// Whether a capture, a countdown to one, a recording, or a scrolling capture is under way,
+    /// or about to show its overlays. These sit at screen-saver level, above any alert.
+    private var isCaptureBusy: Bool {
+        isCaptureStarting
+            || activeCountdown != nil
+            || !activeOverlays.isEmpty
+            || activeRecordSession != nil
+            || activeScrollCapture != nil
+    }
+
+    /// Runs `present` (which shows a modal alert) once nothing is being captured and no other
+    /// modal window is open, checking again every `retryAfter` seconds until then. Waiting
+    /// instead of dropping it: a background check is not repeated for a day.
+    private func presentWhenIdle(retryAfter: TimeInterval, _ present: @escaping () -> Void) {
+        guard !isCaptureBusy, NSApp.modalWindow == nil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + retryAfter) { [weak self] in
+                self?.presentWhenIdle(retryAfter: retryAfter, present)
             }
             return
         }
-        presentUpdateAvailableAlert(release)
+        present()
+    }
+
+    /// A capture opened while an app-modal window (an alert, a save or open panel) waits for an
+    /// answer would cover that window and get no clicks or keys until it was answered, so the
+    /// screen would look frozen. The modal window is brought forward instead, with a beep.
+    private func modalWindowBlocksCapture() -> Bool {
+        guard let modal = NSApp.modalWindow else { return false }
+        NSApp.activate(ignoringOtherApps: true)
+        modal.makeKeyAndOrderFront(nil)
+        NSSound.beep()
+        return true
     }
 
     private func presentUpdateAvailableAlert(_ info: GitHubReleaseInfo) {
