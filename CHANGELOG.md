@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-17
+
 ### Fixed
 - **Enter Size… no longer freezes the capture.** Its dialog opened under the capture overlay, out of sight, and held every click and key until it was answered. The width and height fields are now in the size row itself: Return applies, Esc goes back to the ratios and common sizes, Tab moves between the two fields.
 - **Save As… (⌘⇧S) during a capture** puts the capture aside while the save panel is open, so the panel can't open under it and freeze the screen. Cancelling brings the capture back, annotations and all.
