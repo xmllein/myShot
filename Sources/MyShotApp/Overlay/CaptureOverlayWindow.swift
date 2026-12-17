@@ -185,7 +185,7 @@ enum OverlayShortcutSheet {
             (L10n.t("单击", "Click"), L10n.t("选择窗口", "Pick a window")),
             (L10n.t("⇧ 单击", "⇧ Click"), L10n.t("选择多个窗口", "Pick several windows")),
             (L10n.t("⇧ 拖拽", "⇧ Drag"), L10n.t("正方形选区", "Square selection")),
-            ("H ⇧H R", L10n.t("复制颜色", "Copy the color"))
+            ("H ⇧H R", L10n.t("复制颜色：#HEX、HEX、rgb()", "Copy the color: #HEX, HEX, rgb()"))
         ])
         let finishing = Section(title: L10n.t("完成", "Finish"), rows: [
             ("Enter", L10n.t("复制", "Copy")),
@@ -2080,7 +2080,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func scheduleBarcodeDetection() {
         barcodeTask?.cancel()
-        guard let sel = selection, sel.width >= 20, sel.height >= 20,
+        guard config.detect_barcodes, let sel = selection, sel.width >= 20, sel.height >= 20,
               let cropped = croppedSelectionCGImage(for: sel) else {
             toolbarState.detectedBarcodes = []
             return

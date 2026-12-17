@@ -49,10 +49,22 @@ struct ScrollControlBarView: View {
             }
 
             HStack(spacing: 8) {
+                // Cancel sits at the far end from Copy, as on the capture toolbar, so a slightly
+                // missed click on Copy never throws a long capture away.
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .iconHelp(L10n.t("取消 (Esc)", "Cancel (Esc)"))
+
+                Divider().frame(height: 16)
+
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(Color.red)
-                        .frame(width: 7, height: 7)
+                    // The same symbol as Scrolling Capture on the capture toolbar; a red dot would read as recording.
+                    Image(systemName: "arrow.up.and.down.square")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                     Text(L10n.t("长截图", "Scrolling Capture"))
                         .font(.system(size: 12, weight: .semibold))
                     if state.reachedMaxLength {
@@ -102,13 +114,6 @@ struct ScrollControlBarView: View {
                 }
                 .buttonStyle(.plain)
                 .iconHelp(L10n.t("保存长截图 (Space)", "Save Scrolling Capture (Space)"))
-
-                Button(action: onCancel) {
-                    Image(systemName: "xmark")
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .iconHelp(L10n.t("取消 (Esc)", "Cancel (Esc)"))
 
                 Button(action: onCopy) {
                     HStack(spacing: 4) {

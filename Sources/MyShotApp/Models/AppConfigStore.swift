@@ -166,6 +166,15 @@ enum RecordFormat: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String { rawValue.uppercased() }
     var fileExtension: String { rawValue }
+
+    /// Frame rates offered for this format. A GIF frame lasts at least 0.02 s, so 60 fps would
+    /// play at 50; GIF offers 15 and 30 only.
+    var frameRates: [Int] { self == .gif ? [15, 30] : [15, 30, 60] }
+
+    /// `fps` if this format offers it, else the nearest lower rate it does offer.
+    func supportedFrameRate(_ fps: Int) -> Int {
+        frameRates.last(where: { $0 <= fps }) ?? frameRates[0]
+    }
 }
 
 /// Video bitrate of MP4 and MOV recordings; GIF ignores it.
@@ -472,6 +481,8 @@ struct AppConfigModel: Codable, Equatable {
     var capture_cursor: Bool = false
     var show_crosshair: Bool = true
     var show_magnifier: Bool = true
+    /// Look for QR codes and barcodes in the selection and offer their content above it.
+    var detect_barcodes: Bool = true
     /// How dark the capture overlay makes everything outside the selection (0.1–0.8).
     var overlay_dim_opacity: Double = 0.45
     /// Play the system screenshot sound when a capture is copied, saved, or pinned.
@@ -559,6 +570,7 @@ struct AppConfigModel: Codable, Equatable {
         capture_cursor = (try? c.decode(Bool.self, forKey: .capture_cursor)) ?? def.capture_cursor
         show_crosshair = (try? c.decode(Bool.self, forKey: .show_crosshair)) ?? def.show_crosshair
         show_magnifier = (try? c.decode(Bool.self, forKey: .show_magnifier)) ?? def.show_magnifier
+        detect_barcodes = (try? c.decode(Bool.self, forKey: .detect_barcodes)) ?? def.detect_barcodes
         overlay_dim_opacity = (try? c.decode(Double.self, forKey: .overlay_dim_opacity)) ?? def.overlay_dim_opacity
         play_capture_sound = (try? c.decode(Bool.self, forKey: .play_capture_sound)) ?? def.play_capture_sound
         hide_desktop_icons = (try? c.decode(Bool.self, forKey: .hide_desktop_icons)) ?? def.hide_desktop_icons

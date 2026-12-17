@@ -133,8 +133,8 @@ enum PrefCategory: String, CaseIterable, Identifiable {
             return ("快捷键 热键 按键 键盘 全屏 长截图 延时 贴图 历史 取色 颜色 多窗口 标注 缩放 对比 网格",
                     "hotkey shortcut key keyboard full screen scrolling delayed pin history color picker hex rgb multi-window annotate zoom compare grid")
         case .capture:
-            return ("选区 十字线 放大镜 光标 鼠标 双击 延时 遮罩 暗度 桌面图标 声音 快门",
-                    "selection crosshair magnifier loupe cursor pointer double-click delay delayed timer dim overlay desktop icons sound shutter")
+            return ("选区 十字线 放大镜 光标 鼠标 双击 延时 二维码 条形码 遮罩 暗度 桌面图标 声音 快门",
+                    "selection crosshair magnifier loupe cursor pointer double-click delay delayed timer qr barcode dim overlay desktop icons sound shutter")
         case .output:
             return ("保存 位置 文件夹 格式 质量 文件名 复制 缩略图 提示 访达 完成后 历史 空间",
                     "save location folder format png jpeg jpg webp quality file name copy thumbnail confirmation finder when done history space")
@@ -651,6 +651,16 @@ struct PreferencesView: View {
                     Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(UInt32(10))
                 }
                 .settingAnchor(.delay, highlighted: highlightedAnchors)
+
+                Toggle(isOn: $store.config.detect_barcodes) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("识别选区里的二维码和条形码", "Detect QR codes and barcodes", isEnglish: en))
+                        Text(L10n.t("找到时在选区上方提示，可以复制内容或打开链接。", "When the selection has one, a tip above it lets you copy the content or open the link.", isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .settingAnchor(.barcodes, highlighted: highlightedAnchors)
             } header: {
                 Text(L10n.t("选区", "Selection", isEnglish: en))
             }
@@ -1189,11 +1199,20 @@ struct PreferencesView: View {
                 }
                 .pickerStyle(.segmented)
                 .settingAnchor(.recordFormat, highlighted: highlightedAnchors)
+                .onChange(of: store.config.record_format) { format in
+                    let fps = format.supportedFrameRate(store.config.record_fps)
+                    if fps != store.config.record_fps {
+                        store.config.record_fps = fps
+                    }
+                }
 
-                Picker(L10n.t("帧率", "Frame rate", isEnglish: en), selection: $store.config.record_fps) {
-                    Text("15 fps").tag(15)
-                    Text("30 fps").tag(30)
-                    Text("60 fps").tag(60)
+                Picker(L10n.t("帧率", "Frame rate", isEnglish: en), selection: Binding(
+                    get: { store.config.record_format.supportedFrameRate(store.config.record_fps) },
+                    set: { store.config.record_fps = $0 }
+                )) {
+                    ForEach(store.config.record_format.frameRates, id: \.self) { rate in
+                        Text("\(rate) fps").tag(rate)
+                    }
                 }
                 .settingAnchor(.frameRate, highlighted: highlightedAnchors)
 
@@ -1215,7 +1234,7 @@ struct PreferencesView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(store.config.record_format == .gif
-                        ? L10n.t("GIF 不含声音。录制前仍可在悬浮条里调整。", "GIF has no audio. You can still adjust these in the floating bar before recording.", isEnglish: en)
+                        ? L10n.t("GIF 不含声音，帧率最高 30 fps。录制前仍可在悬浮条里调整。", "GIF has no audio and goes up to 30 fps. You can still adjust these in the floating bar before recording.", isEnglish: en)
                         : L10n.t("录制前仍可在悬浮条里调整。", "You can still adjust these in the floating bar before recording.", isEnglish: en))
                     settingLink(L10n.t("录屏保存位置…", "Where recordings are saved…", isEnglish: en), to: .recordSaveLocation)
                 }

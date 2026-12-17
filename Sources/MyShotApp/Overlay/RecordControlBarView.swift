@@ -19,7 +19,15 @@ final class RecordSessionState: ObservableObject {
     @Published var isRecording: Bool = false
     @Published var isPaused: Bool = false
     @Published var elapsedSeconds: Int = 0
-    /// Configured record hotkey, shown as symbols (e.g. "⌥W") in tooltips.
+    /// The live pill asks "Discard this recording?" in place of its buttons; recording goes on meanwhile.
+    @Published var confirmingDiscard: Bool = false {
+        didSet {
+            if oldValue != confirmingDiscard {
+                onLayoutChange?()
+            }
+        }
+    }
+    /// Configured record hotkey, shown as symbols (e.g. "⌃⇧W") in tooltips; empty when none is set.
     let recordHotkey: String
     @Published var errorMessage: String? {
         didSet {
@@ -32,7 +40,7 @@ final class RecordSessionState: ObservableObject {
 
     init(config: AppConfigModel) {
         self.format = config.record_format
-        self.fps = config.record_fps
+        self.fps = config.record_format.supportedFrameRate(config.record_fps)
         self.captureSystemAudio = config.record_system_audio
         self.captureMicrophone = config.record_microphone
         self.selectedMicDeviceUID = config.record_mic_device_uid
@@ -105,10 +113,8 @@ struct RecordControlBarView: View {
                     }
 
                     Picker("", selection: $state.fps) {
-                        Text("15 fps").tag(15)
-                        Text("30 fps").tag(30)
-                        if state.format != .gif {
-                            Text("60 fps").tag(60)
+                        ForEach(state.format.frameRates, id: \.self) { rate in
+                            Text("\(rate) fps").tag(rate)
                         }
                     }
                     .labelsHidden()
@@ -319,27 +325,11 @@ struct RecordControlBarView: View {
 
                     Divider().frame(height: 16)
 
-                    Button(action: onTogglePause) {
-                        Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
-                            .font(.system(size: 12))
-                            .frame(width: 24, height: 24)
+                    if state.confirmingDiscard {
+                        discardConfirmation
+                    } else {
+                        liveButtons
                     }
-                    .buttonStyle(.plain)
-                    .iconHelp(state.isPaused ? L10n.t("继续录制", "Resume") : L10n.t("暂停录制", "Pause"))
-
-                    Button(action: onStop) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "stop.fill").font(.system(size: 10))
-                            Text(L10n.t("停止", "Stop")).font(.system(size: 12, weight: .semibold))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.red)
-                        .foregroundStyle(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help(L10n.t("停止并保存 (\(state.recordHotkey))", "Stop and Save (\(state.recordHotkey))"))
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -348,5 +338,73 @@ struct RecordControlBarView: View {
                 .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
             }
         }
+    }
+
+    private var stopHelp: String {
+        state.recordHotkey.isEmpty
+            ? L10n.t("停止并保存", "Stop and Save")
+            : L10n.t("停止并保存 (\(state.recordHotkey))", "Stop and Save (\(state.recordHotkey))")
+    }
+
+    /// Pause, Discard and Stop. Discard sits away from Stop and asks first, so a missed click on
+    /// Stop never throws the recording away.
+    @ViewBuilder
+    private var liveButtons: some View {
+        Button {
+            state.confirmingDiscard = true
+        } label: {
+            Image(systemName: "trash")
+                .font(.system(size: 11.5))
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .iconHelp(L10n.t("放弃这段录屏… (Esc)", "Discard Recording… (Esc)"))
+
+        Button(action: onTogglePause) {
+            Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
+                .font(.system(size: 12))
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .iconHelp(state.isPaused ? L10n.t("继续录制", "Resume") : L10n.t("暂停录制", "Pause"))
+
+        Button(action: onStop) {
+            HStack(spacing: 4) {
+                Image(systemName: "stop.fill").font(.system(size: 10))
+                Text(L10n.t("停止", "Stop")).font(.system(size: 12, weight: .semibold))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.red)
+            .foregroundStyle(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(stopHelp)
+    }
+
+    /// Asked in the pill itself rather than in an alert, which the recording overlays could cover.
+    @ViewBuilder
+    private var discardConfirmation: some View {
+        Text(L10n.t("放弃这段录屏？", "Discard this recording?"))
+            .font(.system(size: 12, weight: .medium))
+
+        Button(L10n.t("保留", "Keep")) {
+            state.confirmingDiscard = false
+        }
+        .controlSize(.small)
+        .help(L10n.t("保留录屏，继续录制 (Esc)", "Keep the recording and go on (Esc)"))
+
+        Button(action: onCancel) {
+            Text(L10n.t("放弃", "Discard"))
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.red)
+                .foregroundStyle(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(L10n.t("删除这段录屏，不保存", "Delete the recording without saving it"))
     }
 }

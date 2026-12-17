@@ -60,6 +60,42 @@ enum AppVersion {
     }
 }
 
+/// Release notes are Markdown on GitHub; an alert shows plain text, so the markup is taken out.
+enum ReleaseNotesText {
+    static func plain(_ markdown: String) -> String {
+        var text = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        text = replacing(#"<!--[\s\S]*?-->"#, in: text, with: "")
+        var lines: [String] = []
+        for rawLine in text.components(separatedBy: "\n") {
+            var line = rawLine
+            if matches(#"^\s*([-*_])\s*(\1\s*){2,}$"#, line) {
+                lines.append("")
+                continue
+            }
+            line = replacing(#"^\s{0,3}#{1,6}\s+"#, in: line, with: "")
+            line = replacing(#"^(\s*)[-*+]\s+"#, in: line, with: "$1• ")
+            line = replacing(#"!\[[^\]]*\]\([^)]*\)"#, in: line, with: "")
+            line = replacing(#"\[([^\]]+)\]\([^)]+\)"#, in: line, with: "$1")
+            line = line.replacingOccurrences(of: "**", with: "")
+                .replacingOccurrences(of: "__", with: "")
+                .replacingOccurrences(of: "`", with: "")
+            // Trailing spaces go too: a removed image or a Markdown line break leaves some.
+            lines.append(replacing(#"\s+$"#, in: line, with: ""))
+        }
+        text = lines.joined(separator: "\n")
+        text = replacing(#"\n{3,}"#, in: text, with: "\n\n")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func replacing(_ pattern: String, in text: String, with template: String) -> String {
+        text.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+    }
+
+    private static func matches(_ pattern: String, _ text: String) -> Bool {
+        text.range(of: pattern, options: .regularExpression) != nil
+    }
+}
+
 struct GitHubReleaseInfo: Equatable {
     let tagName: String
     let version: AppSemanticVersion
