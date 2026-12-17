@@ -12,7 +12,7 @@ Ready-to-use [Raycast](https://www.raycast.com/) Script Commands powered by the 
    - `Capture Window Under Cursor` (`myshot://capture-window`)
    - `Capture Full Screen` (`myshot://capture-fullscreen`)
    - `Delayed Capture` (`myshot://delayed?seconds=…`, seconds optional)
-   - `Offline OCR Capture` (`myshot://ocr`)
+   - `Recognize Text` (`myshot://ocr`)
    - `Toggle Screen Recording / GIF` (`myshot://record`)
    - `Pin Image from Clipboard` (`myshot://pin`)
    - `Frame Clipboard Image` (`myshot://beautify`)

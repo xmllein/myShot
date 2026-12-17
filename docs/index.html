@@ -116,7 +116,7 @@
         </h1>
 
         <p class="hero-subtitle" data-i18n="hero.subtitle">
-          按 ⌥A 开始截图：标注、打码、贴图、长截图、识别文字和录屏都在同一个浮层里完成。安装包约 1–3 MB，不需要账号，所有处理都在你的 Mac 上进行。
+          按 ⌃⇧A 开始截图：标注、打码、贴图、长截图、识别文字和录屏都在同一个浮层里完成。安装包约 1–3 MB，不需要账号，所有处理都在你的 Mac 上进行。
         </p>
 
         <div class="hero-cta">
@@ -175,7 +175,7 @@
                   <span class="dot green"></span>
                 </div>
                 <span class="mac-title">myShot</span>
-                <span class="mac-shortcut-chip">⌥ A</span>
+                <span class="mac-shortcut-chip">⌃ ⇧ A</span>
               </div>
               <div class="mac-canvas">
                 <!-- Simulated code/app workspace underneath -->
@@ -219,7 +219,7 @@
                   <span class="tool-sep" aria-hidden="true"></span>
                   <span class="tool-btn" title="Scroll Capture (S)">↕</span>
                   <span class="tool-btn" title="Record (W)">●</span>
-                  <span class="tool-btn" title="OCR (O)">文</span>
+                  <span class="tool-btn" title="识别文字 (O)">文</span>
                   <span class="tool-sep" aria-hidden="true"></span>
                   <span class="tool-btn accent" title="Pin (T)">📌</span>
                   <span class="tool-btn primary" title="Copy (Enter)">✓</span>
@@ -247,7 +247,7 @@
               <div class="float-card-head">
                 <span class="chip-dot green"></span>
                 <span data-i18n="stage.ocrTitle">离线识别文字</span>
-                <kbd>⌥ O</kbd>
+                <kbd>⌃ ⇧ O</kbd>
               </div>
               <p class="float-card-body" data-i18n="stage.ocrBody">在本机识别中英文，校对后一键复制。</p>
             </div>
@@ -257,7 +257,7 @@
               <div class="float-card-head">
                 <span class="chip-dot blue"></span>
                 <span data-i18n="stage.pinTitle">置顶贴图</span>
-                <kbd>⌥ S</kbd>
+                <kbd>⌃ ⇧ S</kbd>
               </div>
               <div class="pin-opacity-bar">
                 <span data-i18n="stage.opacity">透明度</span>
@@ -363,9 +363,8 @@
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15 14"/></svg>
             </div>
             <h3 data-i18n="feat.history.title">截图历史与自动化</h3>
-            <p data-i18n="feat.history.desc">按 ⌥H 打开截图历史：搜索、重新编辑标注或再次贴图，记录只保存在本机。也可以用 URL Scheme、快捷指令或 Raycast 触发截图。</p>
+            <p data-i18n="feat.history.desc">从菜单栏打开截图历史：搜索、重新编辑标注或再次贴图，记录只保存在本机。也可以用 URL Scheme、快捷指令或 Raycast 触发截图。</p>
             <div class="tag-row">
-              <span>⌥ H</span>
               <span>myshot://capture</span>
               <span data-i18n="feat.history.tag">快捷指令</span>
               <span>Raycast</span>
@@ -455,14 +454,10 @@
         <div class="shortcut-panels reveal-item">
           <!-- Global -->
           <div class="shortcut-grid active" data-panel="global">
-            <div class="shortcut-row"><span data-i18n="sc.area">截图</span><div class="keys"><kbd>⌥</kbd><kbd>A</kbd></div></div>
-            <div class="shortcut-row"><span data-i18n="sc.last">截取上次区域</span><div class="keys"><kbd>⌥</kbd><kbd>L</kbd></div></div>
-            <div class="shortcut-row"><span data-i18n="sc.cursor">截取光标下窗口</span><div class="keys"><kbd>⌥</kbd><kbd>Z</kbd></div></div>
-            <div class="shortcut-row"><span data-i18n="sc.pin">从剪贴板贴图</span><div class="keys"><kbd>⌥</kbd><kbd>S</kbd></div></div>
-            <div class="shortcut-row"><span data-i18n="sc.delay">延时截图</span><div class="keys"><kbd>⌥</kbd><kbd>D</kbd></div></div>
-            <div class="shortcut-row"><span data-i18n="sc.ocr">截图识别文字</span><div class="keys"><kbd>⌥</kbd><kbd>O</kbd></div></div>
-            <div class="shortcut-row"><span data-i18n="sc.record">开始 / 停止录屏</span><div class="keys"><kbd>⌥</kbd><kbd>W</kbd></div></div>
-            <div class="shortcut-row"><span data-i18n="sc.history">截图历史</span><div class="keys"><kbd>⌥</kbd><kbd>H</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.area">截图</span><div class="keys"><kbd>⌃</kbd><kbd>⇧</kbd><kbd>A</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.ocr">识别文字</span><div class="keys"><kbd>⌃</kbd><kbd>⇧</kbd><kbd>O</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.record">开始 / 停止录屏</span><div class="keys"><kbd>⌃</kbd><kbd>⇧</kbd><kbd>W</kbd></div></div>
+            <div class="shortcut-row"><span data-i18n="sc.pin">从剪贴板贴图</span><div class="keys"><kbd>⌃</kbd><kbd>⇧</kbd><kbd>S</kbd></div></div>
           </div>
 
           <!-- Overlay -->

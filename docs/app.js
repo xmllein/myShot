@@ -27,7 +27,7 @@ const I18N = {
     'hero.titleLine1': '为 macOS 打造的',
     'hero.titleLine2': '快速截图与录屏工具',
     'hero.subtitle':
-      '按 ⌥A 开始截图：标注、打码、贴图、长截图、识别文字和录屏都在同一个浮层里完成。安装包约 1–3 MB，不需要账号，所有处理都在你的 Mac 上进行。',
+      '按 ⌃⇧A 开始截图：标注、打码、贴图、长截图、识别文字和录屏都在同一个浮层里完成。安装包约 1–3 MB，不需要账号，所有处理都在你的 Mac 上进行。',
     'hero.downloadBtn': '下载 macOS 版',
     'hero.githubBtn': '在 GitHub 查看源码',
 
@@ -70,7 +70,7 @@ const I18N = {
       '放大镜实时显示坐标和颜色，框选前按一个键复制 #HEX、HEX 或 rgb()。界面支持简体中文、繁體中文和 English，默认跟随系统。',
     'feat.history.title': '截图历史与自动化',
     'feat.history.desc':
-      '按 ⌥H 打开截图历史：搜索、重新编辑标注或再次贴图，记录只保存在本机。也可以用 URL Scheme、快捷指令或 Raycast 触发截图。',
+      '从菜单栏打开截图历史：搜索、重新编辑标注或再次贴图，记录只保存在本机。也可以用 URL Scheme、快捷指令或 Raycast 触发截图。',
     'feat.history.tag': '快捷指令',
 
     'beautify.eyebrow': '带壳美化',
@@ -89,13 +89,9 @@ const I18N = {
     'shortcuts.tabPin': '贴图',
 
     'sc.area': '截图',
-    'sc.last': '截取上次区域',
-    'sc.cursor': '截取光标下窗口',
     'sc.pin': '从剪贴板贴图',
-    'sc.delay': '延时截图',
-    'sc.ocr': '截图识别文字',
+    'sc.ocr': '识别文字',
     'sc.record': '开始 / 停止录屏',
-    'sc.history': '截图历史',
     'sc.hex': '复制颜色（#HEX / HEX / rgb）',
     'sc.multi': '选择多个窗口',
     'sc.select': '选择 / 删除标注',
@@ -188,7 +184,7 @@ const I18N = {
     'hero.titleLine1': 'Screenshots and recording,',
     'hero.titleLine2': 'made fast for macOS.',
     'hero.subtitle':
-      'Press ⌥A to start: annotate, redact, pin, scroll-capture, read text, or record, all from one overlay. About 1–3 MB, no account, and everything runs on your Mac.',
+      'Press ⌃⇧A to start: annotate, redact, pin, scroll-capture, read text, or record, all from one overlay. About 1–3 MB, no account, and everything runs on your Mac.',
     'hero.downloadBtn': 'Download for macOS',
     'hero.githubBtn': 'View on GitHub',
 
@@ -232,7 +228,7 @@ const I18N = {
       'The magnifier shows the position and color under the cursor; one key copies #HEX, HEX, or rgb(). The interface comes in English, Simplified Chinese, and Traditional Chinese, following your system.',
     'feat.history.title': 'History and automation',
     'feat.history.desc':
-      'Press ⌥H to search past captures, edit their annotations again, or pin them. History stays on your Mac. Start captures from URL schemes, Shortcuts, or Raycast.',
+      'Open History from the menu bar to search past captures, edit their annotations again, or pin them. History stays on your Mac. Start captures from URL schemes, Shortcuts, or Raycast.',
     'feat.history.tag': 'Shortcuts app',
 
     'beautify.eyebrow': 'Frames',
@@ -251,13 +247,9 @@ const I18N = {
     'shortcuts.tabPin': 'Pins',
 
     'sc.area': 'Capture',
-    'sc.last': 'Capture last area',
-    'sc.cursor': 'Capture window under cursor',
     'sc.pin': 'Pin from clipboard',
-    'sc.delay': 'Capture with timer',
-    'sc.ocr': 'Capture text (OCR)',
+    'sc.ocr': 'Recognize text',
     'sc.record': 'Start / stop recording',
-    'sc.history': 'Capture history',
     'sc.hex': 'Copy color (#HEX / HEX / rgb)',
     'sc.multi': 'Pick several windows',
     'sc.select': 'Select / delete annotation',
@@ -267,7 +259,7 @@ const I18N = {
     'sc.undo': 'Undo / redo',
     'sc.export': 'Copy / save / pin / quit',
     'sc.saveAs': 'Save As',
-    'sc.modes': 'Scrolling capture / record / OCR',
+    'sc.modes': 'Scrolling capture / record / recognize text',
     'sc.zoom': 'Zoom (25%–400%)',
     'sc.scrollKey': 'Scroll / trackpad',
     'sc.opacity': 'Opacity',

@@ -1350,6 +1350,8 @@ private struct ToolbarIconButton: View {
         .animation(.easeOut(duration: 0.10), value: isHovered)
         .help(help)
         .accessibilityLabel(help)
+        // The tool in use, Beautify on, or the More row open.
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var backgroundColor: Color {
