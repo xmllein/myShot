@@ -935,6 +935,18 @@ button {
   line-height: 1.72;
 }
 
+.section-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+/* Traditional Chinese reads best in its own system fonts. */
+html:lang(zh-Hant) {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "PingFang TC", "PingFang HK", "Hiragino Sans CNS", "Microsoft JhengHei", sans-serif;
+}
+
 /* ==========================================================================
    Bento Features Grid
    ========================================================================== */
@@ -2031,6 +2043,8 @@ code, pre, kbd { overflow-wrap: anywhere; }
 @media (max-width: 480px) {
   .brand-badge { display: none; }
   .menu-toggle-label { display: none; }
+  /* Three language buttons still fit beside the brand and the menu button. */
+  .lang-btn { padding-inline: 0.5rem; min-width: 34px; }
   .menu-toggle { padding: 0; }
 
   .hero-cta {

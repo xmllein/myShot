@@ -5,7 +5,7 @@
 # myShot
 
 **A fast, private screenshot and screen recording tool for macOS.**
-Native Swift, about 1–3 MB, and offline by default.
+Native Swift, about a 4 MB download, and offline by default.
 
 [![CI](https://github.com/xmllein/myShot/actions/workflows/ci.yml/badge.svg)](https://github.com/xmllein/myShot/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/xmllein/myShot)](https://github.com/xmllein/myShot/releases)
@@ -50,12 +50,12 @@ Requires **macOS 13** or later (macOS 14+ recommended).
 | :--- | :--- |
 | **Capture** | Area or window capture across multiple Retina displays, with window snapping, `⇧ + Click` multi-window capture, last-area replay, window under cursor, and delayed capture. |
 | **Annotate** | Rectangle, ellipse, arrow, pen, mosaic, highlight, text (with CJK input), and step numbers. Everything stays editable. |
-| **Auto-redact** | Press `I` to blur emails, phone numbers, tokens, ID and bank card numbers, detected on your Mac. |
+| **Auto-redact** | Press `I` to cover emails, phone numbers, tokens, passwords, ID and bank card numbers, detected on your Mac. |
 | **Frames** | Wrap captures in a MacBook, iMac, Studio Display, iPhone, iPad, or macOS window frame on a transparent or gradient backdrop. |
 | **Pin** | Keep any capture on top of all Spaces and full-screen apps. Zoom, adjust opacity, annotate, compare with a translucent overlay and grid, or click through. |
 | **Scrolling capture** | Scroll a page manually or with Auto-Scroll and get one stitched image with a live preview. |
-| **Recording** | MP4, MOV, or GIF at 15/30/60 fps, with system audio, microphone, camera picture-in-picture, and keystroke and click highlights. |
-| **Text and QR codes** | Recognize Chinese and English text from any area, and read QR codes and barcodes while capturing. |
+| **Recording** | MP4 or MOV up to 60 fps and GIF up to 30 fps, with system audio, microphone, camera picture-in-picture, and keystroke and click highlights. |
+| **Text and QR codes** | Recognize Chinese, English, Japanese, and Korean text from any area, and read QR codes and barcodes while capturing. |
 | **Color picker** | Copy any pixel as `#HEX`, `HEX`, or `rgb()` with a single key. |
 | **History** | Search past captures, edit their annotations again, or pin them again. |
 | **Automation** | URL scheme, macOS Shortcuts, and Raycast. |
@@ -144,7 +144,8 @@ The same summary is in *Settings → General → Privacy*, with a button to open
 | Permission | Needed for |
 | :--- | :--- |
 | **Screen & System Audio Recording** (required) | Capturing and recording. Enable myShot in *System Settings → Privacy & Security*, then relaunch. *Settings → General* shows the current status. |
-| **Accessibility** (optional) | Auto-Scroll in scrolling capture and keystroke highlights in recordings. Manual scrolling works without it. |
+| **Accessibility** (optional) | Auto-Scroll in scrolling capture. Manual scrolling works without it. |
+| **Input Monitoring** (optional) | Keystroke highlights in recordings. |
 | **Microphone / Camera** (optional) | Recording with the microphone or camera picture-in-picture turned on. |
 
 ---
