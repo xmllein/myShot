@@ -345,6 +345,43 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(engine.frameCount, 2)
     }
 
+    func testScrollStitchKeepsStickyHeaderAndTallFooterOnce() throws {
+        // A 20 px sticky header and an 80 px sticky footer, taller than the default 18% tail.
+        let engine = ScrollStitchEngine()
+        let tops = [0, 37, 89, 150]
+        for top in tops {
+            let frame = try XCTUnwrap(makeDocumentFrame(top: top, header: 20, footer: 80))
+            XCTAssertTrue(engine.appendFrame(frame), "frame at \(top)")
+        }
+        let stitched = try XCTUnwrap(engine.compositeImage())
+        let expected = Array(7000..<7020) + Array(20..<(150 + 220)) + Array(7500..<7580)
+        XCTAssertEqual(documentRowIDs(of: stitched), expected)
+    }
+
+    func testScrollStitchIgnoresHighlightWithoutScrolling() throws {
+        let engine = ScrollStitchEngine()
+        XCTAssertTrue(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 0))))
+        // A hover highlight under the auto-scroll cursor changes rows without moving them.
+        XCTAssertFalse(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 0, highlight: 180..<204))))
+        XCTAssertEqual(engine.frameCount, 1)
+
+        // While scrolling, the highlight doesn't throw the match off.
+        XCTAssertTrue(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 41, highlight: 100..<130))))
+        XCTAssertEqual(engine.totalHeightPx, 341)
+    }
+
+    func testScrollStitchRefusesJumpPastTheOverlap() throws {
+        let engine = ScrollStitchEngine()
+        XCTAssertTrue(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 0))))
+        // Content between the two frames was never on screen: stitching would leave a seam.
+        XCTAssertFalse(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 260))))
+        XCTAssertEqual(engine.frameCount, 1)
+        // Scrolling back within reach carries on from the last stitched frame.
+        XCTAssertTrue(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 60))))
+        let stitched = try XCTUnwrap(engine.compositeImage())
+        XCTAssertEqual(documentRowIDs(of: stitched), Array(0..<360))
+    }
+
     func testReEditCanvasKeepsNativeResolutionWithinBudget() {
         // A 2x capture shown at 75%: the canvas is dense enough to keep every image pixel.
         let fitted = HistoryReEditWindowController.canvasScale(
@@ -1952,6 +1989,92 @@ final class MyShotAppTests: XCTestCase {
             ctx.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
         }
         return pixel[3]
+    }
+
+    /// A 240×300 view of a text-like page whose row `top` is at the top. Every row writes its id in
+    /// 13 black or white 8 px cells on the left: page rows use their page row, header rows 7000+,
+    /// footer rows 7500+. `highlight` lightens the background of those view rows, like a hover.
+    private func makeDocumentFrame(
+        top: Int,
+        header: Int = 0,
+        footer: Int = 0,
+        highlight: Range<Int>? = nil
+    ) -> CGImage? {
+        let width = 240
+        let height = 300
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            let id: Int
+            if y < header {
+                id = 7000 + y
+            } else if y >= height - footer {
+                id = 7500 + y - (height - footer)
+            } else {
+                id = top + y
+            }
+            // Lines of "text" 16 px tall with 8 px of blank space between them.
+            let blankLine = id < 7000 && id % 24 >= 16
+            for x in 0..<width {
+                var value: UInt8
+                if x < 13 * 8 {
+                    value = (id >> (x / 8)) & 1 == 1 ? 0 : 250
+                } else if blankLine {
+                    value = 250
+                } else {
+                    var h = UInt32(truncatingIfNeeded: id &* 2_654_435_761) ^ UInt32(truncatingIfNeeded: x &* 40_503)
+                    h ^= h >> 13
+                    h = h &* 0x5bd1_e995
+                    h ^= h >> 15
+                    value = h % 5 == 0 ? UInt8(truncatingIfNeeded: h >> 8) % 120 : 250
+                }
+                if let highlight, highlight.contains(y), value > 200 {
+                    value -= 14
+                }
+                let i = (y * width + x) * 4
+                bytes[i] = value
+                bytes[i + 1] = value
+                bytes[i + 2] = value
+                bytes[i + 3] = 255
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }
+
+    /// The row ids `makeDocumentFrame` wrote, read back from top to bottom.
+    private func documentRowIDs(of image: CGImage) -> [Int] {
+        let width = image.width
+        let height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            let ctx = CGContext(
+                data: raw.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            )
+            ctx?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return (0..<height).map { y in
+            (0..<13).reduce(0) { id, bit in
+                bytes[(y * width + bit * 8 + 4) * 4] < 128 ? id | (1 << bit) : id
+            }
+        }
     }
 
     private func makePatternImage(width: Int, height: Int, scrollOffset: Int) -> CGImage? {
