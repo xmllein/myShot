@@ -6,5 +6,6 @@ dist/
 dist-mas/
 .vercel
 promo-video/
+video/
 videos/
 build.log
