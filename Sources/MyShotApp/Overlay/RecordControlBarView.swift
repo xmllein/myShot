@@ -218,7 +218,8 @@ struct RecordControlBarView: View {
 
                     Button {
                         state.showInputHighlights.toggle()
-                        if state.showInputHighlights && !RecordInputHighlightController.hasInputMonitoringPermission() {
+                        if AppDistribution.supportsGlobalKeystrokeMonitoring,
+                           state.showInputHighlights && !RecordInputHighlightController.hasInputMonitoringPermission() {
                             RecordInputHighlightController.requestInputMonitoringPermission()
                             state.errorMessage = L10n.t(
                                 "显示按键需要在“系统设置 › 隐私与安全性 › 输入监控”中允许 myShot",
@@ -228,7 +229,7 @@ struct RecordControlBarView: View {
                             state.errorMessage = nil
                         }
                     } label: {
-                        Image(systemName: "command.circle.fill")
+                        Image(systemName: AppDistribution.supportsGlobalKeystrokeMonitoring ? "command.circle.fill" : "cursorarrow.click.2")
                             .font(.system(size: 13.5))
                             .frame(width: 26, height: 26)
                             .background(state.showInputHighlights ? Color.accentColor.opacity(0.22) : Color.clear)
@@ -236,7 +237,12 @@ struct RecordControlBarView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .iconToggleHelp(L10n.t("显示按键与点击", "Show keystrokes and clicks"), isOn: state.showInputHighlights)
+                    .iconToggleHelp(
+                        AppDistribution.supportsGlobalKeystrokeMonitoring
+                            ? L10n.t("显示按键与点击", "Show keystrokes and clicks")
+                            : L10n.t("显示点击波纹", "Show click highlights"),
+                        isOn: state.showInputHighlights
+                    )
 
                     Button {
                         state.showCursor.toggle()

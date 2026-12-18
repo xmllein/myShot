@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self,
             selector: #selector(handleQuitRequest(_:)),
             name: Self.quitRequestNotification,
-            object: Bundle.main.bundleIdentifier,
+            object: nil,
             suspensionBehavior: .deliverImmediately
         )
 
@@ -74,10 +74,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             finishLaunching(reloadSharedState: false)
             return
         }
+        // In App Sandbox, DistributedNotificationCenter drops notifications with a non-nil userInfo.
+        // Encode "<bundleID>:<pid>" in `object` and pass `userInfo: nil` so relaunch works both
+        // inside and outside App Sandbox.
+        let bundleID = Bundle.main.bundleIdentifier ?? "io.myshot.app"
         DistributedNotificationCenter.default().postNotificationName(
             Self.quitRequestNotification,
-            object: Bundle.main.bundleIdentifier,
-            userInfo: [Self.quitRequestPIDKey: Int(myPID)],
+            object: "\(bundleID):\(myPID)",
+            userInfo: nil,
             deliverImmediately: true
         )
         waitForOlderInstancesToQuit(olderInstances, deadline: Date().addingTimeInterval(Self.olderInstanceQuitTimeout))
@@ -103,7 +107,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func handleQuitRequest(_ notification: Notification) {
-        let senderPID = notification.userInfo?[Self.quitRequestPIDKey] as? Int
+        let bundleID = Bundle.main.bundleIdentifier ?? "io.myshot.app"
+        let senderPID: Int?
+        if let object = notification.object as? String {
+            if object == bundleID {
+                senderPID = notification.userInfo?[Self.quitRequestPIDKey] as? Int
+            } else if object.hasPrefix("\(bundleID):") {
+                senderPID = Int(object.dropFirst(bundleID.count + 1))
+            } else {
+                return
+            }
+        } else {
+            return
+        }
         guard senderPID != Int(ProcessInfo.processInfo.processIdentifier) else { return }
         NSApp.terminate(nil)
     }
@@ -162,15 +178,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         AutomationBridge.shared.register { [weak self] action in
             self?.handleAutomationAction(action)
         }
-        updateChecker.startAutomaticChecks(
-            config: { [weak self] in self?.configStore.config },
-            onUpdateFound: { [weak self] release in
-                // A background check must not pop a modal alert over a capture or a recording.
-                self?.presentWhenIdle(retryAfter: 30) { [weak self] in
-                    self?.presentUpdateAvailableAlert(release)
+        if AppDistribution.supportsInAppUpdateChecks {
+            updateChecker.startAutomaticChecks(
+                config: { [weak self] in self?.configStore.config },
+                onUpdateFound: { [weak self] release in
+                    // A background check must not pop a modal alert over a capture or a recording.
+                    self?.presentWhenIdle(retryAfter: 30) { [weak self] in
+                        self?.presentUpdateAvailableAlert(release)
+                    }
                 }
-            }
-        )
+            )
+        }
         if !configStore.config.onboarding_completed {
             showWelcome()
         }
@@ -254,7 +272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .openSaveDir:
             openSaveDir()
         case .checkForUpdates:
-            menuCheckForUpdates()
+            if AppDistribution.supportsInAppUpdateChecks {
+                menuCheckForUpdates()
+            }
         }
     }
 
@@ -393,7 +413,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let prefs = NSMenuItem(title: L10n.t("设置…", "Settings…"), action: #selector(openPreferences), keyEquivalent: ",")
         prefs.target = self
         menu.addItem(prefs)
-        add("检查更新…", "Check for Updates…", #selector(menuCheckForUpdates))
+        if AppDistribution.supportsInAppUpdateChecks {
+            add("检查更新…", "Check for Updates…", #selector(menuCheckForUpdates))
+        }
         let quit = NSMenuItem(title: L10n.t("退出", "Quit"), action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -721,10 +743,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         spawnPin(cgImage: cg, targetDisplayID: nil, pixelsPerPoint: CGFloat(item.scaleFactor))
     }
 
+    private func revealInFinder(_ url: URL) {
+        SecurityScopedFolderAccess.shared.withAccess(toFile: url) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    private func openFileInWorkspace(_ url: URL) {
+        SecurityScopedFolderAccess.shared.withAccess(toFile: url) {
+            _ = NSWorkspace.shared.open(url)
+        }
+    }
+
     private func saveOrRevealHistoryItem(_ item: ScreenshotHistoryItem) {
-        if let path = item.savedFilePath, FileManager.default.fileExists(atPath: path) {
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-            return
+        if let path = item.savedFilePath {
+            let fileURL = URL(fileURLWithPath: path)
+            let exists = SecurityScopedFolderAccess.shared.withAccess(toFile: fileURL) {
+                FileManager.default.fileExists(atPath: path)
+            }
+            if exists {
+                revealInFinder(fileURL)
+                return
+            }
         }
         guard let cg = loadHistoryImage(item) else { return }
         saveImageToConfiguredFolder(cg, appName: item.sourceAppName, scaleFactor: CGFloat(item.scaleFactor)) { [weak self] url in
@@ -733,7 +773,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 showFeedback(saveFailedMessage(), isError: true)
                 return
             }
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            self.revealInFinder(url)
         }
     }
 
@@ -741,7 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func confirmSaved(_ url: URL, message: String) {
         showFeedback(message)
         if configStore.config.reveal_after_save {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            revealInFinder(url)
         }
     }
 
@@ -798,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             sourceAppName: payload.sourceAppName
         )
         if configStore.config.reveal_after_save {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            revealInFinder(url)
         }
     }
 
@@ -868,9 +908,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             visibleDuration: TimeInterval(configStore.config.thumbnail_duration_seconds),
             onRevealOrSave: { [weak self] in
                 guard let self else { return }
-                if let savedURL, FileManager.default.fileExists(atPath: savedURL.path) {
-                    NSWorkspace.shared.activateFileViewerSelecting([savedURL])
-                    return
+                if let savedURL {
+                    let exists = SecurityScopedFolderAccess.shared.withAccess(toFile: savedURL) {
+                        FileManager.default.fileExists(atPath: savedURL.path)
+                    }
+                    if exists {
+                        self.revealInFinder(savedURL)
+                        return
+                    }
                 }
                 self.saveImageToConfiguredFolder(image, appName: sourceAppName, scaleFactor: scaleFactor) { [weak self] url in
                     guard let self else { return }
@@ -878,7 +923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         self.showFeedback(self.saveFailedMessage(), isError: true)
                         return
                     }
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    self.revealInFinder(url)
                 }
             }
         )
@@ -901,13 +946,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             savedURL: url,
             onEdit: nil,
             onPin: nil,
-            onOpen: { _ = NSWorkspace.shared.open(url) },
+            onOpen: { [weak self] in self?.openFileInWorkspace(url) },
             onTrim: RecordingTrimWindowController.canTrim(url)
                 ? { [weak self] in self?.trimRecording(at: url) }
                 : nil,
             corner: configStore.config.thumbnail_corner,
             visibleDuration: TimeInterval(configStore.config.thumbnail_duration_seconds),
-            onRevealOrSave: { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            onRevealOrSave: { [weak self] in self?.revealInFinder(url) }
         )
     }
 
@@ -1045,10 +1090,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func openSaveDir() {
-        let url = URL(fileURLWithPath: configStore.config.save_dir, isDirectory: true)
-        // A folder that was deleted (or never written to) is created, as the next save would.
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        if !NSWorkspace.shared.open(url) {
+        let dirPath = configStore.config.save_dir
+        let url = URL(fileURLWithPath: dirPath, isDirectory: true)
+        let opened = SecurityScopedFolderAccess.shared.withAccess(toDirectory: dirPath) {
+            // A folder that was deleted (or never written to) is created, as the next save would.
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return NSWorkspace.shared.open(url)
+        }
+        if !opened {
             showFeedback(L10n.t(
                 "无法打开保存文件夹「\(url.lastPathComponent)」",
                 "Couldn’t open the save folder “\(url.lastPathComponent)”"
@@ -1390,7 +1439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     "Recording saved: \(url.lastPathComponent)"
                 )
                 if self.configStore.config.reveal_after_save {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    self.revealInFinder(url)
                 }
                 guard self.configStore.config.show_action_feedback else { break }
                 Task { @MainActor [weak self] in
@@ -1422,7 +1471,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 // Always shown, even with confirmations turned off: the user did not stop this recording.
                 self.showFeedback(message, isError: true)
                 if let url = savedURL, self.configStore.config.reveal_after_save {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    self.revealInFinder(url)
                 }
             }
         }
@@ -1493,7 +1542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         sourceAppName: "ScrollCapture"
                     )
                     if self.configStore.config.reveal_after_save {
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                        self.revealInFinder(url)
                     }
                 }
             case let .pin(img, sf):

@@ -1422,7 +1422,7 @@ final class MyShotAppTests: XCTestCase {
         )
         XCTAssertEqual(
             AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot:///check-updates"))),
-            .checkForUpdates
+            AppDistribution.supportsInAppUpdateChecks ? .checkForUpdates : nil
         )
         XCTAssertNil(AutomationRouter.parse(url: try XCTUnwrap(URL(string: "https://example.com/capture"))))
         XCTAssertNil(AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://unknown-route"))))
@@ -2250,5 +2250,48 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(off.detect_barcodes)
         XCTAssertEqual(SettingAnchor.firstMatch("二维码", in: .capture), .barcodes)
         XCTAssertEqual(SettingAnchor.barcodes.category, .capture)
+    }
+
+    func testAppDistributionCapabilitiesMatchBuildFlag() {
+        #if APP_STORE
+        XCTAssertTrue(AppDistribution.isAppStore)
+        XCTAssertFalse(AppDistribution.supportsInAppUpdateChecks)
+        XCTAssertFalse(AppDistribution.supportsAutoScrollCapture)
+        XCTAssertFalse(AppDistribution.supportsGlobalKeystrokeMonitoring)
+        XCTAssertNil(SettingAnchor.firstMatch("updates", in: .general))
+        XCTAssertNil(SettingAnchor.firstMatch("检查更新", in: .general))
+        XCTAssertTrue(RecordInputHighlightController.hasInputMonitoringPermission())
+        #else
+        XCTAssertFalse(AppDistribution.isAppStore)
+        XCTAssertTrue(AppDistribution.supportsInAppUpdateChecks)
+        XCTAssertTrue(AppDistribution.supportsAutoScrollCapture)
+        XCTAssertTrue(AppDistribution.supportsGlobalKeystrokeMonitoring)
+        XCTAssertEqual(SettingAnchor.firstMatch("updates", in: .general), .updates)
+        #endif
+    }
+
+    func testDefaultSaveDirectoryDiffersBetweenDirectAndSandbox() {
+        let sandboxPath = AppDistribution.defaultSaveDirectoryPath(isSandboxed: true)
+        let directPath = AppDistribution.defaultSaveDirectoryPath(isSandboxed: false)
+        XCTAssertTrue(sandboxPath.hasSuffix("/myShot"))
+        XCTAssertNotEqual(sandboxPath, directPath)
+    }
+
+    func testSecurityScopedFolderAccessPathMatchingAndAuthorizationCheck() {
+        XCTAssertTrue(SecurityScopedFolderAccess.isPath("/Users/alice/Desktop", equalToOrInside: "/Users/alice/Desktop"))
+        XCTAssertTrue(SecurityScopedFolderAccess.isPath("/Users/alice/Desktop/sub/dir", equalToOrInside: "/Users/alice/Desktop"))
+        XCTAssertFalse(SecurityScopedFolderAccess.isPath("/Users/alice/Desktop2", equalToOrInside: "/Users/alice/Desktop"))
+
+        let suiteName = "io.myshot.tests.bookmarks.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let access = SecurityScopedFolderAccess(defaults: defaults)
+        // Non-sandboxed process never needs bookmark re-authorization.
+        XCTAssertFalse(access.needsUserAuthorization(forDirectory: "/tmp/external", isSandboxed: false))
+        // Inside container home is always writable without a bookmark.
+        XCTAssertFalse(access.needsUserAuthorization(forDirectory: NSHomeDirectory() + "/Documents/myShot", isSandboxed: true))
+        // Outside container home without a stored bookmark requires user authorization in sandbox.
+        XCTAssertTrue(access.needsUserAuthorization(forDirectory: "/tmp/external-unbookmarked", isSandboxed: true))
     }
 }

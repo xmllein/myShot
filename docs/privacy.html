@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Privacy Policy / 隐私政策 — myShot</title>
+  <meta name="description" content="myShot Privacy Policy — local-only macOS screenshot and screen recording utility. No accounts, no analytics, no data collection." />
+  <link rel="icon" type="image/png" href="./app-icon.png" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1d1d1f;
+      --muted: #515154;
+      --card: #f5f5f7;
+      --border: #d2d2d7;
+      --accent: #0066cc;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0c0d12;
+        --fg: #f5f5f7;
+        --muted: #a1a1a6;
+        --card: #161821;
+        --border: #2c2f3c;
+        --accent: #4da3ff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 48px 24px 72px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 28px;
+    }
+    header img {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+    }
+    h1 { font-size: 28px; margin: 0; }
+    .meta { color: var(--muted); font-size: 14px; margin-top: 2px; }
+    section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px 26px;
+      margin-bottom: 24px;
+    }
+    h2 { font-size: 20px; margin: 0 0 12px; }
+    h3 { font-size: 16px; margin: 18px 0 6px; }
+    p, li { font-size: 15px; }
+    ul { padding-left: 20px; margin: 8px 0; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    footer {
+      color: var(--muted);
+      font-size: 14px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="./app-icon.png" alt="myShot icon" />
+      <div>
+        <h1>myShot 隐私政策 / Privacy Policy</h1>
+        <div class="meta">Last updated / 最后更新：2026-12-18</div>
+      </div>
+    </header>
+
+    <section lang="zh-CN">
+      <h2>中文说明</h2>
+      <p><strong>myShot 不收集、不存储、不上传任何个人数据。</strong></p>
+
+      <h3>1. 数据处理全部在本机完成</h3>
+      <p>截图、标注、长截图拼接、录屏、二维码/条形码识别、文字识别（OCR）与智能打码全部通过 macOS 系统框架在你的 Mac 本地执行，不会发送到任何服务器。</p>
+
+      <h3>2. 无账号、无统计、无第三方追踪</h3>
+      <ul>
+        <li>不需要注册或登录账号。</li>
+        <li>不包含任何分析 SDK、广告 SDK 或崩溃上报服务。</li>
+        <li><strong>Mac App Store 版本</strong>不申请任何网络权限，完全离线运行。</li>
+        <li><strong>GitHub / Homebrew 直装版本</strong>仅在你手动点击“检查更新”或主动开启“启动时检查更新”（默认关闭）时向 GitHub Releases 查询最新版本号。</li>
+      </ul>
+
+      <h3>3. 系统权限用途</h3>
+      <ul>
+        <li><strong>屏幕录制</strong>：用于捕获你选择的屏幕区域、窗口和录屏画面。</li>
+        <li><strong>麦克风（可选）</strong>：仅在你开启麦克风录屏时采集声音，直接写入本机视频文件。</li>
+        <li><strong>摄像头（可选）</strong>：仅在你开启摄像头画中画录屏时采集画面，直接合成到本机视频。</li>
+        <li><strong>文件夹访问（可选）</strong>：仅访问你通过系统文件选择器明确授权的截图/录屏保存文件夹。</li>
+      </ul>
+
+      <h3>4. 本地存储与删除</h3>
+      <p>你的偏好设置与截图历史仅保存在本机 <code>Application Support</code> 目录中，你可以随时在应用设置中清空历史或删除数据文件夹。</p>
+
+      <h3>5. 联系方式</h3>
+      <p>如对隐私政策有任何疑问，请通过 <a href="https://github.com/xmllein/myShot/issues">GitHub Issues</a> 联系我们。</p>
+    </section>
+
+    <section lang="en">
+      <h2>English</h2>
+      <p><strong>myShot does not collect, store, or transmit any personal data.</strong></p>
+
+      <h3>1. 100% On-Device Processing</h3>
+      <p>Screenshots, annotations, scrolling capture stitching, screen recordings, QR/barcode detection, OCR text recognition, and smart redaction run entirely on your Mac using native macOS frameworks. Nothing is ever uploaded.</p>
+
+      <h3>2. No Accounts, No Analytics, No Tracking</h3>
+      <ul>
+        <li>No account or sign-in is required.</li>
+        <li>No analytics, telemetry, advertising SDKs, or remote crash reporting are included.</li>
+        <li>The <strong>Mac App Store edition</strong> requests no network entitlement and operates completely offline.</li>
+        <li>The <strong>direct download (GitHub / Homebrew) edition</strong> only contacts GitHub Releases if you manually click “Check for Updates” or explicitly turn on automatic update checks (off by default).</li>
+      </ul>
+
+      <h3>3. System Permissions</h3>
+      <ul>
+        <li><strong>Screen Recording</strong>: used to capture screenshots, scrolling captures, and screen recordings on your Mac.</li>
+        <li><strong>Microphone (optional)</strong>: used only while recording with the microphone enabled; audio stays on your Mac.</li>
+        <li><strong>Camera (optional)</strong>: used only while recording with picture-in-picture enabled; video stays on your Mac.</li>
+        <li><strong>Folders (optional)</strong>: only folders you explicitly choose in macOS file dialogs are accessed for saving exports.</li>
+      </ul>
+
+      <h3>4. Local Storage &amp; Deletion</h3>
+      <p>Settings and screenshot history are stored locally in your Mac’s <code>Application Support</code> directory (or inside the app’s sandbox container on the Mac App Store). You can clear history or delete the folder at any time from Settings.</p>
+
+      <h3>5. Contact</h3>
+      <p>Questions about privacy? Reach us via <a href="https://github.com/xmllein/myShot/issues">GitHub Issues</a>.</p>
+    </section>
+
+    <footer>
+      <a href="./index.html">← 返回 myShot 首页 / Back to myShot</a>
+      <span>MIT / Apache-2.0 Open Source</span>
+    </footer>
+  </main>
+</body>
+</html>

@@ -637,9 +637,7 @@ struct AppConfigModel: Codable, Equatable {
     }
 
     static func defaultConfig() -> AppConfigModel {
-        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first?.path
-            ?? NSHomeDirectory()
-        return AppConfigModel(save_dir: desktop)
+        AppConfigModel(save_dir: AppDistribution.defaultSaveDirectoryPath())
     }
 }
 

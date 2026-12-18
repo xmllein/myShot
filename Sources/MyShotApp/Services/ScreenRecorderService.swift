@@ -750,6 +750,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var gifFrameCount: Int = 0
 
     private var outputURL: URL?
+    private var outputFolderAccessToken: ScopedFolderAccessToken?
     private var options: RecordOptions?
     private var isPaused: Bool = false
     private var isStopping: Bool = false
@@ -769,6 +770,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         audioPumpTimer?.cancel()
         audioPumpTimer = nil
         micCapturer.stop()
+        outputFolderAccessToken?.release()
+        outputFolderAccessToken = nil
     }
 
     func start(options: RecordOptions) async throws -> URL {
@@ -812,6 +815,16 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 throw NSError(domain: "myShot", code: 11, userInfo: [
                     NSLocalizedDescriptionKey: L10n.t("麦克风权限已关闭，请在“系统设置 › 隐私与安全性 › 麦克风”中允许 myShot", "Microphone access is off. Allow myShot in System Settings › Privacy & Security › Microphone")
                 ])
+            }
+        }
+
+        outputFolderAccessToken?.release()
+        outputFolderAccessToken = SecurityScopedFolderAccess.shared.beginAccessing(directoryPath: options.outputDirectory)
+        var startedSuccessfully = false
+        defer {
+            if !startedSuccessfully {
+                outputFolderAccessToken?.release()
+                outputFolderAccessToken = nil
             }
         }
 
@@ -954,6 +967,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             }
             try await scStream.startCapture()
             self.stream = scStream
+            startedSuccessfully = true
             return fileURL
         } catch {
             micCapturer.stop()
@@ -1102,11 +1116,15 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                     self.gifScheduler = nil
                     let ok = self.gifFrameCount > 0 && CGImageDestinationFinalize(dest)
                     self.gifDestination = nil
+                    self.outputFolderAccessToken?.release()
+                    self.outputFolderAccessToken = nil
                     continuation.resume(returning: ok ? savedURL : nil)
                     return
                 }
 
                 guard let writer = self.assetWriter else {
+                    self.outputFolderAccessToken?.release()
+                    self.outputFolderAccessToken = nil
                     continuation.resume(returning: nil)
                     return
                 }
@@ -1123,6 +1141,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                         self.assetWriter = nil
                         self.videoInput = nil
                         self.audioInput = nil
+                        self.outputFolderAccessToken?.release()
+                        self.outputFolderAccessToken = nil
                         continuation.resume(returning: ok ? savedURL : nil)
                     }
                 } else {
@@ -1130,6 +1150,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                     self.assetWriter = nil
                     self.videoInput = nil
                     self.audioInput = nil
+                    self.outputFolderAccessToken?.release()
+                    self.outputFolderAccessToken = nil
                     continuation.resume(returning: nil)
                 }
             }

@@ -3,6 +3,7 @@
 *.xcodeproj
 .DS_Store
 dist/
+dist-mas/
 .vercel
 promo-video/
 videos/

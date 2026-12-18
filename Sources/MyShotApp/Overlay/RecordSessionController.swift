@@ -351,7 +351,9 @@ final class RecordSessionController {
                 if self.cancelRequested {
                     // Cancelled while the recorder was starting: discard what it began writing.
                     if let url = await self.recorder.stop() {
-                        try? FileManager.default.removeItem(at: url)
+                        SecurityScopedFolderAccess.shared.withAccess(toFile: url) {
+                            try? FileManager.default.removeItem(at: url)
+                        }
                     }
                     return
                 }

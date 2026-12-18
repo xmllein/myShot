@@ -172,6 +172,7 @@ const I18N = {
     'dl.sourceLink': 'README 中的「从源码构建」',
 
     'footer.license': 'MIT / Apache-2.0 开源项目',
+    'footer.privacy': '隐私政策',
     'footer.backTop': '返回顶部 ↑',
   },
 
@@ -336,6 +337,7 @@ const I18N = {
     'dl.sourceLink': 'README 中的「從原始碼建置」',
 
     'footer.license': 'MIT / Apache-2.0 開源專案',
+    'footer.privacy': '隱私權政策',
     'footer.backTop': '回到頂端 ↑',
   },
 
@@ -503,6 +505,7 @@ const I18N = {
     'dl.sourceLink': 'Build from Source in the README',
 
     'footer.license': 'MIT / Apache-2.0 open source',
+    'footer.privacy': 'Privacy',
     'footer.backTop': 'Back to top ↑',
   },
 };

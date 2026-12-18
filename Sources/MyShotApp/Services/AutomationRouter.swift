@@ -97,7 +97,7 @@ enum AutomationRouter {
         case "open-save-dir", "save-dir", "folder":
             return .openSaveDir
         case "check-updates", "updates":
-            return .checkForUpdates
+            return AppDistribution.supportsInAppUpdateChecks ? .checkForUpdates : nil
         default:
             return nil
         }

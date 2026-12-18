@@ -332,6 +332,8 @@ final class CaptureThumbnailController {
 /// A still for the thumbnail of a finished recording: the first frame of a GIF, or of a video.
 enum RecordingPoster {
     static func image(for url: URL) async -> CGImage? {
+        let accessToken = SecurityScopedFolderAccess.shared.beginAccessing(fileURL: url)
+        defer { accessToken.release() }
         if url.pathExtension.lowercased() == "gif" {
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
             return CGImageSourceCreateImageAtIndex(source, 0, nil)

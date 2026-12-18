@@ -73,22 +73,24 @@ enum ClipboardService {
         lossyQuality: Double = 0.9,
         scaleFactor: CGFloat = 1
     ) -> URL? {
-        let dirURL = URL(fileURLWithPath: directory, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        SecurityScopedFolderAccess.shared.withAccess(toDirectory: directory) {
+            let dirURL = URL(fileURLWithPath: directory, isDirectory: true)
+            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
-        // Extension and encoder come from the same resolved format, so a WebP choice on a Mac
-        // without a WebP encoder produces a real .png file instead of PNG bytes named .webp.
-        let resolved = format.effectiveFormat
-        let fileURL = FilenameTemplateFormatter.uniqueFileURL(
-            in: dirURL,
-            template: filenameTemplate,
-            width: cgImage.width,
-            height: cgImage.height,
-            appName: appName,
-            fileExtension: resolved.fileExtension
-        )
+            // Extension and encoder come from the same resolved format, so a WebP choice on a Mac
+            // without a WebP encoder produces a real .png file instead of PNG bytes named .webp.
+            let resolved = format.effectiveFormat
+            let fileURL = FilenameTemplateFormatter.uniqueFileURL(
+                in: dirURL,
+                template: filenameTemplate,
+                width: cgImage.width,
+                height: cgImage.height,
+                appName: appName,
+                fileExtension: resolved.fileExtension
+            )
 
-        return writeImage(cgImage, to: fileURL, format: resolved, lossyQuality: lossyQuality, scaleFactor: scaleFactor) ? fileURL : nil
+            return writeImage(cgImage, to: fileURL, format: resolved, lossyQuality: lossyQuality, scaleFactor: scaleFactor) ? fileURL : nil
+        }
     }
 
     /// The format a file name asks for by its extension, or nil when it names none myShot writes.

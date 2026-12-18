@@ -701,48 +701,72 @@ struct PreferencesView: View {
     private var outputPage: some View {
         Form {
             Section {
-                HStack(spacing: 8) {
-                    Text(L10n.t("保存位置", "Save location", isEnglish: en))
-                    Spacer()
-                    Text(Self.displayPath(store.config.save_dir))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 240, alignment: .trailing)
-                        .help(store.config.save_dir)
-                    Button(L10n.t("打开", "Show", isEnglish: en), action: onOpenSaveDir)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(L10n.t("保存位置", "Save location", isEnglish: en))
+                        Spacer()
+                        Text(Self.displayPath(store.config.save_dir, isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 240, alignment: .trailing)
+                            .help(store.config.save_dir)
+                        Button(L10n.t("打开", "Show", isEnglish: en), action: onOpenSaveDir)
+                            .controlSize(.small)
+                        Button(L10n.t("选择…", "Choose…", isEnglish: en)) {
+                            chooseSaveDir()
+                        }
                         .controlSize(.small)
-                    Button(L10n.t("选择…", "Choose…", isEnglish: en)) {
-                        chooseSaveDir()
                     }
-                    .controlSize(.small)
+                    if SecurityScopedFolderAccess.shared.needsUserAuthorization(forDirectory: store.config.save_dir) {
+                        Text(L10n.t(
+                            "沙盒版需要重新点击“选择…”以授权访问此文件夹。",
+                            "Click “Choose…” once to grant sandboxed access to this folder.",
+                            isEnglish: en
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    }
                 }
                 .settingAnchor(.saveLocation, highlighted: highlightedAnchors)
 
                 // Both save folders in one place, so where files go is read in one look.
-                HStack(spacing: 8) {
-                    Text(L10n.t("录屏保存位置", "Save recordings to", isEnglish: en))
-                    Spacer()
-                    Text(store.config.record_save_dir.isEmpty
-                         ? L10n.t("与截图相同", "Same as captures", isEnglish: en)
-                         : Self.displayPath(store.config.record_save_dir))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 240, alignment: .trailing)
-                        .help(store.config.record_save_dir)
-                    if !store.config.record_save_dir.isEmpty {
-                        Button(L10n.t("与截图相同", "Same as Captures", isEnglish: en)) {
-                            store.config.record_save_dir = ""
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(L10n.t("录屏保存位置", "Save recordings to", isEnglish: en))
+                        Spacer()
+                        Text(store.config.record_save_dir.isEmpty
+                             ? L10n.t("与截图相同", "Same as captures", isEnglish: en)
+                             : Self.displayPath(store.config.record_save_dir, isEnglish: en))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 240, alignment: .trailing)
+                            .help(store.config.record_save_dir)
+                        if !store.config.record_save_dir.isEmpty {
+                            Button(L10n.t("与截图相同", "Same as Captures", isEnglish: en)) {
+                                store.config.record_save_dir = ""
+                                SecurityScopedFolderAccess.shared.clearBookmark(for: .recordings)
+                            }
+                            .controlSize(.small)
+                        }
+                        Button(L10n.t("选择…", "Choose…", isEnglish: en)) {
+                            chooseRecordSaveDir()
                         }
                         .controlSize(.small)
                     }
-                    Button(L10n.t("选择…", "Choose…", isEnglish: en)) {
-                        chooseRecordSaveDir()
+                    if !store.config.record_save_dir.isEmpty,
+                       SecurityScopedFolderAccess.shared.needsUserAuthorization(forDirectory: store.config.record_save_dir) {
+                        Text(L10n.t(
+                            "沙盒版需要重新点击“选择…”以授权访问此录屏文件夹。",
+                            "Click “Choose…” once to grant sandboxed access to this recordings folder.",
+                            isEnglish: en
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                     }
-                    .controlSize(.small)
                 }
                 .settingAnchor(.recordSaveLocation, highlighted: highlightedAnchors)
 
@@ -1225,7 +1249,12 @@ struct PreferencesView: View {
 
                 Toggle(L10n.t("摄像头画中画", "Camera picture-in-picture", isEnglish: en), isOn: $store.config.record_camera_pip)
                     .settingAnchor(.camera, highlighted: highlightedAnchors)
-                Toggle(L10n.t("显示按键与点击", "Show keystrokes and clicks", isEnglish: en), isOn: $store.config.record_input_highlights)
+                Toggle(
+                    AppDistribution.supportsGlobalKeystrokeMonitoring
+                        ? L10n.t("显示按键与点击", "Show keystrokes and clicks", isEnglish: en)
+                        : L10n.t("显示点击波纹", "Show click highlights", isEnglish: en),
+                    isOn: $store.config.record_input_highlights
+                )
                     .settingAnchor(.inputHighlights, highlighted: highlightedAnchors)
                 Toggle(L10n.t("录制鼠标光标", "Record mouse cursor", isEnglish: en), isOn: $store.config.record_show_cursor)
                     .settingAnchor(.recordCursor, highlighted: highlightedAnchors)
@@ -1897,22 +1926,26 @@ struct PreferencesView: View {
                     openSettings: onOpenScreenPermission
                 )
                 .settingAnchor(.permissions, highlighted: highlightedAnchors)
-                permissionRow(
-                    title: L10n.t("辅助功能", "Accessibility", isEnglish: en),
-                    detail: L10n.t("可选：长截图自动滚动", "Optional: Auto-Scroll", isEnglish: en),
-                    state: optionalPermissions.accessibility ? .granted : .denied,
-                    openSettings: { openPrivacyPane("Privacy_Accessibility") }
-                )
-                permissionRow(
-                    title: L10n.t("输入监控", "Input Monitoring", isEnglish: en),
-                    detail: L10n.t("可选：录屏时显示按键", "Optional: keystroke highlights while recording", isEnglish: en),
-                    state: optionalPermissions.inputMonitoring ? .granted : .denied,
-                    request: {
-                        RecordInputHighlightController.requestInputMonitoringPermission()
-                        optionalPermissions = OptionalPermissions.current()
-                    },
-                    openSettings: { openPrivacyPane("Privacy_ListenEvent") }
-                )
+                if AppDistribution.supportsAutoScrollCapture {
+                    permissionRow(
+                        title: L10n.t("辅助功能", "Accessibility", isEnglish: en),
+                        detail: L10n.t("可选：长截图自动滚动", "Optional: Auto-Scroll", isEnglish: en),
+                        state: optionalPermissions.accessibility ? .granted : .denied,
+                        openSettings: { openPrivacyPane("Privacy_Accessibility") }
+                    )
+                }
+                if AppDistribution.supportsGlobalKeystrokeMonitoring {
+                    permissionRow(
+                        title: L10n.t("输入监控", "Input Monitoring", isEnglish: en),
+                        detail: L10n.t("可选：录屏时显示按键", "Optional: keystroke highlights while recording", isEnglish: en),
+                        state: optionalPermissions.inputMonitoring ? .granted : .denied,
+                        request: {
+                            RecordInputHighlightController.requestInputMonitoringPermission()
+                            optionalPermissions = OptionalPermissions.current()
+                        },
+                        openSettings: { openPrivacyPane("Privacy_ListenEvent") }
+                    )
+                }
                 permissionRow(
                     title: L10n.t("麦克风", "Microphone", isEnglish: en),
                     detail: L10n.t("可选：录屏时录制麦克风", "Optional: recording with the microphone", isEnglish: en),
@@ -1954,33 +1987,35 @@ struct PreferencesView: View {
                 }
             }
 
-            Section {
-                Toggle(isOn: $store.config.check_updates_automatically) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("启动时检查更新", "Check for updates on launch", isEnglish: en))
-                        Text(L10n.t("默认关闭。只在开启或手动检查时连接 GitHub，只发送版本号。", "Off by default. Connects to GitHub only when on or when you check manually, and sends only the app version.", isEnglish: en))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .settingAnchor(.updates, highlighted: highlightedAnchors)
-
-                HStack(spacing: 10) {
-                    updateStatusView
-                    Spacer()
-                    if case .updateAvailable(let release) = updateChecker.status {
-                        Button(L10n.t("下载 \(release.tagName)", "Download \(release.tagName)", isEnglish: en)) {
-                            updateChecker.openDownloadPage(for: release)
+            if AppDistribution.supportsInAppUpdateChecks {
+                Section {
+                    Toggle(isOn: $store.config.check_updates_automatically) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.t("启动时检查更新", "Check for updates on launch", isEnglish: en))
+                            Text(L10n.t("默认关闭。只在开启或手动检查时连接 GitHub，只发送版本号。", "Off by default. Connects to GitHub only when on or when you check manually, and sends only the app version.", isEnglish: en))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
                     }
-                    Button(L10n.t("检查更新", "Check Now", isEnglish: en), action: onCheckForUpdates)
-                        .controlSize(.small)
-                        .disabled(updateChecker.status == .checking)
+                    .settingAnchor(.updates, highlighted: highlightedAnchors)
+
+                    HStack(spacing: 10) {
+                        updateStatusView
+                        Spacer()
+                        if case .updateAvailable(let release) = updateChecker.status {
+                            Button(L10n.t("下载 \(release.tagName)", "Download \(release.tagName)", isEnglish: en)) {
+                                updateChecker.openDownloadPage(for: release)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                        Button(L10n.t("检查更新", "Check Now", isEnglish: en), action: onCheckForUpdates)
+                            .controlSize(.small)
+                            .disabled(updateChecker.status == .checking)
+                    }
+                } header: {
+                    Text(L10n.t("更新", "Updates", isEnglish: en))
                 }
-            } header: {
-                Text(L10n.t("更新", "Updates", isEnglish: en))
             }
 
             // What stays on the Mac: worth knowing once, not what this page is opened for, so it
@@ -1989,7 +2024,12 @@ struct PreferencesView: View {
                 privacyRow("person.crop.circle.badge.xmark", L10n.t("不需要账号，没有遥测。", "No account, no telemetry.", isEnglish: en))
                     .settingAnchor(.privacy, highlighted: highlightedAnchors)
                 privacyRow("desktopcomputer", L10n.t("截图、录屏、文字识别都在本机完成。", "Capture, recording, and text recognition run on your Mac.", isEnglish: en))
-                privacyRow("network", L10n.t("唯一的网络请求是检查更新，默认关闭。", "The only network request is the update check, which is off by default.", isEnglish: en))
+                privacyRow(
+                    "network",
+                    AppDistribution.supportsInAppUpdateChecks
+                        ? L10n.t("唯一的网络请求是检查更新，默认关闭。", "The only network request is the update check, which is off by default.", isEnglish: en)
+                        : L10n.t("不发起任何网络请求，完全离线运行。", "Makes no network requests — works completely offline.", isEnglish: en)
+                )
                 privacyRow("internaldrive", L10n.t("截图历史只存在本机，可随时清空。", "History stays on your Mac and can be cleared anytime.", isEnglish: en))
 
                 HStack(spacing: 8) {
@@ -2171,8 +2211,10 @@ struct PreferencesView: View {
                     Link(destination: Self.repositoryURL) {
                         Label(L10n.t("源代码", "Source Code", isEnglish: en), systemImage: "chevron.left.forwardslash.chevron.right")
                     }
-                    Link(destination: UpdateCheckerService.releasesPageURL) {
-                        Label(L10n.t("更新日志", "Release Notes", isEnglish: en), systemImage: "list.bullet.rectangle")
+                    if AppDistribution.supportsInAppUpdateChecks {
+                        Link(destination: UpdateCheckerService.releasesPageURL) {
+                            Label(L10n.t("更新日志", "Release Notes", isEnglish: en), systemImage: "list.bullet.rectangle")
+                        }
                     }
                     Link(destination: Self.newIssueURL) {
                         Label(L10n.t("反馈问题", "Report a Problem", isEnglish: en), systemImage: "exclamationmark.bubble")
@@ -2501,9 +2543,19 @@ struct PreferencesView: View {
         }
     }
 
-    /// A folder as Finder people read it: the home folder as ~.
-    static func displayPath(_ path: String) -> String {
-        (path as NSString).abbreviatingWithTildeInPath
+    /// A folder as Finder people read it: the home folder as ~, or a clear label for the
+    /// default App Sandbox container folder.
+    static func displayPath(_ path: String, isEnglish: Bool = false) -> String {
+        if AppDistribution.isSandboxed {
+            let defaultSandboxPath = URL(
+                fileURLWithPath: AppDistribution.defaultSaveDirectoryPath(isSandboxed: true)
+            ).standardizedFileURL.path
+            let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
+            if normalized == defaultSandboxPath {
+                return L10n.t("myShot（应用容器）", "myShot (App Folder)", isEnglish: isEnglish)
+            }
+        }
+        return (path as NSString).abbreviatingWithTildeInPath
     }
 
     private func chooseRecordSaveDir() {
@@ -2514,6 +2566,7 @@ struct PreferencesView: View {
         panel.canCreateDirectories = true
         panel.directoryURL = URL(fileURLWithPath: store.config.effectiveRecordSaveDir)
         if panel.runModal() == .OK, let url = panel.url {
+            SecurityScopedFolderAccess.shared.storeBookmark(for: url, slot: .recordings)
             store.config.record_save_dir = url.path
         }
     }
@@ -2523,8 +2576,10 @@ struct PreferencesView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
         panel.directoryURL = URL(fileURLWithPath: store.config.save_dir)
         if panel.runModal() == .OK, let url = panel.url {
+            SecurityScopedFolderAccess.shared.storeBookmark(for: url, slot: .captures)
             store.config.save_dir = url.path
         }
     }
@@ -2665,9 +2720,16 @@ struct OptionalPermissions: Equatable {
     var camera: AVAuthorizationStatus
 
     static func current() -> OptionalPermissions {
-        OptionalPermissions(
-            accessibility: AXIsProcessTrusted(),
-            inputMonitoring: CGPreflightListenEventAccess(),
+        #if APP_STORE
+        let accessibility = false
+        let inputMonitoring = false
+        #else
+        let accessibility = AXIsProcessTrusted()
+        let inputMonitoring = CGPreflightListenEventAccess()
+        #endif
+        return OptionalPermissions(
+            accessibility: accessibility,
+            inputMonitoring: inputMonitoring,
             microphone: AVCaptureDevice.authorizationStatus(for: .audio),
             camera: AVCaptureDevice.authorizationStatus(for: .video)
         )

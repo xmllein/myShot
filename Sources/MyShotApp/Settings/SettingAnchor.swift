@@ -90,7 +90,11 @@ enum SettingAnchor: String, CaseIterable, Hashable {
         case .frameRate: return ("帧率", "frame rate fps")
         case .recordAudio: return ("录制系统声音 录制麦克风 声音 音频 麦克风", "record system audio microphone sound")
         case .camera: return ("摄像头画中画 摄像头 画中画", "camera picture-in-picture pip")
-        case .inputHighlights: return ("显示按键与点击 按键 点击", "show keystrokes and clicks")
+        case .inputHighlights:
+            if AppDistribution.supportsGlobalKeystrokeMonitoring {
+                return ("显示按键与点击 按键 点击", "show keystrokes and clicks")
+            }
+            return ("显示点击波纹 点击", "show click highlights clicks")
         case .recordCursor: return ("录制鼠标光标 光标 鼠标", "record mouse cursor pointer")
         case .videoQuality: return ("视频画质 画质", "video quality")
         case .resolution: return ("分辨率", "resolution retina")
@@ -100,9 +104,17 @@ enum SettingAnchor: String, CaseIterable, Hashable {
         case .menuBarIcon: return ("隐藏菜单栏图标 菜单栏 图标", "hide menu bar icon")
         case .welcome: return ("欢迎窗口 欢迎 入门", "welcome window")
         case .language: return ("语言 中文 英文 繁体", "language english chinese")
-        case .permissions: return ("权限 屏幕录制 辅助功能 输入监控 麦克风 摄像头",
-                                   "permissions screen recording accessibility input monitoring microphone camera")
-        case .updates: return ("检查更新 更新 版本", "check for updates version")
+        case .permissions:
+            if AppDistribution.supportsAutoScrollCapture && AppDistribution.supportsGlobalKeystrokeMonitoring {
+                return ("权限 屏幕录制 辅助功能 输入监控 麦克风 摄像头",
+                        "permissions screen recording accessibility input monitoring microphone camera")
+            }
+            return ("权限 屏幕录制 麦克风 摄像头",
+                    "permissions screen recording microphone camera")
+        case .updates:
+            return AppDistribution.supportsInAppUpdateChecks
+                ? ("检查更新 更新 版本", "check for updates version")
+                : ("", "")
         case .privacy: return ("隐私 数据 遥测", "privacy data telemetry")
         case .automation: return ("自动化 快捷指令", "automation url scheme shortcuts raycast")
         case .settingsFile: return ("设置文件 配置 导入 导出", "settings file configuration config import export")
@@ -112,6 +124,9 @@ enum SettingAnchor: String, CaseIterable, Hashable {
 
     /// Whether every word of the query is found in this setting's words.
     func matches(search query: String) -> Bool {
+        if self == .updates && !AppDistribution.supportsInAppUpdateChecks {
+            return false
+        }
         let words = Self.searchWords(query)
         guard !words.isEmpty else { return false }
         let names = self.keywords

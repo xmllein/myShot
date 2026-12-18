@@ -73,24 +73,28 @@ struct ScrollControlBarView: View {
                             .foregroundStyle(.orange)
                     } else {
                         Text(state.frameCount <= 1
-                             ? L10n.t("向下滚动页面，或点击自动滚动", "Scroll down, or click Auto-Scroll")
+                             ? (AppDistribution.supportsAutoScrollCapture
+                                ? L10n.t("向下滚动页面，或点击自动滚动", "Scroll down, or click Auto-Scroll")
+                                : L10n.t("向下滚动页面开始拼接", "Scroll down to stitch"))
                              : L10n.t("\(state.widthPx)×\(state.heightPx) • \(state.frameCount) 帧", "\(state.widthPx)×\(state.heightPx) • \(state.frameCount) frames"))
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                Divider().frame(height: 16)
+                if AppDistribution.supportsAutoScrollCapture {
+                    Divider().frame(height: 16)
 
-                Button(action: onToggleAutoScroll) {
-                    Label(
-                        state.isAutoScrolling ? L10n.t("停止滚动", "Stop Scrolling") : L10n.t("自动滚动", "Auto-Scroll"),
-                        systemImage: state.isAutoScrolling ? "pause.fill" : "play.fill"
-                    )
-                        .font(.system(size: 11.5, weight: .medium))
+                    Button(action: onToggleAutoScroll) {
+                        Label(
+                            state.isAutoScrolling ? L10n.t("停止滚动", "Stop Scrolling") : L10n.t("自动滚动", "Auto-Scroll"),
+                            systemImage: state.isAutoScrolling ? "pause.fill" : "play.fill"
+                        )
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .controlSize(.small)
+                    .help(L10n.t("自动向下滚动（也可手动滚动）", "Auto-scroll down (or scroll manually)"))
                 }
-                .controlSize(.small)
-                .help(L10n.t("自动向下滚动（也可手动滚动）", "Auto-scroll down (or scroll manually)"))
 
                 Divider().frame(height: 16)
 
@@ -400,6 +404,9 @@ final class ScrollCaptureController {
     }
 
     private func toggleAutoScroll() {
+        #if APP_STORE
+        return
+        #else
         if state.isAutoScrolling {
             stopAutoScroll()
             return
@@ -433,6 +440,7 @@ final class ScrollCaptureController {
                 ev.post(tap: .cghidEventTap)
             }
         }
+        #endif
     }
 
     private func stopAutoScroll() {

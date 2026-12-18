@@ -30,6 +30,7 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
     }
 
     private let url: URL
+    private let folderAccessToken: ScopedFolderAccessToken
     private let window: NSWindow
     private let playerView = AVPlayerView()
     private let onDone: (Outcome) -> Void
@@ -38,6 +39,7 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
 
     init(url: URL, onDone: @escaping (Outcome) -> Void) {
         self.url = url
+        self.folderAccessToken = SecurityScopedFolderAccess.shared.beginAccessing(fileURL: url)
         self.onDone = onDone
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
@@ -204,6 +206,8 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         guard !isFinished else { return }
         isFinished = true
         playerView.player?.pause()
+        playerView.player = nil
+        folderAccessToken.release()
         window.delegate = nil
         window.close()
         onDone(outcome)

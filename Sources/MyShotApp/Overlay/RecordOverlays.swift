@@ -408,12 +408,20 @@ final class RecordInputHighlightController {
     }
 
     static func hasInputMonitoringPermission() -> Bool {
-        CGPreflightListenEventAccess()
+        #if APP_STORE
+        return true
+        #else
+        return CGPreflightListenEventAccess()
+        #endif
     }
 
     @discardableResult
     static func requestInputMonitoringPermission() -> Bool {
-        CGRequestListenEventAccess()
+        #if APP_STORE
+        return true
+        #else
+        return CGRequestListenEventAccess()
+        #endif
     }
 
     init(selectionAppKitFrame: NSRect) {
@@ -453,14 +461,16 @@ final class RecordInputHighlightController {
             return event
         }
 
-        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            DispatchQueue.main.async {
-                self?.handleKeyEvent(event)
+        if AppDistribution.supportsGlobalKeystrokeMonitoring {
+            globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                DispatchQueue.main.async {
+                    self?.handleKeyEvent(event)
+                }
             }
-        }
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.handleKeyEvent(event)
-            return event
+            localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.handleKeyEvent(event)
+                return event
+            }
         }
     }
 
