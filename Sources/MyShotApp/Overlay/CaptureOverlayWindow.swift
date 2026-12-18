@@ -318,6 +318,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var scrollAccumulator: CGFloat = 0
     private var dragOriginRect: CGRect = .zero
 
+    /// When Esc or ✕ last asked to discard annotations; a second press within
+    /// `discardConfirmInterval` discards them (see `requestCancel`).
+    private var discardRequestedAt: TimeInterval?
+    /// As long as the warning note stays up, so the note and the second press agree.
+    private static let discardConfirmInterval: TimeInterval = 4.0
+
     private var annotations: [AnnotationItem] = []
     private var undoSnapshots: [[AnnotationItem]] = []
     private var redoSnapshots: [[AnnotationItem]] = []
@@ -510,7 +516,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onPin: { [weak self] in self?.finishWithAction(.pin) },
             onSave: { [weak self] in self?.finishWithAction(.save) },
             onSaveAs: { [weak self] in self?.finishWithAction(.saveAs) },
-            onCancel: { [weak self] in self?.onFinish(.cancel) },
+            onCancel: { [weak self] in self?.requestCancel(viaButton: true) },
             onCopy: { [weak self] in self?.finishWithAction(.copy) },
             onApplyAspectRatio: { [weak self] ratio in self?.applySelectionAspectRatio(ratio) },
             onApplyPixelSize: { [weak self] width, height in self?.applySelectionPixelSize(width: width, height: height) },
@@ -1032,7 +1038,36 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(self)
     }
 
+    /// Cancels the capture, but not in one press when that would throw away work: with annotations
+    /// drawn (or, when re-editing, changed), the first Esc or ✕ says what would be lost, and a second
+    /// one while that note shows discards it.
+    private func requestCancel(viaButton: Bool) {
+        let wouldLoseWork = editOnlyMode ? !undoSnapshots.isEmpty : !annotations.isEmpty
+        let now = ProcessInfo.processInfo.systemUptime
+        let isConfirming = discardRequestedAt.map { now - $0 <= Self.discardConfirmInterval } ?? false
+        guard wouldLoseWork, !isConfirming else {
+            discardRequestedAt = nil
+            onFinish(.cancel)
+            return
+        }
+        discardRequestedAt = now
+        let message: String
+        if editOnlyMode {
+            message = viaButton
+                ? L10n.t("再点一次 ✕ 放弃这次的修改", "Click ✕ again to discard your changes")
+                : L10n.t("再按一次 Esc 放弃这次的修改", "Press Esc again to discard your changes")
+        } else {
+            let count = annotations.count
+            message = viaButton
+                ? L10n.t("再点一次 ✕ 放弃 \(count) 处标注", count == 1 ? "Click ✕ again to discard 1 annotation" : "Click ✕ again to discard \(count) annotations")
+                : L10n.t("再按一次 Esc 放弃 \(count) 处标注", count == 1 ? "Press Esc again to discard 1 annotation" : "Press Esc again to discard \(count) annotations")
+        }
+        showOverlayToast(message, kind: .warning)
+    }
+
     private func pushUndoSnapshot(_ snapshot: [AnnotationItem]? = nil) {
+        // A change after the first Esc means the user is still working: the next Esc asks again.
+        discardRequestedAt = nil
         endUndoGrouping()
         undoSnapshots.append(snapshot ?? annotations)
         if undoSnapshots.count > 60 {
@@ -1399,7 +1434,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 toolbarState.activeTool = .select
                 needsDisplay = true
             } else {
-                onFinish(.cancel)
+                requestCancel(viaButton: false)
             }
             return
         }

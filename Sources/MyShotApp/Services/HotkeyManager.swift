@@ -123,6 +123,16 @@ final class HotkeyManager {
         return (1...12).contains(number)
     }
 
+    /// Whether `spec` is ⌥ (with or without ⇧) and a letter or digit, without ⌘ or ⌃. Such a
+    /// combination types a character (å, ß, ø, ¡…) in every app, and a global hotkey takes it away.
+    /// It still works as a hotkey; Settings only warns about it.
+    static func takesTypedCharacter(_ spec: String) -> Bool {
+        guard let parsed = parse(spec) else { return false }
+        let (code, mods) = parsed
+        guard mods & UInt32(optionKey) != 0, mods & UInt32(cmdKey | controlKey) == 0 else { return false }
+        return !keyCodesByToken.contains { isFunctionKeyToken($0.key) && $0.value == code }
+    }
+
     static func parse(_ spec: String) -> (UInt32, UInt32)? {
         var mods: UInt32 = 0
         var keyCode: UInt32?

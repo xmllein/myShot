@@ -1597,6 +1597,46 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(HotkeyManager.isFunctionKeyToken("f"))
     }
 
+    func testOptionLetterHotkeysAreFlaggedForTakingATypedCharacter() {
+        // ⌥ (or ⌥⇧) with a letter or digit types å, ß, ¡… in every app.
+        XCTAssertTrue(HotkeyManager.takesTypedCharacter("Opt + A"))
+        XCTAssertTrue(HotkeyManager.takesTypedCharacter("Opt + Shift + 4"))
+        // ⌘ or ⌃ with it types nothing; neither do F-keys, empty, or unreadable specs.
+        XCTAssertFalse(HotkeyManager.takesTypedCharacter("Ctrl + Opt + A"))
+        XCTAssertFalse(HotkeyManager.takesTypedCharacter("Opt + Cmd + A"))
+        XCTAssertFalse(HotkeyManager.takesTypedCharacter("Opt + F5"))
+        XCTAssertFalse(HotkeyManager.takesTypedCharacter(""))
+        XCTAssertFalse(HotkeyManager.takesTypedCharacter("Opt + "))
+        // None of the defaults costs a character.
+        let defaults = HotkeyConfigModel()
+        for action in HotkeyAction.allCases {
+            XCTAssertFalse(HotkeyManager.takesTypedCharacter(defaults[action]), "\(action)")
+        }
+    }
+
+    func testSettingsImportRefusesFilesThatAreNotMyShotSettings() throws {
+        XCTAssertThrowsError(try AppConfigStore.settingsForImport(from: Data("not json".utf8))) { error in
+            XCTAssertEqual(error as? AppConfigStore.ImportError, .notSettingsFile)
+        }
+        XCTAssertThrowsError(try AppConfigStore.settingsForImport(from: Data(#"{"name": "something else"}"#.utf8))) { error in
+            XCTAssertEqual(error as? AppConfigStore.ImportError, .notSettingsFile)
+        }
+
+        var exported = AppConfigModel.defaultConfig()
+        exported.filename_template = "shot_{date}"
+        let encoder = JSONEncoder()
+        let imported = try AppConfigStore.settingsForImport(from: encoder.encode(exported))
+        XCTAssertEqual(imported.filename_template, "shot_{date}")
+    }
+
+    func testBackupOfReplacedSettingsSitsNextToTheSettingsFile() {
+        XCTAssertEqual(AppConfigStore.backupFileURL.lastPathComponent, "config.backup.json")
+        XCTAssertEqual(
+            AppConfigStore.backupFileURL.deletingLastPathComponent(),
+            AppConfigStore.settingsFileURL.deletingLastPathComponent()
+        )
+    }
+
     func testHotkeyConfigSubscriptAndDuplicates() {
         var hotkeys = HotkeyConfigModel()
         XCTAssertTrue(HotkeyManager.duplicateActions(in: hotkeys).isEmpty)
