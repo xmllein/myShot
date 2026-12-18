@@ -6,20 +6,50 @@ import UniformTypeIdentifiers
 
 // The pin hover bar and accessory (compare / annotate) bar, and the state they share with the pin window.
 
-final class PinControlState: ObservableObject {
-    @Published var opacity: Double
+final class PinControlState: ObservableObject, AnnotationOptionsModel {
+    /// Opacity of the pin window itself (the hover bar slider, Compare, ⌘-scroll).
+    @Published var windowOpacity: Double
     @Published var zoomPercent: Int = 100
     @Published var isHovered: Bool = false
     @Published var isCompactWidth: Bool = false
 
     // Direct Annotation Mode
     @Published var isAnnotating: Bool = false
-    @Published var activeTool: AnnotationToolKind = .arrow
-    @Published var selectedColor: FfiRgbaColor = .red
-    @Published var strokeWidth: Float = 3.0
+    @Published var activeTool: AnnotationToolKind = .arrow {
+        didSet {
+            // The options row under the tools changes with the tool, so the bar is resized.
+            if oldValue != activeTool {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
     @Published var canUndo: Bool = false
     @Published var canRedo: Bool = false
-    @Published var annotationCount: Int = 0
+    @Published var annotationCount: Int = 0 {
+        didSet {
+            // The Clear button shows only while there is something to clear.
+            if (oldValue == 0) != (annotationCount == 0) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
+
+    // Annotation style, the same options the capture toolbar offers (`AnnotationOptionsModel`).
+    @Published var selectedColor: FfiRgbaColor = .red
+    @Published var strokeWidth: Float = 4.0
+    @Published var fontSize: Float = 20.0
+    @Published var opacity: Float = 1.0
+    @Published var mosaicBlockSize: UInt32 = 10
+    @Published var mosaicMode: MosaicMode = .pixelate
+    @Published var mosaicOpacity: Float = 1.0
+    @Published var curvedArrow: Bool = false
+    @Published var roundedRect: Bool = false
+    @Published var textBold: Bool = false
+    @Published var textBackground: Bool = false
 
     // Translucent UI Comparison Mode
     @Published var isCompareMode: Bool = false
@@ -29,9 +59,43 @@ final class PinControlState: ObservableObject {
 
     var savedOpacityBeforeCompare: Double
 
-    init(opacity: Double) {
-        self.opacity = opacity
-        self.savedOpacityBeforeCompare = opacity
+    /// Called when the accessory bar's size may have changed.
+    var onLayoutChange: (() -> Void)?
+
+    init(windowOpacity: Double, annotationDefaults: AnnotationDefaults? = nil) {
+        self.windowOpacity = windowOpacity
+        self.savedOpacityBeforeCompare = windowOpacity
+        if let defaults = annotationDefaults {
+            selectedColor = defaults.color
+            strokeWidth = defaults.strokeWidth
+            fontSize = defaults.fontSize
+            mosaicMode = defaults.mosaicMode
+            mosaicBlockSize = defaults.mosaicBlockSize
+        }
+    }
+}
+
+/// What a key typed on a pin does. Tool keys are the capture toolbar's (V R E A P M H X N) and work
+/// only while annotating, so A still starts annotating; once annotating, A picks the arrow and
+/// Esc or the ✓ button ends it. C (Compare) and G (grid, in Compare) are not tool keys.
+enum PinKeyAction: Equatable {
+    case selectTool(AnnotationToolKind)
+    case toggleAnnotate
+    case toggleCompare
+    case togglePixelGrid
+
+    /// - Parameter key: the typed character, without modifiers. Keys held with ⌘, ⌥, or ⌃ do nothing here.
+    static func forKey(_ key: String, isAnnotating: Bool, isCompareMode: Bool) -> PinKeyAction? {
+        let key = key.lowercased()
+        if isAnnotating, let tool = AnnotationToolKind(shortcutKey: key) {
+            return .selectTool(tool)
+        }
+        switch key {
+        case "a": return .toggleAnnotate
+        case "c": return .toggleCompare
+        case "g" where isCompareMode: return .togglePixelGrid
+        default: return nil
+        }
     }
 }
 
@@ -74,9 +138,9 @@ struct PinHoverBarView: View {
                     .foregroundStyle(.secondary)
                 Slider(
                     value: Binding(
-                        get: { state.opacity },
+                        get: { state.windowOpacity },
                         set: { newVal in
-                            state.opacity = newVal
+                            state.windowOpacity = newVal
                             onOpacityChange(newVal)
                         }
                     ),
@@ -124,7 +188,9 @@ struct PinAccessoryBarView: View {
     let onCopy: () -> Void
     let onSave: () -> Void
     let onDoneAnnotating: () -> Void
+    let onPickCustomColor: () -> Void
 
+    /// Tool, SF Symbol, and tooltip; the key that picks the tool is added to the tooltip.
     private let pinTools: [(AnnotationToolKind, String, String)] = [
         (.select, "cursorarrow", L10n.t("选择：拖动移动，Delete 删除", "Select: drag to move, Delete removes")),
         (.rect, "square", L10n.t("矩形", "Rectangle")),
@@ -137,9 +203,6 @@ struct PinAccessoryBarView: View {
         (.counter, "1.circle", L10n.t("序号", "Step Number"))
     ]
 
-    /// The same colors as the capture editor's palette.
-    private let colors: [FfiRgbaColor] = FfiRgbaColor.annotationPalette
-
     var body: some View {
         VStack(spacing: 5) {
             if state.isCompareMode {
@@ -147,6 +210,14 @@ struct PinAccessoryBarView: View {
             }
             if state.isAnnotating {
                 annotationBar
+                // The same options row as the capture toolbar, for the tool in use.
+                if !AnnotationOptionsLayout(tool: state.activeTool).isEmpty {
+                    AnnotationOptionsPanel(
+                        model: state,
+                        tool: state.activeTool,
+                        onPickCustomColor: onPickCustomColor
+                    )
+                }
             }
         }
     }
@@ -162,9 +233,9 @@ struct PinAccessoryBarView: View {
                 .foregroundStyle(.white)
 
             ForEach([0.3, 0.5, 0.7], id: \.self) { preset in
-                let isCurrent = abs(state.opacity - preset) < 0.04
+                let isCurrent = abs(state.windowOpacity - preset) < 0.04
                 Button {
-                    state.opacity = preset
+                    state.windowOpacity = preset
                     onOpacityChange(preset)
                 } label: {
                     Text("\(Int(preset * 100))%")
@@ -179,9 +250,9 @@ struct PinAccessoryBarView: View {
 
             Slider(
                 value: Binding(
-                    get: { state.opacity },
+                    get: { state.windowOpacity },
                     set: { newVal in
-                        state.opacity = newVal
+                        state.windowOpacity = newVal
                         onOpacityChange(newVal)
                     }
                 ),
@@ -252,51 +323,8 @@ struct PinAccessoryBarView: View {
                         .foregroundStyle(selected ? .white : .white.opacity(0.88))
                 }
                 .buttonStyle(.plain)
-                .iconHelp(tip)
+                .iconHelp("\(tip) (\(kind.shortcutKey))", label: tip)
                 .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-
-            Divider().frame(height: 16)
-
-            HStack(spacing: 4) {
-                ForEach([Float(2.0), Float(3.5), Float(6.0)], id: \.self) { w in
-                    let isSelected = abs(state.strokeWidth - w) < 0.4
-                    Button {
-                        state.strokeWidth = w
-                    } label: {
-                        Circle()
-                            .fill(isSelected ? Color.accentColor : Color.white.opacity(0.75))
-                            .frame(width: CGFloat(w + 4), height: CGFloat(w + 4))
-                            .frame(width: 18, height: 18)
-                            .background(isSelected ? Color.white.opacity(0.16) : Color.clear, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .iconHelp(L10n.t("线宽 \(Int(w.rounded())) px", "Stroke Width \(Int(w.rounded())) px"))
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-
-            Divider().frame(height: 16)
-
-            HStack(spacing: 3) {
-                ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
-                    Button {
-                        state.selectedColor = color
-                    } label: {
-                        Circle()
-                            .fill(Color(nsColor: color.nsColor))
-                            .frame(width: 13, height: 13)
-                            .overlay(
-                                Circle()
-                                    .stroke(Color.white, lineWidth: state.selectedColor == color ? 2 : 0.6)
-                                    .padding(state.selectedColor == color ? -2 : 0)
-                            )
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.plain)
-                    .iconHelp(color.paletteName ?? L10n.t("颜色", "Color"))
-                    .accessibilityAddTraits(state.selectedColor == color ? .isSelected : [])
-                }
             }
 
             Divider().frame(height: 16)
@@ -364,7 +392,7 @@ struct PinAccessoryBarView: View {
                     .foregroundStyle(.white)
             }
             .buttonStyle(.plain)
-            .iconHelp(L10n.t("完成标注", "Done Annotating"))
+            .iconHelp(L10n.t("完成标注 (Esc)", "Done Annotating (Esc)"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

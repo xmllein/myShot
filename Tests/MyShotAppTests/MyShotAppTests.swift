@@ -2294,4 +2294,167 @@ final class MyShotAppTests: XCTestCase {
         // Outside container home without a stored bookmark requires user authorization in sandbox.
         XCTAssertTrue(access.needsUserAuthorization(forDirectory: "/tmp/external-unbookmarked", isSandboxed: true))
     }
+
+    // MARK: - Annotation options shared by the capture toolbar and pins
+
+    func testAnnotationOptionsShowOnlyControlsThatChangeSomething() {
+        let counter = AnnotationOptionsLayout(tool: .counter)
+        XCTAssertFalse(counter.showsStrokeWidth, "A step number is a fixed-size disc")
+        XCTAssertTrue(counter.showsOpacity)
+        XCTAssertTrue(counter.showsPalette)
+
+        let highlight = AnnotationOptionsLayout(tool: .highlight)
+        XCTAssertFalse(highlight.showsSliders, "A highlight is a fixed see-through fill")
+        XCTAssertTrue(highlight.showsPalette)
+
+        let mosaic = AnnotationOptionsLayout(tool: .mosaic)
+        XCTAssertTrue(mosaic.showsMosaicSliders)
+        XCTAssertTrue(mosaic.showsMosaicMode)
+        XCTAssertFalse(mosaic.showsPalette)
+        XCTAssertFalse(mosaic.showsStrokeWidth)
+
+        let text = AnnotationOptionsLayout(tool: .text)
+        XCTAssertTrue(text.showsFontSize)
+        XCTAssertTrue(text.showsTextStyle)
+        XCTAssertFalse(text.showsStrokeWidth)
+        XCTAssertEqual(AnnotationOptionsLayout.textSizePresets, [14, 20, 28, 40])
+
+        XCTAssertTrue(AnnotationOptionsLayout(tool: .arrow).showsCurvedArrow)
+        XCTAssertTrue(AnnotationOptionsLayout(tool: .rect).showsRoundedRect)
+        for tool in [AnnotationToolKind.rect, .ellipse, .arrow, .freehand] {
+            let layout = AnnotationOptionsLayout(tool: tool)
+            XCTAssertTrue(layout.showsStrokeWidth && layout.showsOpacity && layout.showsPalette, "\(tool)")
+        }
+        // Each option belongs to one tool only.
+        for tool in AnnotationToolKind.allCases {
+            let layout = AnnotationOptionsLayout(tool: tool)
+            XCTAssertEqual(layout.showsCurvedArrow, tool == .arrow, "\(tool)")
+            XCTAssertEqual(layout.showsRoundedRect, tool == .rect, "\(tool)")
+            XCTAssertEqual(layout.showsTextStyle, tool == .text, "\(tool)")
+            XCTAssertEqual(layout.showsMosaicMode, tool == .mosaic, "\(tool)")
+            XCTAssertEqual(layout.isEmpty, tool == .select, "\(tool)")
+        }
+    }
+
+    func testAnnotationToolKeysAreSharedAndDistinct() {
+        XCTAssertEqual(AnnotationToolKind.allCases.map(\.shortcutKey).joined(), "VREAPMHXN")
+        XCTAssertEqual(Set(AnnotationToolKind.allCases.map(\.shortcutKey)).count, AnnotationToolKind.allCases.count)
+        for tool in AnnotationToolKind.allCases {
+            XCTAssertEqual(AnnotationToolKind(shortcutKey: tool.shortcutKey), tool)
+            XCTAssertEqual(AnnotationToolKind(shortcutKey: tool.shortcutKey.lowercased()), tool)
+        }
+        for other in ["c", "g", "t", "o", "", "rr"] {
+            XCTAssertNil(AnnotationToolKind(shortcutKey: other), other)
+        }
+    }
+
+    func testPinKeysPickToolsOnlyWhileAnnotating() {
+        // Not annotating: A starts annotating, C compares, G needs Compare, tool keys do nothing.
+        XCTAssertEqual(PinKeyAction.forKey("a", isAnnotating: false, isCompareMode: false), .toggleAnnotate)
+        XCTAssertEqual(PinKeyAction.forKey("c", isAnnotating: false, isCompareMode: false), .toggleCompare)
+        XCTAssertNil(PinKeyAction.forKey("g", isAnnotating: false, isCompareMode: false))
+        XCTAssertEqual(PinKeyAction.forKey("g", isAnnotating: false, isCompareMode: true), .togglePixelGrid)
+        XCTAssertNil(PinKeyAction.forKey("r", isAnnotating: false, isCompareMode: false))
+
+        // Annotating: every capture-toolbar tool key picks its tool, A included.
+        for tool in AnnotationToolKind.allCases {
+            XCTAssertEqual(
+                PinKeyAction.forKey(tool.shortcutKey.lowercased(), isAnnotating: true, isCompareMode: false),
+                .selectTool(tool)
+            )
+        }
+        XCTAssertEqual(PinKeyAction.forKey("A", isAnnotating: true, isCompareMode: false), .selectTool(.arrow))
+        // The pin's own keys still work while annotating.
+        XCTAssertEqual(PinKeyAction.forKey("c", isAnnotating: true, isCompareMode: false), .toggleCompare)
+        XCTAssertEqual(PinKeyAction.forKey("g", isAnnotating: true, isCompareMode: true), .togglePixelGrid)
+        XCTAssertNil(PinKeyAction.forKey("z", isAnnotating: true, isCompareMode: false))
+    }
+
+    func testPinAnnotationStyleStartsFromSettingsAndCarriesEveryOption() {
+        var config = AppConfigModel.defaultConfig()
+        config.default_annotation_color = .blue
+        config.default_stroke_width = 7
+        config.default_font_size = 28
+        config.default_mosaic_mode = .frostedGlass
+        config.default_mosaic_block_size = 18
+        let state = PinControlState(windowOpacity: 0.8, annotationDefaults: AnnotationDefaults(config: config))
+        XCTAssertEqual(state.windowOpacity, 0.8)
+        XCTAssertEqual(state.selectedColor, .blue)
+        XCTAssertEqual(state.strokeWidth, 7)
+        XCTAssertEqual(state.fontSize, 28)
+        XCTAssertEqual(state.mosaicMode, .frostedGlass)
+        XCTAssertEqual(state.mosaicBlockSize, 18)
+        XCTAssertEqual(state.rectCornerRadius, 0)
+
+        state.opacity = 0.5
+        state.curvedArrow = true
+        state.textBold = true
+        state.textBackground = true
+        state.roundedRect = true
+        let style = state.annotationStyle
+        XCTAssertEqual(style.color, .blue)
+        XCTAssertEqual(style.stroke_width, 7)
+        XCTAssertEqual(style.font_size, 28)
+        XCTAssertEqual(style.opacity, 0.5)
+        XCTAssertTrue(style.curved_arrow)
+        XCTAssertTrue(style.text_bold)
+        XCTAssertTrue(style.text_background)
+        XCTAssertEqual(state.rectCornerRadius, AnnotationStyleMemory.roundedRectRadius)
+
+        // A custom color is one outside the palette.
+        XCTAssertFalse(state.isCustomColor)
+        state.selectedColor = FfiRgbaColor(r: 12, g: 34, b: 56, a: 255)
+        XCTAssertTrue(state.isCustomColor)
+    }
+
+    func testExportedStepNumberUsesItsOpacity() throws {
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 60,
+            height: 60,
+            bitsPerComponent: 8,
+            bytesPerRow: 60 * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 60, height: 60))
+        let source = try XCTUnwrap(ctx.makeImage())
+
+        var config = AppConfigModel.defaultConfig()
+        config.watermark_enabled = false
+        config.add_shadow = false
+        config.auto_round_corners = false
+
+        func discGreen(opacity: Float) throws -> UInt8 {
+            let style = FfiAnnotationStyle(color: .red, stroke_width: 4, font_size: 20, opacity: opacity)
+            let image = try XCTUnwrap(ImageExportEngine.renderExport(
+                source: source,
+                cropPx: CGRect(x: 0, y: 0, width: 60, height: 60),
+                annotations: [.counter(position: FfiPoint(x: 30, y: 30), number: 1, style: style)],
+                scale: 1,
+                config: config,
+                beautifyOverride: false,
+                watermarkOverride: false
+            ))
+            // Read a point inside the 12 px disc, left of the digit.
+            let out = try XCTUnwrap(CGContext(
+                data: nil,
+                width: 60,
+                height: 60,
+                bitsPerComponent: 8,
+                bytesPerRow: 60 * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ))
+            out.draw(image, in: CGRect(x: 0, y: 0, width: 60, height: 60))
+            let bytes = try XCTUnwrap(out.data).assumingMemoryBound(to: UInt8.self)
+            let x = 21, y = 30
+            return bytes[(y * 60 + x) * 4 + 1]
+        }
+
+        // Red over white: green drops to the red's 63 when opaque, and stays near halfway at 50%.
+        XCTAssertLessThan(try discGreen(opacity: 1), 100)
+        XCTAssertGreaterThan(try discGreen(opacity: 0.5), 120)
+    }
 }

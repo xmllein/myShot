@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Pins annotate with the same options as the capture toolbar.** Under a pin's tools is the capture toolbar's options row: *Size* and *Opacity*, text sizes with the 14 / 20 / 28 / 40 presets, the 10-color palette and *Custom Color…*, and each tool's own choices: *Curved Arrow*, *Rounded* rectangles, *Mosaic* or *Frosted* with their size and opacity, and *Bold* and *Background* for text. Pins used to offer three stroke widths and the palette, and always drew 18 pt bold text on a backdrop and the same fine mosaic.
+- **Tool keys work in pins.** While annotating a pin, V R E A P M H X N pick a tool, as they do while capturing. A still starts annotating; once annotating, A picks the arrow, and Esc or ✓ ends annotating. C, G, the arrow keys, ⌘C, and ⌘S work as before.
+- Pins start annotating with the color, width, font size, and mosaic set in *Settings → Annotate*.
+- The annotation options no longer show sliders that change nothing: no *Size* for step numbers (a fixed-size disc), and no *Size* or *Opacity* for highlights (a fixed see-through fill).
+
 ### Fixed
+- Step numbers keep the opacity set in the toolbar when copied, saved, or pinned; they were drawn see-through in the capture but solid in the image.
 - **Scrolling capture no longer misaligns its seams.** It used to match one band of about 140 rows and always picked some shift, so a hover highlight under the auto-scroll cursor, a blinking caret, or an animation was stitched as a scroll and left a repeated or skipped strip; repeating rows could also match one row off. Each frame is now matched by the rows that moved: a shift counts only when the changed rows agree on it, so changes in place are ignored. Pages that scroll by fractions of a pixel still use the old band matching, which now gives up instead of guessing when nothing matches clearly.
 - A sticky footer taller than the bottom 18% of the selection appears once at the end, instead of once per strip.
 - A scroll that jumps past everything seen before is not stitched across the gap; scroll back up a little and the capture carries on.

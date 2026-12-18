@@ -218,16 +218,6 @@ enum OverlayShortcutSheet {
     }
 }
 
-/// Receives the system color panel's changes for the capture overlay.
-private final class ColorPanelTarget: NSObject {
-    var onChange: ((FfiRgbaColor) -> Void)?
-
-    @objc func colorChanged(_ sender: NSColorPanel) {
-        guard let color = FfiRgbaColor(opaque: sender.color) else { return }
-        onChange?(color)
-    }
-}
-
 private enum AnnotationHandle: Equatable {
     case nw, n, ne, e, se, s, sw, w
 }
@@ -263,7 +253,6 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var config: AppConfigModel
     private let onBeautifyChoice: ((DeviceFrameStyle, BeautifyPreset) -> Void)?
     private let colorPanelTarget = ColorPanelTarget()
-    private var ownsColorPanel = false
     private let showsSelectionHint: Bool
     /// The list of keys, toggled with `?`.
     private var showsShortcutSheet = false
@@ -538,25 +527,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// The system color panel, raised above the overlay (which sits at screen-saver level) so it
     /// is not hidden behind the capture. Put back at its usual level when the overlay closes.
     private func showColorPanel() {
-        let panel = NSColorPanel.shared
-        panel.showsAlpha = false
-        panel.color = toolbarState.selectedColor.nsColor
-        panel.setTarget(colorPanelTarget)
-        panel.setAction(#selector(ColorPanelTarget.colorChanged(_:)))
-        panel.level = NSWindow.Level(rawValue: (window?.level ?? .screenSaver).rawValue + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.orderFrontRegardless()
-        ownsColorPanel = true
+        colorPanelTarget.present(
+            color: toolbarState.selectedColor,
+            level: NSWindow.Level(rawValue: (window?.level ?? .screenSaver).rawValue + 1)
+        )
     }
 
     func dismissColorPanel() {
-        guard ownsColorPanel, NSColorPanel.sharedColorPanelExists else { return }
-        ownsColorPanel = false
-        let panel = NSColorPanel.shared
-        panel.setTarget(nil)
-        panel.setAction(nil)
-        panel.orderOut(nil)
-        panel.level = .floating
+        colorPanelTarget.dismiss()
     }
 
     private func multiWindowUnionRect() -> CGRect? {
@@ -1465,16 +1443,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             case "i" where !mods.contains(.command) && selection != nil: performSmartRedact()
             case "s" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerScrollCapture()
             case "w" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerRecord()
-            case "v": toolbarState.activeTool = .select
-            case "r": toolbarState.activeTool = .rect
-            case "e": toolbarState.activeTool = .ellipse
-            case "a": toolbarState.activeTool = .arrow
-            case "p": toolbarState.activeTool = .freehand
-            case "m": toolbarState.activeTool = .mosaic
-            case "h": toolbarState.activeTool = .highlight
-            case "x": toolbarState.activeTool = .text
-            case "n": toolbarState.activeTool = .counter
-            default: break
+            default:
+                // V R E A P M H X N pick a tool, as they do in a pin.
+                if let tool = AnnotationToolKind(shortcutKey: chars) {
+                    toolbarState.activeTool = tool
+                }
             }
         } else if let pos = pointerPos {
             // Color picker before selection (iShot H / Shift+H / R / C)

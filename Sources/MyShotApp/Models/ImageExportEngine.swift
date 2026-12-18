@@ -297,7 +297,8 @@ enum ImageExportEngine {
                 let c = toLocal(pos)
                 let radius = 12.0 * s
                 let circleRect = CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2)
-                ctx.setFillColor(style.color.nsColor.cgColor)
+                // The opacity set in the toolbar, as the capture canvas draws it.
+                ctx.setFillColor(style.color.nsColor(opacity: style.opacity).cgColor)
                 ctx.fillEllipse(in: circleRect)
                 let numStr = "\(number)"
                 let attrs: [NSAttributedString.Key: Any] = [

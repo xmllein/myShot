@@ -590,7 +590,7 @@ struct PreferencesView: View {
                 Section {
                     shortcutRow(title: L10n.t("缩放", "Zoom", isEnglish: en), subtitle: "25% – 400%", key: L10n.t("滚轮 / 双指滑动", "Scroll", isEnglish: en))
                     shortcutRow(title: L10n.t("调节不透明度", "Adjust Opacity", isEnglish: en), subtitle: L10n.t("也可拖动贴图顶部的滑条", "Or drag the slider at the top of the pin", isEnglish: en), key: L10n.t("⌘ + 滚轮", "⌘ + Scroll", isEnglish: en))
-                    shortcutRow(title: L10n.t("标注", "Annotate", isEnglish: en), subtitle: L10n.t("⌘Z / ⌘⇧Z 撤销、重做", "⌘Z / ⌘⇧Z undo and redo", isEnglish: en), key: "A")
+                    shortcutRow(title: L10n.t("标注", "Annotate", isEnglish: en), subtitle: L10n.t("标注时用框选后的工具键（V R E A P M H X N）换工具，Esc 结束；⌘Z / ⌘⇧Z 撤销、重做", "While annotating, the tool keys from capturing (V R E A P M H X N) switch tools and Esc ends; ⌘Z / ⌘⇧Z undo and redo", isEnglish: en), key: "A")
                     shortcutRow(title: L10n.t("对比：半透明叠加 / 网格", "Compare: Overlay / Grid", isEnglish: en), subtitle: L10n.t("对照设计稿检查像素", "Check pixels against a design", isEnglish: en), key: "C / G")
                     shortcutRow(title: L10n.t("移动 1 px / 10 px", "Move 1 px / 10 px", isEnglish: en), key: L10n.t("方向键 / ⇧ + 方向键", "Arrows / ⇧ + Arrows", isEnglish: en))
                     shortcutRow(title: L10n.t("把图片拖到其他应用", "Drag the image into another app", isEnglish: en), key: L10n.t("⌥ + 拖动", "⌥ + Drag", isEnglish: en))
