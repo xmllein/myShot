@@ -838,143 +838,153 @@ struct OverlayToolbarView: View {
     private var contextualSubPanel: some View {
         let tool = state.effectiveSubPanelTool
         return HStack(spacing: 12) {
-            // 1. Sliders (Size / Font Size + Opacity)
-            VStack(alignment: .leading, spacing: 6) {
-                if tool == .text {
-                    // Font size slider (12 - 72pt)
-                    HStack(spacing: 6) {
-                        Text(L10n.t("字号", "Size"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: sliderLabelWidth, alignment: .leading)
-                        Slider(
-                            value: Binding(
-                                get: { Double(state.fontSize) },
-                                set: { state.fontSize = Float($0.rounded()) }
-                            ),
-                            in: Double(AnnotationStyleMemory.fontSizeRange.lowerBound)...Double(AnnotationStyleMemory.fontSizeRange.upperBound)
-                        )
-                        .controlSize(.mini)
-                        .frame(width: 96)
-                        Text("\(Int(state.fontSize.rounded()))")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, alignment: .trailing)
-                    }
-
-                    // Quick font size presets
-                    HStack(spacing: 4) {
-                        Text(L10n.t("预设", "Presets"))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .frame(width: sliderLabelWidth, alignment: .leading)
-                        ForEach(textSizePresets, id: \.self) { preset in
-                            let isCurrent = Int(state.fontSize.rounded()) == Int(preset)
-                            Button {
-                                state.fontSize = preset
-                            } label: {
-                                Text("\(Int(preset))")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(isCurrent ? Color.accentColor : Color.white.opacity(0.12))
-                                    .foregroundStyle(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                    .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
+            // 1. Sliders (Size / Font Size + Opacity); a highlight has none
+            if tool != .highlight {
+                VStack(alignment: .leading, spacing: 6) {
+                    if tool == .text {
+                        // Font size slider (12 - 72pt)
+                        HStack(spacing: 6) {
+                            Text(L10n.t("字号", "Size"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .frame(width: sliderLabelWidth, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(state.fontSize) },
+                                    set: { state.fontSize = Float($0.rounded()) }
+                                ),
+                                in: Double(AnnotationStyleMemory.fontSizeRange.lowerBound)...Double(AnnotationStyleMemory.fontSizeRange.upperBound)
+                            )
+                            .controlSize(.mini)
+                            .frame(width: 96)
+                            Text("\(Int(state.fontSize.rounded()))")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, alignment: .trailing)
                         }
-                    }
-                } else if tool == .mosaic {
-                    // Mosaic / Frosted Glass strength slider
-                    HStack(spacing: 6) {
-                        Text(L10n.t("大小", "Size"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: sliderLabelWidth, alignment: .leading)
-                        Slider(
-                            value: Binding(
-                                get: { Double(state.mosaicBlockSize) },
-                                set: { state.mosaicBlockSize = UInt32($0.rounded()) }
-                            ),
-                            in: Double(AnnotationStyleMemory.mosaicBlockSizeRange.lowerBound)...Double(AnnotationStyleMemory.mosaicBlockSizeRange.upperBound)
-                        )
-                        .controlSize(.mini)
-                        .frame(width: 96)
-                        Text("\(state.mosaicBlockSize)")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, alignment: .trailing)
-                    }
 
-                    // Mosaic / Frosted Glass opacity slider
-                    HStack(spacing: 6) {
-                        Text(L10n.t("不透明度", "Opacity"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: sliderLabelWidth, alignment: .leading)
-                        Slider(
-                            value: Binding(
-                                get: { Double(state.mosaicOpacity) },
-                                set: { state.mosaicOpacity = Float($0) }
-                            ),
-                            in: 0.2...1.0
-                        )
-                        .controlSize(.mini)
-                        .frame(width: 96)
-                        Text("\(Int((state.mosaicOpacity * 100).rounded()))%")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                } else {
-                    // Stroke / arrow size slider
-                    HStack(spacing: 6) {
-                        Text(L10n.t("大小", "Size"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: sliderLabelWidth, alignment: .leading)
-                        Slider(
-                            value: Binding(
-                                get: { Double(state.strokeWidth) },
-                                set: { state.strokeWidth = Float($0.rounded()) }
-                            ),
-                            in: Double(AnnotationStyleMemory.strokeWidthRange.lowerBound)...Double(AnnotationStyleMemory.strokeWidthRange.upperBound)
-                        )
-                        .controlSize(.mini)
-                        .frame(width: 96)
-                        Text("\(Int(state.strokeWidth.rounded()))")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, alignment: .trailing)
-                    }
+                        // Quick font size presets
+                        HStack(spacing: 4) {
+                            Text(L10n.t("预设", "Presets"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(0.6))
+                                .frame(width: sliderLabelWidth, alignment: .leading)
+                            ForEach(textSizePresets, id: \.self) { preset in
+                                let isCurrent = Int(state.fontSize.rounded()) == Int(preset)
+                                Button {
+                                    state.fontSize = preset
+                                } label: {
+                                    Text("\(Int(preset))")
+                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(isCurrent ? Color.accentColor : Color.white.opacity(0.12))
+                                        .foregroundStyle(.white)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                        .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    } else if tool == .mosaic {
+                        // Mosaic / Frosted Glass strength slider
+                        HStack(spacing: 6) {
+                            Text(L10n.t("大小", "Size"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .frame(width: sliderLabelWidth, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(state.mosaicBlockSize) },
+                                    set: { state.mosaicBlockSize = UInt32($0.rounded()) }
+                                ),
+                                in: Double(AnnotationStyleMemory.mosaicBlockSizeRange.lowerBound)...Double(AnnotationStyleMemory.mosaicBlockSizeRange.upperBound)
+                            )
+                            .controlSize(.mini)
+                            .frame(width: 96)
+                            Text("\(state.mosaicBlockSize)")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, alignment: .trailing)
+                        }
 
-                    // Opacity slider
-                    HStack(spacing: 6) {
-                        Text(L10n.t("不透明度", "Opacity"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .frame(width: sliderLabelWidth, alignment: .leading)
-                        Slider(
-                            value: Binding(
-                                get: { Double(state.opacity) },
-                                set: { state.opacity = Float($0) }
-                            ),
-                            in: 0.2...1.0
-                        )
-                        .controlSize(.mini)
-                        .frame(width: 96)
-                        Text("\(Int((state.opacity * 100).rounded()))%")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, alignment: .trailing)
+                        // Mosaic / Frosted Glass opacity slider
+                        HStack(spacing: 6) {
+                            Text(L10n.t("不透明度", "Opacity"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .frame(width: sliderLabelWidth, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(state.mosaicOpacity) },
+                                    set: { state.mosaicOpacity = Float($0) }
+                                ),
+                                in: 0.2...1.0
+                            )
+                            .controlSize(.mini)
+                            .frame(width: 96)
+                            Text("\(Int((state.mosaicOpacity * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                    } else {
+                        // A step number is a fixed-size disc, so it gets no size slider (and a
+                        // highlight, a fixed see-through fill, no sliders at all): a slider that
+                        // changes nothing reads as broken.
+                        if tool != .counter {
+                            // Stroke / arrow size slider
+                            HStack(spacing: 6) {
+                                Text(L10n.t("大小", "Size"))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.75))
+                                    .frame(width: sliderLabelWidth, alignment: .leading)
+                                Slider(
+                                    value: Binding(
+                                        get: { Double(state.strokeWidth) },
+                                        set: { state.strokeWidth = Float($0.rounded()) }
+                                    ),
+                                    in: Double(AnnotationStyleMemory.strokeWidthRange.lowerBound)...Double(AnnotationStyleMemory.strokeWidthRange.upperBound)
+                                )
+                                .controlSize(.mini)
+                                .frame(width: 96)
+                                Text("\(Int(state.strokeWidth.rounded()))")
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 34, alignment: .trailing)
+                            }
+                        }
+
+                        // Opacity slider
+                        HStack(spacing: 6) {
+                            Text(L10n.t("不透明度", "Opacity"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .frame(width: sliderLabelWidth, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(state.opacity) },
+                                    set: { state.opacity = Float($0) }
+                                ),
+                                in: 0.2...1.0
+                            )
+                            .controlSize(.mini)
+                            .frame(width: 96)
+                            Text("\(Int((state.opacity * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, alignment: .trailing)
+                        }
                     }
                 }
             }
 
-            // 2. Compact 2x5 Color Palette (hidden for Mosaic)
+            // 2. Compact 2x5 Color Palette (hidden for Mosaic). A highlight has no sliders in front
+            // of it, so no divider either.
             if tool != .mosaic {
-                barDivider
+                if tool != .highlight {
+                    barDivider
+                }
 
                 HStack(spacing: 4) {
                     VStack(spacing: 2) {

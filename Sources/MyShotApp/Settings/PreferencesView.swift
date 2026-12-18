@@ -203,6 +203,9 @@ struct PreferencesView: View {
     @State private var notice: String?
     /// Whether `notice` reports a failure (an export or import that did not work).
     @State private var noticeIsError = false
+    /// Puts back what the notice reports was just changed (an import, a reset); nil when the
+    /// change can't be undone. The notice then shows Undo and stays up longer.
+    @State private var noticeUndo: (() -> Void)?
     @State private var noticeToken = UUID()
     @State private var showResetConfirm: Bool = false
     @State private var showRestoreHotkeysConfirm = false
@@ -268,10 +271,18 @@ struct PreferencesView: View {
         scrollRequest = SettingScrollRequest(anchor: anchor)
     }
 
-    private func showNotice(_ text: String, isError: Bool = false) {
+    private func showNotice(_ text: String, isError: Bool = false, undo: (() -> Void)? = nil) {
         notice = text
         noticeIsError = isError
+        noticeUndo = undo
         noticeToken = UUID()
+    }
+
+    /// Reports settings an import or a reset just replaced, with Undo to put them back.
+    private func showReplacedSettingsNotice(_ text: String, previous: AppConfigModel) {
+        showNotice(text, undo: { [store] in
+            store.restoreSettings(previous)
+        })
     }
 
     var body: some View {
@@ -377,10 +388,14 @@ struct PreferencesView: View {
         }
         .task(id: noticeToken) {
             guard notice != nil else { return }
-            // A failure stays long enough to read the reason.
-            try? await Task.sleep(nanoseconds: noticeIsError ? 6_000_000_000 : 3_000_000_000)
+            // A failure stays long enough to read the reason, and Undo long enough to reach.
+            let seconds: UInt64 = noticeUndo != nil ? 10 : (noticeIsError ? 6 : 3)
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { notice = nil }
+            withAnimation(.easeOut(duration: 0.2)) {
+                notice = nil
+                noticeUndo = nil
+            }
         }
         // `myshot://preferences?tab=…` asks for a page; it is shown and the request cleared.
         .onReceive(store.$requestedPreferencesCategory) { requested in
@@ -394,13 +409,13 @@ struct PreferencesView: View {
         ) {
             Button(L10n.t("取消", "Cancel", isEnglish: en), role: .cancel) {}
             Button(L10n.t("恢复默认", "Restore Defaults", isEnglish: en), role: .destructive) {
-                store.resetDefaults()
-                showNotice(L10n.t("已恢复默认设置", "Defaults restored", isEnglish: en))
+                let previous = store.resetDefaults()
+                showReplacedSettingsNotice(L10n.t("已恢复默认设置", "Defaults restored", isEnglish: en), previous: previous)
             }
         } message: {
             Text(L10n.t(
-                "所有设置都会恢复为默认值。",
-                "All settings will return to their defaults.",
+                "所有设置都会恢复为默认值。之后可以撤销。",
+                "All settings will return to their defaults. You can undo this afterward.",
                 isEnglish: en
             ))
         }
@@ -422,6 +437,13 @@ struct PreferencesView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .transition(.opacity)
+                if let undo = noticeUndo {
+                    Button(L10n.t("撤销", "Undo", isEnglish: en)) {
+                        undo()
+                        showNotice(L10n.t("已撤销", "Undone", isEnglish: en))
+                    }
+                    .controlSize(.small)
+                }
             } else {
                 HStack(spacing: 6) {
                     Circle()
@@ -534,8 +556,8 @@ struct PreferencesView: View {
             } footer: {
                 HStack(alignment: .firstTextBaseline) {
                     Text(L10n.t(
-                        "快捷键在任何应用中都能用。点击快捷键后按下新的组合即可修改：字母和数字需配合 ⌘、⌥ 或 ⌃，F1–F12 可单独使用；按 ⌫ 清除，按 Esc 取消。",
-                        "Hotkeys work in any app. Click one and press a new combination to change it: letters and digits need ⌘, ⌥, or ⌃, and F1–F12 work on their own. ⌫ clears it, Esc cancels.",
+                        "快捷键在任何应用中都能用。点击快捷键后按下新的组合即可修改：字母和数字需配合 ⌘、⌥ 或 ⌃，F1–F12 可单独使用；按 ⌫ 清除，按 Esc 取消。建议用 ⌃ 或 ⌘：⌥ 加字母会让 å、ß 这类字符打不出来。",
+                        "Hotkeys work in any app. Click one and press a new combination to change it: letters and digits need ⌘, ⌥, or ⌃, and F1–F12 work on their own. ⌫ clears it, Esc cancels. Prefer ⌃ or ⌘: ⌥ with a letter stops characters such as å and ß from being typed.",
                         isEnglish: en
                     ))
                     Spacer()
@@ -619,8 +641,12 @@ struct PreferencesView: View {
         ) {
             Button(L10n.t("取消", "Cancel", isEnglish: en), role: .cancel) {}
             Button(L10n.t("恢复默认", "Restore Defaults", isEnglish: en), role: .destructive) {
+                let previous = store.config.hotkeys
                 store.config.hotkeys = HotkeyConfigModel()
-                showNotice(L10n.t("已恢复默认快捷键", "Default hotkeys restored", isEnglish: en))
+                // Undo puts back only the hotkeys, not anything else changed in the meantime.
+                showNotice(L10n.t("已恢复默认快捷键", "Default hotkeys restored", isEnglish: en), undo: { [store] in
+                    store.config.hotkeys = previous
+                })
             }
         } message: {
             Text(L10n.t("你改过的全局快捷键都会换回默认组合。", "Every global hotkey you changed goes back to its default.", isEnglish: en))
@@ -2125,7 +2151,17 @@ struct PreferencesView: View {
                 }
                 .settingAnchor(.settingsFile, highlighted: highlightedAnchors)
                 HStack {
-                    Text(L10n.t("恢复默认设置", "Restore defaults", isEnglish: en))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("恢复默认设置", "Restore defaults", isEnglish: en))
+                        Text(L10n.t(
+                            "导入或恢复默认后可以撤销，原来的设置也会备份为 config.backup.json。",
+                            "An import or a reset can be undone, and the settings it replaced are kept as config.backup.json.",
+                            isEnglish: en
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
                     Spacer()
                     Button(L10n.t("恢复默认…", "Restore Defaults…", isEnglish: en), role: .destructive) {
                         showResetConfirm = true
@@ -2379,7 +2415,8 @@ struct PreferencesView: View {
         }
     }
 
-    /// Why `action`'s hotkey does not work, or nil when it does.
+    /// What is wrong with `action`'s hotkey (it does not work, or it costs a typed character), or
+    /// nil when nothing is.
     private func hotkeyProblem(for action: HotkeyAction) -> String? {
         let hotkeys = store.config.hotkeys
         if HotkeyManager.duplicateActions(in: hotkeys).contains(action) {
@@ -2391,6 +2428,14 @@ struct PreferencesView: View {
         }
         if store.failedHotkeys.contains(action) {
             return L10n.t("已被系统或其他应用占用，请换一个", "Taken by macOS or another app — pick another", isEnglish: en)
+        }
+        // It works, but costs a character the user may need to type.
+        if HotkeyManager.takesTypedCharacter(hotkeys[action]) {
+            return L10n.t(
+                "⌥ 加字母或数字会让 å、ß 这类字符在所有应用里都打不出来，建议改用 ⌃ 或 ⌘",
+                "⌥ with a letter or digit stops characters such as å and ß from being typed in any app; ⌃ or ⌘ is better",
+                isEnglish: en
+            )
         }
         return nil
     }
@@ -2536,10 +2581,13 @@ struct PreferencesView: View {
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try store.importSettings(from: url)
-            showNotice(L10n.t("已导入设置", "Settings imported", isEnglish: store.isEnglish))
-        } catch {
+            let previous = try store.importSettings(from: url)
+            showReplacedSettingsNotice(L10n.t("已导入设置", "Settings imported", isEnglish: store.isEnglish), previous: previous)
+        } catch AppConfigStore.ImportError.notSettingsFile {
             showNotice(L10n.t("无法导入：这不是 myShot 的设置文件", "Couldn’t import: this isn’t a myShot settings file", isEnglish: en), isError: true)
+        } catch {
+            // The file could not be read at all (permissions, a file that went away): say why.
+            showNotice(L10n.t("无法导入：\(error.localizedDescription)", "Couldn’t import: \(error.localizedDescription)", isEnglish: en), isError: true)
         }
     }
 

@@ -825,17 +825,14 @@ final class AppConfigStore: ObservableObject {
         }
     }
 
-    func resetDefaults() {
-        isLoading = true
+    /// Puts every setting back to its default. Returns the settings it replaced, so the change can
+    /// be undone with `restoreSettings(_:)`; they are also kept in `backupFileURL`.
+    @discardableResult
+    func resetDefaults() -> AppConfigModel {
         var defaults = AppConfigModel.defaultConfig()
         // Restoring settings is not a reason to show the welcome window again.
         defaults.onboarding_completed = config.onboarding_completed
-        config = defaults
-        L10n.sync(language: config.language)
-        isLoading = false
-        scheduleSave()
-        onLanguageChanged?()
-        onHotkeysChanged?()
+        return replaceConfig(with: defaults)
     }
 
     /// Writes the current settings to `url`, for moving them to another Mac.
@@ -844,16 +841,13 @@ final class AppConfigStore: ObservableObject {
     }
 
     /// Replaces the settings with those in the file at `url`. Fields the file lacks keep their
-    /// defaults; a save folder that does not exist on this Mac keeps the current one.
-    func importSettings(from url: URL) throws {
+    /// defaults; a save folder that does not exist on this Mac keeps the current one. Returns the
+    /// settings it replaced, so the import can be undone with `restoreSettings(_:)`; they are also
+    /// kept in `backupFileURL`.
+    @discardableResult
+    func importSettings(from url: URL) throws -> AppConfigModel {
         let data = try Data(contentsOf: url)
-        // Any JSON object decodes (missing fields take defaults), so a file that is not a
-        // myShot settings file would silently reset everything; it is refused instead.
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["hotkeys"] != nil || object["save_dir"] != nil else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        var imported = try JSONDecoder().decode(AppConfigModel.self, from: data)
+        var imported = try AppConfigStore.settingsForImport(from: data)
         imported.onboarding_completed = config.onboarding_completed
         var isDirectory: ObjCBool = false
         if !FileManager.default.fileExists(atPath: imported.save_dir, isDirectory: &isDirectory) || !isDirectory.boolValue {
@@ -863,9 +857,58 @@ final class AppConfigStore: ObservableObject {
            !FileManager.default.fileExists(atPath: imported.record_save_dir) {
             imported.record_save_dir = ""
         }
-        let languageChanged = imported.language != config.language
+        return replaceConfig(with: imported)
+    }
+
+    /// Puts back settings that an import or a reset replaced.
+    func restoreSettings(_ previous: AppConfigModel) {
+        var restored = previous
+        // Undoing is not a reason to show the welcome window again either.
+        restored.onboarding_completed = config.onboarding_completed
+        // The backup still holds `previous`; keep it rather than overwrite it with what is undone.
+        replaceConfig(with: restored, backingUp: false)
+    }
+
+    /// Why a file can't be imported as settings.
+    enum ImportError: Error, Equatable {
+        /// Not JSON, or JSON without the fields every myShot settings file has.
+        case notSettingsFile
+    }
+
+    /// The settings in an exported file, or `ImportError.notSettingsFile`.
+    static func settingsForImport(from data: Data) throws -> AppConfigModel {
+        // Any JSON object decodes (missing fields take defaults), so a file that is not a
+        // myShot settings file would silently reset everything; it is refused instead.
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["hotkeys"] != nil || object["save_dir"] != nil,
+              let settings = try? JSONDecoder().decode(AppConfigModel.self, from: data) else {
+            throw ImportError.notSettingsFile
+        }
+        return settings
+    }
+
+    /// Where the settings an import or a reset replaced are kept, next to the settings file, in case
+    /// the change is regretted after its Undo is gone. Each import or reset overwrites it.
+    static var backupFileURL: URL {
+        configURL.deletingLastPathComponent().appendingPathComponent("config.backup.json")
+    }
+
+    /// Swaps in `newConfig` all at once, saving the old one to `backupFileURL` first unless told
+    /// not to, and returns the old one.
+    @discardableResult
+    private func replaceConfig(with newConfig: AppConfigModel, backingUp: Bool = true) -> AppConfigModel {
+        let previous = config
+        if backingUp {
+            do {
+                try AppConfigStore.write(previous, to: AppConfigStore.backupFileURL)
+            } catch {
+                // The in-app Undo still works; only the copy on disk is missing.
+                NSLog("[myShot] Could not back up the settings: \(error)")
+            }
+        }
+        let languageChanged = newConfig.language != previous.language
         isLoading = true
-        config = imported
+        config = newConfig
         L10n.sync(language: config.language)
         isLoading = false
         scheduleSave()
@@ -873,6 +916,7 @@ final class AppConfigStore: ObservableObject {
             onLanguageChanged?()
         }
         onHotkeysChanged?()
+        return previous
     }
 
     /// The file the settings live in, for showing it in Finder.
