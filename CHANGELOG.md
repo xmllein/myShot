@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Undo for importing settings and restoring defaults**: the note at the bottom of Settings has *Undo* for 10 seconds after *Import…*, *Restore Defaults…*, and *Restore Default Hotkeys…* (which puts back only the hotkeys). The settings an import or a reset replaced are also kept as `config.backup.json` next to `config.json`.
+
+### Changed
+- **Esc no longer throws annotations away in one press.** With annotations drawn, the first Esc (or ✕) says how many would be lost; a second one within a few seconds discards them. Drawing anything in between asks again. When re-editing from history, the same goes for unsaved changes.
+- **Settings warns about ⌥ and a letter as a hotkey**: such a hotkey keeps working, but it stops characters such as å and ß from being typed in any app, so its row shows a warning that suggests ⌃ or ⌘. Hotkeys kept from before 1.0.7 show it too.
+- The annotation options no longer show sliders that change nothing: no *Size* for step numbers (a fixed-size disc), and no *Size* or *Opacity* for highlights (a fixed see-through fill).
+- *Import…* in *Settings → Advanced* says why a file could not be read (permissions, a file that went away) instead of always calling it not a myShot settings file.
+
 ### Fixed
+- Step numbers keep the opacity set in the toolbar when copied, saved, or pinned; they were drawn see-through in the capture but solid in the image.
 - **Scrolling capture no longer misaligns its seams.** It used to match one band of about 140 rows and always picked some shift, so a hover highlight under the auto-scroll cursor, a blinking caret, or an animation was stitched as a scroll and left a repeated or skipped strip; repeating rows could also match one row off. Each frame is now matched by the rows that moved: a shift counts only when the changed rows agree on it, so changes in place are ignored. Pages that scroll by fractions of a pixel still use the old band matching, which now gives up instead of guessing when nothing matches clearly.
 - A sticky footer taller than the bottom 18% of the selection appears once at the end, instead of once per strip.
 - A scroll that jumps past everything seen before is not stitched across the gap; scroll back up a little and the capture carries on.

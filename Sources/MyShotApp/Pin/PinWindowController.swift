@@ -598,7 +598,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             // Same proportions as the exported image: a 12 pt radius disc with a 13 pt number.
             let c = toViewPt(pos)
             let radius = 12 * z
-            ctx.setFillColor(style.color.nsColor.cgColor)
+            ctx.setFillColor(style.color.nsColor(opacity: style.opacity).cgColor)
             ctx.fillEllipse(in: CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2))
             let numStr = "\(number)" as NSString
             let attrs: [NSAttributedString.Key: Any] = [
