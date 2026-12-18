@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.8] - 2026-12-18
+
 ### Added
 - **Undo for importing settings and restoring defaults**: the note at the bottom of Settings has *Undo* for 10 seconds after *Import…*, *Restore Defaults…*, and *Restore Default Hotkeys…* (which puts back only the hotkeys). The settings an import or a reset replaced are also kept as `config.backup.json` next to `config.json`.
 
