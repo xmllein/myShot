@@ -1707,6 +1707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             anchorRectTopLeft: anchorRectTopLeft,
             pixelsPerPoint: pixelsPerPoint,
             defaultOpacity: configStore.config.pin_default_opacity,
+            annotationDefaults: AnnotationDefaults(config: configStore.config),
             onSave: { [weak self] image in
                 self?.saveImageToConfiguredFolder(image, appName: "Pin") { [weak self] url in
                     guard let self else { return }

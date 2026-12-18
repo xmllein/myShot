@@ -97,6 +97,8 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     }
 
     private var hoverBarHost: NSHostingView<PinHoverBarView>?
+    /// Receives the system color panel's changes after "Custom Color…" in the options row.
+    private let colorPanelTarget = ColorPanelTarget()
     private var annotations: [AnnotationItem] = []
     private var undoSnapshots: [[AnnotationItem]] = []
     private var redoSnapshots: [[AnnotationItem]] = []
@@ -155,6 +157,9 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let host = NSHostingView(rootView: barView)
         addSubview(host)
         self.hoverBarHost = host
+        colorPanelTarget.onChange = { [weak state] color in
+            state?.selectedColor = color
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -166,6 +171,9 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     func toggleAnnotateMode() {
         commitActiveTextField()
         state.isAnnotating.toggle()
+        if !state.isAnnotating {
+            dismissColorPanel()
+        }
         if state.isAnnotating && state.isClickThrough {
             state.isClickThrough = false
             window?.ignoresMouseEvents = false
@@ -182,9 +190,9 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         if state.isCompareMode {
             exitCompareMode()
         } else {
-            state.savedOpacityBeforeCompare = state.opacity
+            state.savedOpacityBeforeCompare = state.windowOpacity
             state.isCompareMode = true
-            state.opacity = 0.50
+            state.windowOpacity = 0.50
             window?.alphaValue = 0.50
             window?.makeKey()
             window?.makeFirstResponder(self)
@@ -200,7 +208,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         state.hoverImagePixel = nil
         window?.ignoresMouseEvents = false
         let restored = max(0.2, min(1.0, state.savedOpacityBeforeCompare))
-        state.opacity = restored
+        state.windowOpacity = restored
         window?.alphaValue = CGFloat(restored)
         onSyncAccessoryBar()
         needsDisplay = true
@@ -211,10 +219,23 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         if state.isClickThrough {
             commitActiveTextField()
             state.isAnnotating = false
+            dismissColorPanel()
         }
         window?.ignoresMouseEvents = state.isClickThrough
         onSyncAccessoryBar()
         needsDisplay = true
+    }
+
+    /// Opens the system color panel above the pin for a color outside the palette.
+    func showColorPanel() {
+        colorPanelTarget.present(
+            color: state.selectedColor,
+            level: NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        )
+    }
+
+    func dismissColorPanel() {
+        colorPanelTarget.dismiss()
     }
 
     func togglePixelGrid() {
@@ -339,28 +360,27 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         )
     }
 
+    /// The style chosen in the options row, as the capture toolbar builds it.
     private func currentStyle() -> FfiAnnotationStyle {
-        FfiAnnotationStyle(
-            color: state.selectedColor,
-            stroke_width: state.strokeWidth,
-            font_size: 18.0,
-            opacity: 1.0,
-            curved_arrow: false,
-            text_bold: true,
-            text_background: true
-        )
+        state.annotationStyle
+    }
+
+    private func currentMosaic(in rect: FfiRect) -> AnnotationItem {
+        .mosaic(rect: rect, block_size: state.mosaicBlockSize, mode: state.mosaicMode, opacity: state.mosaicOpacity)
     }
 
     // MARK: - Inline Text Annotation
 
     private func beginTextAnnotation(at logicalPt: CGPoint, viewPt: CGPoint) {
         commitActiveTextField()
-        let tfWidth = min(180, max(72, bounds.width - 8))
-        let tfHeight: CGFloat = 28
+        // Typed at the size and weight the text will be drawn with.
+        let fontSize = max(12, CGFloat(state.fontSize) * zoomRatio)
+        let tfWidth = min(max(180, fontSize * 8), max(72, bounds.width - 8))
+        let tfHeight = max(28, (fontSize * 1.3).rounded(.up) + 6)
         let tfX = max(4, min(viewPt.x, bounds.width - tfWidth - 4))
         let tfY = max(4, min(viewPt.y - 12, bounds.height - tfHeight - 4))
         let tf = NSTextField(frame: NSRect(x: tfX, y: tfY, width: tfWidth, height: tfHeight))
-        tf.font = NSFont.systemFont(ofSize: max(12, 18.0 * zoomRatio), weight: .bold)
+        tf.font = NSFont.systemFont(ofSize: fontSize, weight: state.textBold ? .bold : .medium)
         tf.textColor = state.selectedColor.nsColor
         tf.backgroundColor = NSColor(white: 0.08, alpha: 0.80)
         tf.drawsBackground = true
@@ -515,10 +535,17 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         }
 
         switch item {
-        case let .rect(r, style, _):
+        case let .rect(r, style, cornerRadius):
+            let rect = toViewRect(r)
             ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
             ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * z))
-            ctx.stroke(toViewRect(r))
+            if cornerRadius > 0.5 {
+                // As `ImageExportEngine` draws it: the corner held to half the shorter side.
+                ctx.addPath(clampedRoundedPath(rect, radius: CGFloat(cornerRadius) * z))
+                ctx.strokePath()
+            } else {
+                ctx.stroke(rect)
+            }
         case let .ellipse(r, style):
             ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
             ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * z))
@@ -582,7 +609,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
                 }
                 if let patch {
                     ctx.saveGState()
-                    ctx.setAlpha(CGFloat(opacity))
+                    ctx.setAlpha(CGFloat(max(0.05, min(1.0, opacity))))
                     ctx.translateBy(x: 0, y: vr.minY + vr.maxY)
                     ctx.scaleBy(x: 1, y: -1)
                     ctx.draw(patch, in: vr)
@@ -615,7 +642,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let r = ffiRectFrom(dragStartLogical, dragCurrentLogical)
         switch state.activeTool {
         case .rect:
-            drawAnnotation(ctx: ctx, item: .rect(rect: r, style: style, corner_radius: 0), zoom: z)
+            drawAnnotation(ctx: ctx, item: .rect(rect: r, style: style, corner_radius: state.rectCornerRadius), zoom: z)
         case .ellipse:
             drawAnnotation(ctx: ctx, item: .ellipse(rect: r, style: style), zoom: z)
         case .arrow:
@@ -627,7 +654,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         case .freehand:
             drawAnnotation(ctx: ctx, item: .freehand(points: draftFreehand, style: style), zoom: z)
         case .mosaic:
-            drawAnnotation(ctx: ctx, item: .mosaic(rect: r, block_size: 12, mode: .pixelate, opacity: 1.0), zoom: z)
+            drawAnnotation(ctx: ctx, item: currentMosaic(in: r), zoom: z)
         case .highlight:
             drawAnnotation(ctx: ctx, item: .highlight(rect: r, color: style.color), zoom: z)
         default:
@@ -736,7 +763,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         var newItem: AnnotationItem?
         switch state.activeTool {
         case .rect where w >= 2 && h >= 2:
-            newItem = .rect(rect: r, style: style, corner_radius: 0)
+            newItem = .rect(rect: r, style: style, corner_radius: state.rectCornerRadius)
         case .ellipse where w >= 2 && h >= 2:
             newItem = .ellipse(rect: r, style: style)
         case .arrow where hypot(w, h) >= 3:
@@ -748,7 +775,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         case .freehand where draftFreehand.count >= 2:
             newItem = .freehand(points: draftFreehand, style: style)
         case .mosaic where w >= 4 && h >= 4:
-            newItem = .mosaic(rect: r, block_size: 12, mode: .pixelate, opacity: 1.0)
+            newItem = currentMosaic(in: r)
         case .highlight where w >= 2 && h >= 2:
             newItem = .highlight(rect: r, color: style.color)
         default:
@@ -813,10 +840,11 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             return item
         }
 
+        // While annotating, A picks the arrow tool, so leaving is shown with no key (Esc does it).
         addItem(
             state.isAnnotating ? L10n.t("退出标注", "Exit Annotation Mode") : L10n.t("标注", "Annotate"),
             #selector(menuToggleAnnotate),
-            key: "a"
+            key: state.isAnnotating ? "" : "a"
         )
         addItem(
             state.isCompareMode ? L10n.t("退出对比", "Exit Compare") : L10n.t("对比：半透明叠加", "Compare: Translucent Overlay"),
@@ -932,13 +960,28 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         default: break
         }
 
-        if !mods.contains(.command) {
-            if chars == "a" { toggleAnnotateMode(); return true }
-            if chars == "c" { toggleCompareMode(); return true }
-            if chars == "g", state.isCompareMode { togglePixelGrid(); return true }
+        if mods.isDisjoint(with: [.command, .option, .control]),
+           let action = PinKeyAction.forKey(chars, isAnnotating: state.isAnnotating, isCompareMode: state.isCompareMode) {
+            switch action {
+            case let .selectTool(tool): selectTool(tool)
+            case .toggleAnnotate: toggleAnnotateMode()
+            case .toggleCompare: toggleCompareMode()
+            case .togglePixelGrid: togglePixelGrid()
+            }
+            return true
         }
 
         return false
+    }
+
+    /// Picks a tool from the keyboard, as the capture toolbar's V R E A P M H X N do.
+    private func selectTool(_ tool: AnnotationToolKind) {
+        guard state.activeTool != tool else { return }
+        state.activeTool = tool
+        if tool != .select, selectedIndex != nil {
+            selectedIndex = nil
+            needsDisplay = true
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -946,8 +989,8 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         guard abs(dy) > 0.2 else { return }
 
         if event.modifierFlags.contains(.command) {
-            let next = max(0.15, min(1.0, state.opacity + Double(dy) * 0.004))
-            state.opacity = next
+            let next = max(0.15, min(1.0, state.windowOpacity + Double(dy) * 0.004))
+            state.windowOpacity = next
             window?.alphaValue = CGFloat(next)
         } else {
             let factor = max(0.85, min(1.15, 1.0 + dy * 0.004))
@@ -1091,6 +1134,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     ///   - anchorRectTopLeft: the captured area on `targetDisplayID`, in that display's top-left
     ///     coordinates. The pin opens centered on it, right where the content was; without it
     ///     (clipboard, history) the pin opens in the middle of the screen.
+    ///   - annotationDefaults: the color and sizes annotating starts with (*Settings → Annotate*).
     ///   - onSave: saves the composited image the way captures are saved; nil asks where to save.
     ///   - onCopied: confirms a copy on screen.
     init(
@@ -1099,6 +1143,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         anchorRectTopLeft: CGRect? = nil,
         pixelsPerPoint: CGFloat? = nil,
         defaultOpacity: Float,
+        annotationDefaults: AnnotationDefaults? = nil,
         onSave: ((CGImage) -> Void)? = nil,
         onCopied: (() -> Void)? = nil,
         onRecognizeText: ((CGImage) -> Void)? = nil,
@@ -1156,12 +1201,18 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         accPanel.hasShadow = false
         self.accessoryPanel = accPanel
 
-        let state = PinControlState(opacity: Double(max(0.2, min(1.0, defaultOpacity))))
+        let state = PinControlState(
+            windowOpacity: Double(max(0.2, min(1.0, defaultOpacity))),
+            annotationDefaults: annotationDefaults
+        )
         state.isCompactWidth = logicalSize.width < 230
         self.state = state
 
         super.init()
         panel.delegate = self
+        state.onLayoutChange = { [weak self] in
+            self?.syncAccessoryBar()
+        }
 
         let pinID = self.id
         let cView = PinContentView(
@@ -1232,7 +1283,8 @@ final class PinWindowController: NSObject, NSWindowDelegate {
             onClearAnnotations: { [weak cView] in cView?.clearAnnotations() },
             onCopy: { [weak cView] in cView?.copyImage() },
             onSave: { [weak cView] in cView?.saveImage() },
-            onDoneAnnotating: { [weak cView] in cView?.toggleAnnotateMode() }
+            onDoneAnnotating: { [weak cView] in cView?.toggleAnnotateMode() },
+            onPickCustomColor: { [weak cView] in cView?.showColorPanel() }
         )
         accPanel.contentView = NSHostingView(rootView: accView)
 
@@ -1270,6 +1322,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        contentView.dismissColorPanel()
         accessoryPanel.orderOut(nil)
         panel.orderOut(nil)
     }

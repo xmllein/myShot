@@ -90,7 +90,7 @@ enum OverlayToastKind: Equatable {
     }
 }
 
-final class OverlayToolbarState: ObservableObject {
+final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
     var isSyncingSelection: Bool = false
 
     @Published var activeTool: AnnotationToolKind = .select {
@@ -335,11 +335,6 @@ final class OverlayToolbarState: ObservableObject {
         roundedRect = memory.roundedRect
     }
 
-    /// The selected color is one the user mixed, not one of the palette's.
-    var isCustomColor: Bool {
-        !FfiRgbaColor.annotationPalette.contains(selectedColor)
-    }
-
     var effectiveSubPanelTool: AnnotationToolKind {
         if activeTool != .select {
             return activeTool
@@ -404,12 +399,6 @@ struct OverlayToolbarView: View {
             (.counter, "1.circle", L10n.t("序号 (N)", "Step Number (N)"), "N")
         ]
     }
-
-    private let paletteRow1 = Array(FfiRgbaColor.annotationPalette.prefix(5))
-    private let paletteRow2 = Array(FfiRgbaColor.annotationPalette.dropFirst(5))
-    private let textSizePresets: [Float] = [14, 20, 28, 40]
-    /// Width of the labels in front of the sub-panel sliders, so the sliders line up.
-    private let sliderLabelWidth: CGFloat = 50
 
     /// The rows that open under the primary bar (or over it, when the bar sits above the
     /// selection), nearest the bar first.
@@ -833,256 +822,16 @@ struct OverlayToolbarView: View {
         .shadow(color: Color.black.opacity(0.38), radius: 14, y: 6)
     }
 
-    // MARK: - Secondary Contextual Sub-Panel (Size, Opacity, 2x4 Colors, Tool Options)
+    // MARK: - Secondary Contextual Sub-Panel (Size, Opacity, Colors, Tool Options)
 
+    /// The options for the tool in use, or for the selected annotation; pins show the same row.
     private var contextualSubPanel: some View {
-        let tool = state.effectiveSubPanelTool
-        return HStack(spacing: 12) {
-            // 1. Sliders (Size / Font Size + Opacity); a highlight has none
-            if tool != .highlight {
-                VStack(alignment: .leading, spacing: 6) {
-                    if tool == .text {
-                        // Font size slider (12 - 72pt)
-                        HStack(spacing: 6) {
-                            Text(L10n.t("字号", "Size"))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.75))
-                                .frame(width: sliderLabelWidth, alignment: .leading)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(state.fontSize) },
-                                    set: { state.fontSize = Float($0.rounded()) }
-                                ),
-                                in: Double(AnnotationStyleMemory.fontSizeRange.lowerBound)...Double(AnnotationStyleMemory.fontSizeRange.upperBound)
-                            )
-                            .controlSize(.mini)
-                            .frame(width: 96)
-                            Text("\(Int(state.fontSize.rounded()))")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .frame(width: 34, alignment: .trailing)
-                        }
-
-                        // Quick font size presets
-                        HStack(spacing: 4) {
-                            Text(L10n.t("预设", "Presets"))
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.6))
-                                .frame(width: sliderLabelWidth, alignment: .leading)
-                            ForEach(textSizePresets, id: \.self) { preset in
-                                let isCurrent = Int(state.fontSize.rounded()) == Int(preset)
-                                Button {
-                                    state.fontSize = preset
-                                } label: {
-                                    Text("\(Int(preset))")
-                                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(isCurrent ? Color.accentColor : Color.white.opacity(0.12))
-                                        .foregroundStyle(.white)
-                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                        .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    } else if tool == .mosaic {
-                        // Mosaic / Frosted Glass strength slider
-                        HStack(spacing: 6) {
-                            Text(L10n.t("大小", "Size"))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.75))
-                                .frame(width: sliderLabelWidth, alignment: .leading)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(state.mosaicBlockSize) },
-                                    set: { state.mosaicBlockSize = UInt32($0.rounded()) }
-                                ),
-                                in: Double(AnnotationStyleMemory.mosaicBlockSizeRange.lowerBound)...Double(AnnotationStyleMemory.mosaicBlockSizeRange.upperBound)
-                            )
-                            .controlSize(.mini)
-                            .frame(width: 96)
-                            Text("\(state.mosaicBlockSize)")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .frame(width: 34, alignment: .trailing)
-                        }
-
-                        // Mosaic / Frosted Glass opacity slider
-                        HStack(spacing: 6) {
-                            Text(L10n.t("不透明度", "Opacity"))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.75))
-                                .frame(width: sliderLabelWidth, alignment: .leading)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(state.mosaicOpacity) },
-                                    set: { state.mosaicOpacity = Float($0) }
-                                ),
-                                in: 0.2...1.0
-                            )
-                            .controlSize(.mini)
-                            .frame(width: 96)
-                            Text("\(Int((state.mosaicOpacity * 100).rounded()))%")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .frame(width: 34, alignment: .trailing)
-                        }
-                    } else {
-                        // A step number is a fixed-size disc, so it gets no size slider (and a
-                        // highlight, a fixed see-through fill, no sliders at all): a slider that
-                        // changes nothing reads as broken.
-                        if tool != .counter {
-                            // Stroke / arrow size slider
-                            HStack(spacing: 6) {
-                                Text(L10n.t("大小", "Size"))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.75))
-                                    .frame(width: sliderLabelWidth, alignment: .leading)
-                                Slider(
-                                    value: Binding(
-                                        get: { Double(state.strokeWidth) },
-                                        set: { state.strokeWidth = Float($0.rounded()) }
-                                    ),
-                                    in: Double(AnnotationStyleMemory.strokeWidthRange.lowerBound)...Double(AnnotationStyleMemory.strokeWidthRange.upperBound)
-                                )
-                                .controlSize(.mini)
-                                .frame(width: 96)
-                                Text("\(Int(state.strokeWidth.rounded()))")
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 34, alignment: .trailing)
-                            }
-                        }
-
-                        // Opacity slider
-                        HStack(spacing: 6) {
-                            Text(L10n.t("不透明度", "Opacity"))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.75))
-                                .frame(width: sliderLabelWidth, alignment: .leading)
-                            Slider(
-                                value: Binding(
-                                    get: { Double(state.opacity) },
-                                    set: { state.opacity = Float($0) }
-                                ),
-                                in: 0.2...1.0
-                            )
-                            .controlSize(.mini)
-                            .frame(width: 96)
-                            Text("\(Int((state.opacity * 100).rounded()))%")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .frame(width: 34, alignment: .trailing)
-                        }
-                    }
-                }
-            }
-
-            // 2. Compact 2x5 Color Palette (hidden for Mosaic). A highlight has no sliders in front
-            // of it, so no divider either.
-            if tool != .mosaic {
-                if tool != .highlight {
-                    barDivider
-                }
-
-                HStack(spacing: 4) {
-                    VStack(spacing: 2) {
-                        colorRow(paletteRow1)
-                        colorRow(paletteRow2)
-                    }
-                    CustomColorButton(
-                        color: state.isCustomColor ? state.selectedColor : nil,
-                        action: onPickCustomColor
-                    )
-                }
-            }
-
-            // 3. Tool-specific controls
-            if tool == .mosaic {
-                barDivider
-
-                VStack(alignment: .leading, spacing: 4) {
-                    SubPanelOptionButton(
-                        title: L10n.t("马赛克", "Mosaic"),
-                        isSelected: state.mosaicMode == .pixelate,
-                        isRadio: true
-                    ) {
-                        state.mosaicMode = .pixelate
-                    }
-
-                    SubPanelOptionButton(
-                        title: L10n.t("毛玻璃", "Frosted"),
-                        isSelected: state.mosaicMode == .frostedGlass,
-                        isRadio: true
-                    ) {
-                        state.mosaicMode = .frostedGlass
-                    }
-                }
-
-            } else if tool == .arrow {
-                barDivider
-
-                SubPanelOptionButton(
-                    title: L10n.t("曲线箭头", "Curved Arrow"),
-                    isSelected: state.curvedArrow,
-                    isRadio: false
-                ) {
-                    state.curvedArrow.toggle()
-                }
-            } else if tool == .rect {
-                barDivider
-
-                SubPanelOptionButton(
-                    title: L10n.t("圆角", "Rounded"),
-                    isSelected: state.roundedRect,
-                    isRadio: false
-                ) {
-                    state.roundedRect.toggle()
-                }
-            } else if tool == .text {
-                barDivider
-
-                VStack(alignment: .leading, spacing: 4) {
-                    SubPanelOptionButton(
-                        title: L10n.t("粗体", "Bold"),
-                        isSelected: state.textBold,
-                        isRadio: false
-                    ) {
-                        state.textBold.toggle()
-                    }
-
-                    SubPanelOptionButton(
-                        title: L10n.t("文字底色", "Background"),
-                        isSelected: state.textBackground,
-                        isRadio: false
-                    ) {
-                        state.textBackground.toggle()
-                    }
-                }
-            }
-
-            if state.selectedAnnotationTool != nil {
-                barDivider
-
-                ToolbarIconButton(
-                    symbol: "trash",
-                    isSelected: false,
-                    activeColor: Color.red,
-                    disabled: false,
-                    help: L10n.t("删除标注 (Delete)", "Delete Annotation (Delete)"),
-                    action: onDeleteSelected
-                )
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+        AnnotationOptionsPanel(
+            model: state,
+            tool: state.effectiveSubPanelTool,
+            onPickCustomColor: onPickCustomColor,
+            onDelete: state.selectedAnnotationTool != nil ? onDeleteSelected : nil
         )
-        .shadow(color: Color.black.opacity(0.34), radius: 12, y: 5)
     }
 
     // MARK: - Size Bar (exact size, ratios, common sizes)
@@ -1293,20 +1042,6 @@ struct OverlayToolbarView: View {
         .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
     }
 
-    private func colorRow(_ colors: [FfiRgbaColor]) -> some View {
-        HStack(spacing: 2) {
-            ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
-                ColorSwatchButton(
-                    color: color,
-                    name: color.paletteName ?? "",
-                    isSelected: state.selectedColor == color
-                ) {
-                    state.selectedColor = color
-                }
-            }
-        }
-    }
-
     private var barDivider: some View {
         Rectangle()
             .fill(Color.white.opacity(0.16))
@@ -1316,7 +1051,8 @@ struct OverlayToolbarView: View {
 
 // MARK: - High-Responsiveness Toolbar Controls (Large Hit Targets + Hover Feedback)
 
-private struct ToolbarIconButton: View {
+/// Shared with the annotation options row, which uses it for its delete button.
+struct ToolbarIconButton: View {
     let symbol: String
     let isSelected: Bool
     let activeColor: Color
@@ -1419,116 +1155,6 @@ private struct MoreActionButton: View {
         .onHover { isHovered = $0 }
         .help(key.isEmpty ? (help ?? title) : (help.map { "\($0) (\(key))" } ?? "\(title) (\(key))"))
         .accessibilityLabel(title)
-    }
-}
-
-private struct ColorSwatchButton: View {
-    let color: FfiRgbaColor
-    let name: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill(isHovered && !isSelected ? Color.white.opacity(0.14) : Color.clear)
-                    .frame(width: 22, height: 22)
-                Circle()
-                    .fill(Color(nsColor: color.nsColor))
-                    .frame(width: 14.5, height: 14.5)
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white, lineWidth: isSelected ? 2 : 0.7)
-                            .padding(isSelected ? -2.2 : 0)
-                    )
-            }
-            .frame(width: 22, height: 22)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(name)
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// Opens the system color panel. Shows the mixed color once one is in use, a color wheel before.
-private struct CustomColorButton: View {
-    let color: FfiRgbaColor?
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill(isHovered ? Color.white.opacity(0.14) : Color.clear)
-                    .frame(width: 26, height: 26)
-                if let color {
-                    Circle()
-                        .fill(Color(nsColor: color.nsColor))
-                        .frame(width: 16, height: 16)
-                        .overlay(Circle().stroke(Color.white, lineWidth: 2).padding(-2.2))
-                } else {
-                    Circle()
-                        .fill(AngularGradient(
-                            colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
-                            center: .center
-                        ))
-                        .frame(width: 16, height: 16)
-                        .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 0.7))
-                }
-            }
-            .frame(width: 26, height: 26)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .iconHelp(L10n.t("自定义颜色…", "Custom Color…"))
-        .accessibilityAddTraits(color != nil ? .isSelected : [])
-    }
-}
-
-private struct SubPanelOptionButton: View {
-    let title: String
-    let isSelected: Bool
-    let isRadio: Bool
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: iconName)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.white.opacity(0.65))
-                Text(title)
-                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.88))
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(isHovered ? Color.white.opacity(0.12) : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-    }
-
-    private var iconName: String {
-        if isRadio {
-            return isSelected ? "largecircle.fill.circle" : "circle"
-        }
-        return isSelected ? "checkmark.square.fill" : "square"
     }
 }
 
