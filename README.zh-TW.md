@@ -61,7 +61,7 @@ brew install --cask myshot
 | **自動化** | URL Scheme、捷徑、Raycast。 |
 
 <p align="center">
-  <img src="./assets/toolbar-guide-zh.png" alt="myShot 截圖工具列說明" width="100%" />
+  <img src="./assets/toolbar-guide-zh-TW.png" alt="myShot 截圖工具列說明" width="100%" />
 </p>
 
 ---
