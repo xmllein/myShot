@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Line tool (L)**: a straight line with no arrowhead. ⇧ snaps it to 45°, and its ends can be dragged after drawing, like an arrow's.
+- **Filled rectangles and ellipses**: *Filled* in their options fills the shape with the color at the set opacity, for blocking out an area or making a colored badge.
+- **Pixel ruler (U)** (#17): a line with end ticks and its length in the image's pixels, plus width × height when it is diagonal. It measures the same when re-edited from history, pinned, or exported.
+- **Spotlight (F)**: dims everything outside the drawn areas; several spotlights share one backdrop, and *Dim* sets how dark it is. A spotlight is picked by its edge, so what it shows can still be clicked.
+- **Magnifier (Z)**: a round lens that shows the area under it enlarged 1.5×, 2×, 3×, or 4×, with a border in the chosen color and width.
+- **Emoji stamps (K)**: click to place ✅ ❌ ⚠️ ❓ ❗️ ⭐️ 👍 👎 👉 🔥 💡 ❤️; *Size* or the scroll wheel sets how big.
+- **Text fonts and outline**: text can use the system, rounded, serif, or monospaced font, and *Outline* draws it with a contrasting edge so it reads over any background.
+- **Choose the toolbar's tools**: *Settings → Annotate → Toolbar* has a checkbox per tool. Unchecked tools move into a *More Tools* button at the end of the tools (which shows the tool in use when it is one of them); their keys still work. The ruler, spotlight, magnifier, and stamps start there.
+- **Toolbar appearance**: *Always Dark* (as before) or *Match System*, for the capture and pin toolbars.
+
+### Changed
+- **Each tool keeps its own color and width.** Changing the color of the rectangle no longer changes the arrow's; highlights start yellow and magnifiers start with a white border. With *Remember the last style* on, each tool's style is kept for the next capture. Pins remember per tool while they are open.
+
 ## [1.0.8] - 2026-12-18
 
 ### Added

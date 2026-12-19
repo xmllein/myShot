@@ -49,7 +49,7 @@ Requires **macOS 13** or later (macOS 14+ recommended).
 | Feature | What it does |
 | :--- | :--- |
 | **Capture** | Area or window capture across multiple Retina displays, with window snapping, `⇧ + Click` multi-window capture, last-area replay, window under cursor, and delayed capture. |
-| **Annotate** | Rectangle, ellipse, arrow, pen, mosaic, highlight, text (with CJK input), and step numbers. Everything stays editable. |
+| **Annotate** | Rectangle and ellipse (outlined or filled), arrow, line, pen, mosaic, highlight, text (with CJK input, four fonts, and an outline), step numbers, a pixel ruler, spotlight, magnifier, and emoji stamps. Each tool keeps its own color and width, and unused tools can be moved off the toolbar. Everything stays editable. |
 | **Auto-redact** | Press `I` to cover emails, phone numbers, tokens, passwords, ID and bank card numbers, detected on your Mac. |
 | **Frames** | Wrap captures in a MacBook, iMac, Studio Display, iPhone, iPad, or macOS window frame on a transparent or gradient backdrop. |
 | **Pin** | Keep any capture on top of all Spaces and full-screen apps. Zoom, adjust opacity, annotate, compare with a translucent overlay and grid, or click through. |
@@ -91,6 +91,8 @@ The defaults use `⌃ ⇧` because `⌥` and a letter types a character (å, ß,
 | Annotating | Select / delete an annotation | `V` / `Delete` |
 | Annotating | Rectangle / ellipse / arrow / pen | `R` / `E` / `A` / `P` |
 | Annotating | Mosaic / highlight / text / step number | `M` / `H` / `X` / `N` |
+| Annotating | Line / ruler | `L` / `U` |
+| Annotating | Spotlight / magnifier / emoji stamp | `F` / `Z` / `K` |
 | Annotating | Auto-redact | `I` |
 | Annotating | Change width, font size, or mosaic size | Scroll |
 | Annotating | Undo / redo | `⌘ Z` / `⌘ ⇧ Z` |

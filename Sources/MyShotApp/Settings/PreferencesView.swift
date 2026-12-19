@@ -612,7 +612,7 @@ struct PreferencesView: View {
                 Section {
                     shortcutRow(title: L10n.t("缩放", "Zoom", isEnglish: en), subtitle: "25% – 400%", key: L10n.t("滚轮 / 双指滑动", "Scroll", isEnglish: en))
                     shortcutRow(title: L10n.t("调节不透明度", "Adjust Opacity", isEnglish: en), subtitle: L10n.t("也可拖动贴图顶部的滑条", "Or drag the slider at the top of the pin", isEnglish: en), key: L10n.t("⌘ + 滚轮", "⌘ + Scroll", isEnglish: en))
-                    shortcutRow(title: L10n.t("标注", "Annotate", isEnglish: en), subtitle: L10n.t("标注时用框选后的工具键（V R E A P M H X N）换工具，Esc 结束；⌘Z / ⌘⇧Z 撤销、重做", "While annotating, the tool keys from capturing (V R E A P M H X N) switch tools and Esc ends; ⌘Z / ⌘⇧Z undo and redo", isEnglish: en), key: "A")
+                    shortcutRow(title: L10n.t("标注", "Annotate", isEnglish: en), subtitle: L10n.t("标注时用框选后的工具键（V R E A L P M H X N U F Z K）换工具，Esc 结束；⌘Z / ⌘⇧Z 撤销、重做", "While annotating, the tool keys from capturing (V R E A L P M H X N U F Z K) switch tools and Esc ends; ⌘Z / ⌘⇧Z undo and redo", isEnglish: en), key: "A")
                     shortcutRow(title: L10n.t("对比：半透明叠加 / 网格", "Compare: Overlay / Grid", isEnglish: en), subtitle: L10n.t("对照设计稿检查像素", "Check pixels against a design", isEnglish: en), key: "C / G")
                     shortcutRow(title: L10n.t("移动 1 px / 10 px", "Move 1 px / 10 px", isEnglish: en), key: L10n.t("方向键 / ⇧ + 方向键", "Arrows / ⇧ + Arrows", isEnglish: en))
                     shortcutRow(title: L10n.t("把图片拖到其他应用", "Drag the image into another app", isEnglish: en), key: L10n.t("⌥ + 拖动", "⌥ + Drag", isEnglish: en))
@@ -1686,8 +1686,8 @@ struct PreferencesView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("记住上次使用的样式", "Remember the last style", isEnglish: en))
                         Text(L10n.t(
-                            "下次截图沿用上次的颜色和大小，重启后也保留；修改上面的默认样式后，从新的默认样式开始。",
-                            "The next capture starts with the color and sizes you used last, also after a relaunch. Changing a default above starts from the new defaults.",
+                            "下次截图沿用上次的颜色和大小，每个工具各记各的，重启后也保留；修改上面的默认样式后，从新的默认样式开始。",
+                            "The next capture starts with the colors and sizes you used last, each tool its own, also after a relaunch. Changing a default above starts from the new defaults.",
                             isEnglish: en
                         ))
                         .font(.caption)
@@ -1696,10 +1696,66 @@ struct PreferencesView: View {
                     }
                 }
                 .settingAnchor(.rememberStyle, highlighted: highlightedAnchors)
+            } footer: {
+                Text(L10n.t(
+                    "每个工具记住自己的颜色和线宽；高亮从黄色开始，放大镜从白色边框开始。",
+                    "Each tool keeps its own color and width. Highlights start yellow and magnifiers start with a white border.",
+                    isEnglish: en
+                ))
+            }
+
+            Section {
+                annotationToolToggles
+                    .settingAnchor(.annotationTools, highlighted: highlightedAnchors)
+
+                Picker(L10n.t("工具栏外观", "Toolbar appearance", isEnglish: en), selection: $store.config.floating_bar_appearance) {
+                    ForEach(FloatingBarAppearance.allCases) { appearance in
+                        Text(appearance.displayName(isEnglish: en)).tag(appearance)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .settingAnchor(.barAppearance, highlighted: highlightedAnchors)
+            } header: {
+                Text(L10n.t("工具栏", "Toolbar", isEnglish: en))
+            } footer: {
+                Text(L10n.t(
+                    "未勾选的工具收进工具栏的“更多工具”按钮里，按键照样可用。外观作用于截图和贴图的工具栏，下次截图起生效。",
+                    "Unchecked tools move into the toolbar's More Tools button; their keys still work. The appearance applies to the capture and pin toolbars from the next capture.",
+                    isEnglish: en
+                ))
             }
 
         }
         .formStyle(.grouped)
+    }
+
+    /// One checkbox per annotation tool, in toolbar order: checked tools are on the toolbar.
+    private var annotationToolToggles: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.t("工具栏上的工具", "Tools on the toolbar", isEnglish: en))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), alignment: .leading)], alignment: .leading, spacing: 6) {
+                ForEach(AnnotationToolKind.customizable) { tool in
+                    Toggle(isOn: Binding(
+                        get: { !store.config.hiddenAnnotationTools.contains(tool) },
+                        set: { shown in
+                            var hidden = store.config.hiddenAnnotationTools
+                            if shown { hidden.remove(tool) } else { hidden.insert(tool) }
+                            store.config.hiddenAnnotationTools = hidden
+                        }
+                    )) {
+                        HStack(spacing: 5) {
+                            Image(systemName: tool.symbolName)
+                                .frame(width: 16)
+                            Text(tool.displayName(isEnglish: en))
+                            Text(tool.shortcutKey)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                }
+            }
+        }
     }
 
     /// The default annotation color: the toolbar's palette, plus any other color.

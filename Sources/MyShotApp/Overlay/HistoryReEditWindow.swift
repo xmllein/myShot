@@ -148,6 +148,8 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
             self?.onClose()
         }
 
+        // A ruler measures the saved image's own pixels, not the editing canvas's.
+        canvas.rulerPixelsPerPoint = sf / max(0.0001, fitScale)
         win.contentView = canvas
         win.makeKeyAndOrderFront(nil)
         win.makeFirstResponder(canvas)
@@ -193,6 +195,22 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
             )
         case let .counter(p, n, style):
             return .counter(position: FfiPoint(x: p.x * f, y: p.y * f), number: n, style: style)
+        case let .line(s, e, style):
+            return .line(
+                start: FfiPoint(x: s.x * f, y: s.y * f),
+                end: FfiPoint(x: e.x * f, y: e.y * f),
+                style: style
+            )
+        case let .ruler(s, e, style, pxPerPt):
+            // Longer coordinates over the same pixels: each unit now covers fewer of them.
+            return .ruler(
+                start: FfiPoint(x: s.x * f, y: s.y * f),
+                end: FfiPoint(x: e.x * f, y: e.y * f),
+                style: style,
+                px_per_pt: pxPerPt / f
+            )
+        case let .stamp(p, symbol, size):
+            return .stamp(position: FfiPoint(x: p.x * f, y: p.y * f), symbol: symbol, size: size)
         default:
             let src = item.boundingBox
             let dst = CGRect(

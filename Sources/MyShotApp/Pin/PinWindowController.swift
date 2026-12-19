@@ -380,7 +380,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let tfX = max(4, min(viewPt.x, bounds.width - tfWidth - 4))
         let tfY = max(4, min(viewPt.y - 12, bounds.height - tfHeight - 4))
         let tf = NSTextField(frame: NSRect(x: tfX, y: tfY, width: tfWidth, height: tfHeight))
-        tf.font = NSFont.systemFont(ofSize: fontSize, weight: state.textBold ? .bold : .medium)
+        tf.font = ImageExportEngine.annotationFont(size: fontSize, style: currentStyle())
         tf.textColor = state.selectedColor.nsColor
         tf.backgroundColor = NSColor(white: 0.08, alpha: 0.80)
         tf.drawsBackground = true
@@ -445,6 +445,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         let z = zoomRatio
         if !annotations.isEmpty || isDrawing {
             ctx.saveGState()
+            drawSpotlights(ctx: ctx, zoom: z)
             for item in annotations {
                 drawAnnotation(ctx: ctx, item: item, zoom: z)
             }
@@ -536,20 +537,53 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
         switch item {
         case let .rect(r, style, cornerRadius):
-            let rect = toViewRect(r)
-            ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
-            ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * z))
-            if cornerRadius > 0.5 {
-                // As `ImageExportEngine` draws it: the corner held to half the shorter side.
-                ctx.addPath(clampedRoundedPath(rect, radius: CGFloat(cornerRadius) * z))
-                ctx.strokePath()
-            } else {
-                ctx.stroke(rect)
-            }
+            // As `ImageExportEngine` draws it: the corner held to half the shorter side.
+            ImageExportEngine.drawShape(
+                ctx: ctx,
+                path: ImageExportEngine.roundedRectPath(toViewRect(r), cornerRadius: CGFloat(cornerRadius) * z),
+                style: style,
+                lineWidth: max(1.0, CGFloat(style.stroke_width) * z)
+            )
         case let .ellipse(r, style):
-            ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
-            ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * z))
-            ctx.strokeEllipse(in: toViewRect(r))
+            ImageExportEngine.drawShape(
+                ctx: ctx,
+                path: CGPath(ellipseIn: toViewRect(r), transform: nil),
+                style: style,
+                lineWidth: max(1.0, CGFloat(style.stroke_width) * z)
+            )
+        case let .line(start, end, style):
+            ImageExportEngine.drawStraightLine(
+                ctx: ctx,
+                start: toViewPt(start),
+                end: toViewPt(end),
+                strokeWidth: max(1.0, CGFloat(style.stroke_width) * z),
+                color: style.color.nsColor(opacity: style.opacity)
+            )
+        case let .ruler(start, end, style, pxPerPt):
+            ImageExportEngine.drawRuler(
+                ctx: ctx,
+                start: toViewPt(start),
+                end: toViewPt(end),
+                strokeWidth: max(1.0, CGFloat(style.stroke_width) * z),
+                color: style.color.nsColor(opacity: style.opacity),
+                label: ImageExportEngine.rulerLabel(start: start, end: end, pxPerPt: pxPerPt),
+                scale: max(0.5, z)
+            )
+        case .spotlight:
+            break  // Drawn once for all spotlights, under the other annotations.
+        case let .magnifier(r, zoom, style):
+            let lens = toViewRect(r)
+            ImageExportEngine.drawMagnifier(
+                ctx: ctx,
+                lens: lens,
+                source: cgImage,
+                sourceRectPx: viewRectToImagePixels(lens),
+                zoom: CGFloat(zoom),
+                borderColor: style.color.nsColor(opacity: style.opacity),
+                borderWidth: max(1.0, CGFloat(style.stroke_width) * z)
+            )
+        case let .stamp(pos, symbol, size):
+            ImageExportEngine.drawStamp(ctx: ctx, center: toViewPt(pos), symbol: symbol, size: CGFloat(size) * z)
         case let .arrow(start, end, style):
             ImageExportEngine.drawTaperedArrow(
                 ctx: ctx,
@@ -572,14 +606,8 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             ctx.strokePath()
         case let .mosaic(r, blockSize, mode, opacity):
             let vr = toViewRect(r)
-            let imgScaleX = CGFloat(cgImage.width) / max(1, bounds.width)
-            let imgScaleY = CGFloat(cgImage.height) / max(1, bounds.height)
-            let cropPx = CGRect(
-                x: vr.minX * imgScaleX,
-                y: vr.minY * imgScaleY,
-                width: vr.width * imgScaleX,
-                height: vr.height * imgScaleY
-            ).intersection(CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
+            let cropPx = viewRectToImagePixels(vr)
+                .intersection(CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
             if !cropPx.isNull, cropPx.width >= 2, cropPx.height >= 2 {
                 let cacheKey = PinMosaicCacheKey(
                     x: Int(cropPx.origin.x.rounded()),
@@ -637,6 +665,51 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         }
     }
 
+    /// The pin's pixels under `viewRect`, a rectangle in this view's coordinates.
+    private func viewRectToImagePixels(_ viewRect: CGRect) -> CGRect {
+        let sx = CGFloat(cgImage.width) / max(1, bounds.width)
+        let sy = CGFloat(cgImage.height) / max(1, bounds.height)
+        return CGRect(x: viewRect.minX * sx, y: viewRect.minY * sy, width: viewRect.width * sx, height: viewRect.height * sy)
+    }
+
+    /// Dims the pin around every spotlight, the one being drawn included.
+    private func drawSpotlights(ctx: CGContext, zoom z: CGFloat) {
+        var items = annotations
+        if isDrawing, state.activeTool == .spotlight {
+            items.append(.spotlight(rect: draftRect, dim: state.spotlightDim))
+        }
+        guard let layer = AnnotationItem.spotlightLayer(in: items) else { return }
+        ImageExportEngine.drawSpotlightDim(
+            ctx: ctx,
+            area: bounds,
+            clearRects: layer.rects.map { r in
+                CGRect(
+                    x: CGFloat(min(r.min.x, r.max.x)) * z,
+                    y: CGFloat(min(r.min.y, r.max.y)) * z,
+                    width: CGFloat(abs(r.max.x - r.min.x)) * z,
+                    height: CGFloat(abs(r.max.y - r.min.y)) * z
+                )
+            },
+            dim: layer.dim,
+            cornerRadius: ImageExportEngine.spotlightCornerRadius * z
+        )
+    }
+
+    /// The box being dragged out, square for a magnifier (which is always round).
+    private var draftRect: FfiRect {
+        guard state.activeTool == .magnifier else { return ffiRectFrom(dragStartLogical, dragCurrentLogical) }
+        let dx = dragCurrentLogical.x - dragStartLogical.x
+        let dy = dragCurrentLogical.y - dragStartLogical.y
+        let side = max(abs(dx), abs(dy))
+        let end = CGPoint(x: dragStartLogical.x + (dx < 0 ? -side : side), y: dragStartLogical.y + (dy < 0 ? -side : side))
+        return ffiRectFrom(dragStartLogical, end)
+    }
+
+    /// Pixels of the pin's image per unit of its annotation coordinates, for rulers.
+    private var rulerScale: Float {
+        Float(1 / max(0.0001, baseScale))
+    }
+
     private func drawDraftAnnotation(ctx: CGContext, zoom z: CGFloat) {
         let style = currentStyle()
         let r = ffiRectFrom(dragStartLogical, dragCurrentLogical)
@@ -657,9 +730,23 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             drawAnnotation(ctx: ctx, item: currentMosaic(in: r), zoom: z)
         case .highlight:
             drawAnnotation(ctx: ctx, item: .highlight(rect: r, color: style.color), zoom: z)
+        case .line:
+            drawAnnotation(ctx: ctx, item: .line(start: draftStart, end: draftEnd, style: style), zoom: z)
+        case .ruler:
+            drawAnnotation(ctx: ctx, item: .ruler(start: draftStart, end: draftEnd, style: style, px_per_pt: rulerScale), zoom: z)
+        case .magnifier:
+            drawAnnotation(ctx: ctx, item: .magnifier(rect: draftRect, zoom: state.magnifierZoom, style: style), zoom: z)
         default:
             break
         }
+    }
+
+    private var draftStart: FfiPoint {
+        FfiPoint(x: Float(dragStartLogical.x), y: Float(dragStartLogical.y))
+    }
+
+    private var draftEnd: FfiPoint {
+        FfiPoint(x: Float(dragCurrentLogical.x), y: Float(dragCurrentLogical.y))
     }
 
     // MARK: - Mouse & Keyboard Events
@@ -689,6 +776,17 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             }
             if state.activeTool == .counter {
                 placeCounter(at: logical)
+                return
+            }
+            if state.activeTool == .stamp {
+                pushUndoSnapshot()
+                annotations.append(.stamp(
+                    position: FfiPoint(x: Float(logical.x), y: Float(logical.y)),
+                    symbol: state.stampSymbol,
+                    size: state.stampSize
+                ))
+                syncUndoState()
+                needsDisplay = true
                 return
             }
             isDrawing = true
@@ -778,6 +876,14 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             newItem = currentMosaic(in: r)
         case .highlight where w >= 2 && h >= 2:
             newItem = .highlight(rect: r, color: style.color)
+        case .line where hypot(w, h) >= 3:
+            newItem = .line(start: draftStart, end: draftEnd, style: style)
+        case .ruler where hypot(w, h) >= 3:
+            newItem = .ruler(start: draftStart, end: draftEnd, style: style, px_per_pt: rulerScale)
+        case .spotlight where w >= 8 && h >= 8:
+            newItem = .spotlight(rect: r, dim: state.spotlightDim)
+        case .magnifier where w >= 12 || h >= 12:
+            newItem = .magnifier(rect: draftRect, zoom: state.magnifierZoom, style: style)
         default:
             break
         }
@@ -974,7 +1080,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         return false
     }
 
-    /// Picks a tool from the keyboard, as the capture toolbar's V R E A P M H X N do.
+    /// Picks a tool from the keyboard, as the capture toolbar's tool keys do.
     private func selectTool(_ tool: AnnotationToolKind) {
         guard state.activeTool != tool else { return }
         state.activeTool = tool
@@ -1135,6 +1241,8 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     ///     coordinates. The pin opens centered on it, right where the content was; without it
     ///     (clipboard, history) the pin opens in the middle of the screen.
     ///   - annotationDefaults: the color and sizes annotating starts with (*Settings → Annotate*).
+    ///   - hiddenTools: the tools left off the annotation bar (*Settings → Annotate → Toolbar*).
+    ///   - barAppearance: dark, or the system's light or dark, for the annotation bar.
     ///   - onSave: saves the composited image the way captures are saved; nil asks where to save.
     ///   - onCopied: confirms a copy on screen.
     init(
@@ -1144,6 +1252,8 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         pixelsPerPoint: CGFloat? = nil,
         defaultOpacity: Float,
         annotationDefaults: AnnotationDefaults? = nil,
+        hiddenTools: Set<AnnotationToolKind> = [],
+        barAppearance: FloatingBarAppearance = .dark,
         onSave: ((CGImage) -> Void)? = nil,
         onCopied: (() -> Void)? = nil,
         onRecognizeText: ((CGImage) -> Void)? = nil,
@@ -1206,6 +1316,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
             annotationDefaults: annotationDefaults
         )
         state.isCompactWidth = logicalSize.width < 230
+        state.hiddenTools = hiddenTools
         self.state = state
 
         super.init()
@@ -1286,7 +1397,9 @@ final class PinWindowController: NSObject, NSWindowDelegate {
             onDoneAnnotating: { [weak cView] in cView?.toggleAnnotateMode() },
             onPickCustomColor: { [weak cView] in cView?.showColorPanel() }
         )
-        accPanel.contentView = NSHostingView(rootView: accView)
+        let accHost = NSHostingView(rootView: accView)
+        accHost.appearance = barAppearance.nsAppearance
+        accPanel.contentView = accHost
 
         panel.orderFrontRegardless()
     }
