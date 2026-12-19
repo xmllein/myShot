@@ -23,7 +23,6 @@ enum CaptureOverlayResult {
     case ocr(CGImage)
     case startScrollCapture(CGRect, CGDirectDisplayID, CGFloat)
     case startRecord(CGRect, CGDirectDisplayID, CGFloat)
-    case copyColor(String)
     case copyBarcode(String)
     case openBarcodeURL(URL)
 }
@@ -354,6 +353,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var barcodeTask: Task<Void, Never>?
     private var smartRedactTask: Task<Void, Never>?
     private var toastDismissWorkItem: DispatchWorkItem?
+    /// A short note drawn by the pointer: a color just copied, or a size just changed with the
+    /// scroll wheel, where the eye already is. Clears itself (`pointerBadgeWorkItem`).
+    private var pointerBadge: String?
+    private var pointerBadgeWorkItem: DispatchWorkItem?
 
     // Raw pixel buffer for instant magnifier sampling
     private let sampleBitmap: NSBitmapImageRep
@@ -432,6 +435,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         barcodeTask?.cancel()
         smartRedactTask?.cancel()
         toastDismissWorkItem?.cancel()
+        pointerBadgeWorkItem?.cancel()
         windowMaskTasks.values.forEach { $0.cancel() }
     }
 
@@ -1519,16 +1523,23 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 }
             }
         } else if let pos = pointerPos {
-            // Color picker before selection (iShot H / Shift+H / R / C)
+            // Color picker before selection (H / ⇧H / R / C). The capture stays open: R and H are
+            // also tool keys, and one pressed a moment before dragging a selection used to end the
+            // capture. Esc leaves, as always; another color can be copied meanwhile.
+            let (_, _, rgb) = samplePixel(at: pos)
+            let color: String?
             if chars == "c" || (chars == "h" && !mods.contains(.shift)) {
-                let (_, _, rgb) = samplePixel(at: pos)
-                onFinish(.copyColor(String(format: "#%02X%02X%02X", rgb.0, rgb.1, rgb.2)))
+                color = String(format: "#%02X%02X%02X", rgb.0, rgb.1, rgb.2)
             } else if chars == "h" && mods.contains(.shift) {
-                let (_, _, rgb) = samplePixel(at: pos)
-                onFinish(.copyColor(String(format: "%02X%02X%02X", rgb.0, rgb.1, rgb.2)))
+                color = String(format: "%02X%02X%02X", rgb.0, rgb.1, rgb.2)
             } else if chars == "r" {
-                let (_, _, rgb) = samplePixel(at: pos)
-                onFinish(.copyColor("rgb(\(rgb.0), \(rgb.1), \(rgb.2))"))
+                color = "rgb(\(rgb.0), \(rgb.1), \(rgb.2))"
+            } else {
+                color = nil
+            }
+            if let color {
+                ClipboardService.copyText(color)
+                showPointerBadge(L10n.t("已复制 \(color) · Esc 退出", "Copied \(color) · Esc to quit"), duration: 2.2)
             }
         }
     }
@@ -1614,26 +1625,37 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             guard abs(dy) > 0.3 else { return }
             steps = dy > 0 ? 1 : -1
         }
-        switch toolbarState.effectiveSubPanelTool {
+        // The note about the change is drawn by the pointer, wherever the scroll happened.
+        pointerPos = convert(event.locationInWindow, from: nil)
+        let tool = toolbarState.effectiveSubPanelTool
+        switch tool {
         case .text:
             let range = AnnotationStyleMemory.fontSizeRange
             toolbarState.fontSize = min(range.upperBound, max(range.lowerBound, toolbarState.fontSize + Float(steps * 2)))
+            showPointerBadge(L10n.t("字号 \(Int(toolbarState.fontSize.rounded()))", "Size \(Int(toolbarState.fontSize.rounded()))"))
         case .mosaic:
             let range = AnnotationStyleMemory.mosaicBlockSizeRange
             let next = Int(toolbarState.mosaicBlockSize) + steps * 2
             toolbarState.mosaicBlockSize = UInt32(min(Int(range.upperBound), max(Int(range.lowerBound), next)))
+            showPointerBadge(L10n.t("打码大小 \(toolbarState.mosaicBlockSize)", "Redaction size \(toolbarState.mosaicBlockSize)"))
         case .stamp:
             let range = AnnotationStyleMemory.stampSizeRange
             toolbarState.stampSize = min(range.upperBound, max(range.lowerBound, toolbarState.stampSize.rounded() + Float(steps * 4)))
+            showPointerBadge(L10n.t("大小 \(Int(toolbarState.stampSize.rounded()))", "Size \(Int(toolbarState.stampSize.rounded()))"))
         case .spotlight:
             let range = AnnotationStyleMemory.spotlightDimRange
             let next = ((toolbarState.spotlightDim + Float(steps) * 0.05) * 20).rounded() / 20
             toolbarState.spotlightDim = min(range.upperBound, max(range.lowerBound, next))
-        case .select, .highlight, .counter:
+            showPointerBadge(L10n.t("变暗 \(Int((toolbarState.spotlightDim * 100).rounded()))%", "Dim \(Int((toolbarState.spotlightDim * 100).rounded()))%"))
+        case .select:
             break
+        case .highlight, .counter:
+            // Fixed sizes: say so, instead of a scroll that seems to do nothing.
+            showPointerBadge(L10n.t("\(tool.displayName)的大小是固定的", "\(tool.displayName) has a fixed size"))
         default:
             let range = AnnotationStyleMemory.strokeWidthRange
             toolbarState.strokeWidth = min(range.upperBound, max(range.lowerBound, toolbarState.strokeWidth.rounded() + Float(steps)))
+            showPointerBadge(L10n.t("线宽 \(Int(toolbarState.strokeWidth.rounded()))", "Width \(Int(toolbarState.strokeWidth.rounded()))"))
         }
     }
 
@@ -2240,6 +2262,19 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// Shows `text` by the pointer for a moment; a newer note replaces it at once.
+    private func showPointerBadge(_ text: String, duration: TimeInterval = 1.0) {
+        pointerBadge = text
+        pointerBadgeWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.pointerBadge = nil
+            self?.needsDisplay = true
+        }
+        pointerBadgeWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        needsDisplay = true
+    }
+
     private func showOverlayToast(_ message: String, kind: OverlayToastKind = .info) {
         toastDismissWorkItem?.cancel()
         toolbarState.statusToastKind = kind
@@ -2404,9 +2439,38 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
         }
 
+        if let badge = pointerBadge, let pos = pointerPos {
+            drawPointerBadge(badge, near: pos)
+        }
+
         if showsShortcutSheet {
             drawShortcutSheet()
         }
+    }
+
+    /// A pill above and to the left of the pointer, clear of the loupe (below and to the right),
+    /// kept on the screen.
+    private func drawPointerBadge(_ text: String, near pos: CGPoint) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ]
+        let size = (text as NSString).size(withAttributes: attrs)
+        let width = size.width + 20
+        let height = size.height + 10
+        let gap: CGFloat = 14
+        var x = pos.x - gap - width
+        if x < 4 { x = min(bounds.width - width - 4, pos.x + gap) }
+        var y = pos.y - gap - height
+        if y < 4 { y = min(bounds.height - height - 4, pos.y + gap) }
+        let pill = CGRect(x: x, y: y, width: width, height: height)
+        let path = NSBezierPath(roundedRect: pill, xRadius: height * 0.5, yRadius: height * 0.5)
+        NSColor(white: 0.08, alpha: 0.86).setFill()
+        path.fill()
+        NSColor.white.withAlphaComponent(0.18).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        (text as NSString).draw(at: CGPoint(x: pill.minX + 10, y: pill.minY + 5), withAttributes: attrs)
     }
 
     /// The list of keys, centered over the overlay (`?` toggles it, Esc or a click closes it).

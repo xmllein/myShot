@@ -72,6 +72,8 @@ final class PinControlState: ObservableObject, AnnotationOptionsModel {
     /// Each tool's own color and width, as in the capture toolbar. A pin starts from the Settings
     /// defaults (`baseColor`, `baseStrokeWidth`).
     private var toolStyles = ToolStyleMemory()
+    /// Each tool's default from Settings, used until the tool is given a color or width here.
+    private var toolDefaults = ToolStyleMemory.builtInDefaults
     private var baseColor: FfiRgbaColor = .red
     private var baseStrokeWidth: Float = 4.0
     private var isApplyingToolStyle = false
@@ -82,10 +84,10 @@ final class PinControlState: ObservableObject, AnnotationOptionsModel {
         defer { isApplyingToolStyle = false }
         let layout = AnnotationOptionsLayout(tool: tool)
         if layout.showsPalette {
-            selectedColor = toolStyles.color(for: tool) ?? baseColor
+            selectedColor = toolStyles.color(for: tool, defaults: toolDefaults) ?? baseColor
         }
         if layout.showsStrokeWidth {
-            strokeWidth = toolStyles.strokeWidth(for: tool) ?? baseStrokeWidth
+            strokeWidth = toolStyles.strokeWidth(for: tool, defaults: toolDefaults) ?? baseStrokeWidth
         }
     }
 
@@ -110,6 +112,7 @@ final class PinControlState: ObservableObject, AnnotationOptionsModel {
             fontSize = defaults.fontSize
             mosaicMode = defaults.mosaicMode
             mosaicBlockSize = defaults.mosaicBlockSize
+            toolDefaults = defaults.toolDefaults
         }
         baseColor = selectedColor
         baseStrokeWidth = strokeWidth

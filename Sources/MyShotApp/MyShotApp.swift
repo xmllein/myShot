@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct MyShotMain {
@@ -229,6 +230,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        // An image opened with myShot from Finder (Open With, or dropped on its icon) opens in the
+        // editor; with several, the first one does.
+        if let imageURL = urls.first(where: ImageFileLoader.isImageFile) {
+            presentWhenIdle(retryAfter: 1) { [weak self] in
+                self?.openImageFile(imageURL)
+            }
+        }
         for url in urls {
             if let action = AutomationRouter.parse(url: url) {
                 AutomationBridge.shared.dispatch(action)
@@ -396,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         recordMenuItem = add("开始录屏", "Start Recording", #selector(menuRecordScreen), hotkey: hotkeys.capture_record)
         add("从剪贴板贴图", "Pin from Clipboard", #selector(menuPinFromClipboard), hotkey: hotkeys.pin_from_clipboard)
         add("给剪贴板图片加壳", "Frame Clipboard Image", #selector(menuBeautifyClipboard), hotkey: hotkeys.frame_clipboard)
+        add("打开图片…", "Open Image…", #selector(menuOpenImage))
         closePinsMenuItem = add("关闭全部贴图", "Close All Pins", #selector(closeAllPins))
         reopenPinMenuItem = add("重新打开关闭的贴图", "Reopen Closed Pin", #selector(reopenLastClosedPin))
 
@@ -992,7 +1001,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         controller.show()
     }
 
-    private func openEditor(rawImage: CGImage, annotations: [AnnotationItem], scaleFactor: CGFloat) {
+    /// - Parameter title: the window's title; the file's name for an image opened from a file.
+    private func openEditor(rawImage: CGImage, annotations: [AnnotationItem], scaleFactor: CGFloat, title: String? = nil) {
         activeReEditWindow?.close()
         historyWindow?.orderOut(nil)
         preferencesWindow?.orderOut(nil)
@@ -1001,6 +1011,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             annotations: annotations,
             scaleFactor: scaleFactor,
             config: configStore.config,
+            title: title,
             onFinish: { [weak self] result in
                 self?.handleOverlayResult(result)
             },
@@ -1055,6 +1066,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func menuPinFromClipboard() {
         pinFromClipboard()
+    }
+
+    /// Chooses an image file and opens it in the editor, to annotate it and then copy, save, or
+    /// pin it (T), as with a capture.
+    @objc private func menuOpenImage() {
+        // Waits for a capture to end: the panel would open under its overlay, out of reach.
+        presentWhenIdle(retryAfter: 1) { [weak self] in
+            guard let self else { return }
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = true
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.allowedContentTypes = [.image]
+            panel.prompt = L10n.t("打开", "Open")
+            panel.message = L10n.t("选一张图片来标注、复制、保存或贴图", "Choose an image to annotate, copy, save, or pin")
+            NSApp.activate(ignoringOtherApps: true)
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            self.openImageFile(url)
+        }
+    }
+
+    private func openImageFile(_ url: URL) {
+        guard let loaded = ImageFileLoader.load(url) else {
+            showFeedback(L10n.t("无法打开 \(url.lastPathComponent)：不是可读的图片", "Couldn’t open \(url.lastPathComponent): not a readable image"), isError: true)
+            return
+        }
+        openEditor(rawImage: loaded.image, annotations: [], scaleFactor: loaded.pixelsPerPoint, title: url.lastPathComponent)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func menuDelayedCapture() {
@@ -1372,9 +1411,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 return
             }
             startRecordSession(selectionTopLeft: sel, displayID: displayID, scaleFactor: scaleFactor)
-        case let .copyColor(colorStr):
-            ClipboardService.copyText(colorStr)
-            showFeedback(L10n.t("已复制色值 \(colorStr)", "Copied color \(colorStr)"))
         case let .copyBarcode(payload):
             ClipboardService.copyText(payload)
             showFeedback(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode content"))

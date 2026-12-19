@@ -232,6 +232,8 @@ struct PreferencesView: View {
     @State private var scrollRequest: SettingScrollRequest?
     /// Whether the Beautify page shows its sample above the settings; remembered.
     @AppStorage("preferencesShowsBeautifyPreview") private var showsBeautifyPreview = true
+    /// The tool whose own default color and width the Annotate page shows.
+    @State private var styleDefaultsTool: AnnotationToolKind = .rect
 
     private var en: Bool { store.isEnglish }
     /// False outside an app bundle (for example `swift run`), where myShot cannot reopen itself.
@@ -1682,12 +1684,35 @@ struct PreferencesView: View {
             }
 
             Section {
+                toolDefaultsEditor
+                    .settingAnchor(.toolDefaults, highlighted: highlightedAnchors)
+            } header: {
+                Text(L10n.t("各工具默认", "Per-Tool Defaults", isEnglish: en))
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.t(
+                        "没单独设置的工具用上面的默认颜色和线宽。",
+                        "A tool not set here uses the default color and width above.",
+                        isEnglish: en
+                    ))
+                    if store.config.annotation_tool_defaults != .builtInDefaults {
+                        Button(L10n.t("全部恢复初始设置", "Reset All Tools", isEnglish: en)) {
+                            store.config.annotation_tool_defaults = .builtInDefaults
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .help(L10n.t("高亮回到黄色、放大镜回到白色边框，其他工具跟随默认样式", "Highlights go back to yellow and magnifiers to a white border; other tools follow the default style", isEnglish: en))
+                    }
+                }
+            }
+
+            Section {
                 Toggle(isOn: $store.config.remember_annotation_style) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.t("记住上次使用的样式", "Remember the last style", isEnglish: en))
                         Text(L10n.t(
-                            "下次截图沿用上次的颜色和大小，每个工具各记各的，重启后也保留；修改上面的默认样式后，从新的默认样式开始。",
-                            "The next capture starts with the colors and sizes you used last, each tool its own, also after a relaunch. Changing a default above starts from the new defaults.",
+                            "下次截图沿用上次的颜色和大小，每个工具各记各的，重启后也保留。修改上面的默认样式或各工具默认后，从新的默认开始。",
+                            "The next capture starts with the colors and sizes you used last, each tool its own, also after a relaunch. Changing a default above, or a tool’s own, starts from the new defaults.",
                             isEnglish: en
                         ))
                         .font(.caption)
@@ -1696,12 +1721,6 @@ struct PreferencesView: View {
                     }
                 }
                 .settingAnchor(.rememberStyle, highlighted: highlightedAnchors)
-            } footer: {
-                Text(L10n.t(
-                    "每个工具记住自己的颜色和线宽；高亮从黄色开始，放大镜从白色边框开始。",
-                    "Each tool keeps its own color and width. Highlights start yellow and magnifiers start with a white border.",
-                    isEnglish: en
-                ))
             }
 
             Section {
@@ -1755,6 +1774,126 @@ struct PreferencesView: View {
                     .toggleStyle(.checkbox)
                 }
             }
+        }
+    }
+
+    /// One tool's own default color and width: pick the tool, then its color (or *Default*, the
+    /// color above) and its width (or the width above).
+    private var toolDefaultsEditor: some View {
+        let tool = styleDefaultsTool
+        let layout = AnnotationOptionsLayout(tool: tool)
+        let defaults = store.config.annotation_tool_defaults
+        let ownColor = defaults.colors[tool.rawValue]
+        let ownWidth = defaults.strokeWidths[tool.rawValue]
+        return VStack(alignment: .leading, spacing: 10) {
+            Picker(L10n.t("工具", "Tool", isEnglish: en), selection: $styleDefaultsTool) {
+                ForEach(ToolStyleMemory.styledTools) { item in
+                    let isSet = defaults.colors[item.rawValue] != nil || defaults.strokeWidths[item.rawValue] != nil
+                    Label(
+                        item.displayName(isEnglish: en) + (isSet ? L10n.t("（已设置）", " (set)", isEnglish: en) : ""),
+                        systemImage: item.symbolName
+                    )
+                    .tag(item)
+                }
+            }
+
+            if layout.showsPalette {
+                HStack(spacing: 6) {
+                    Text(L10n.t("颜色", "Color", isEnglish: en))
+                    Spacer()
+                    Button {
+                        store.config.annotation_tool_defaults.colors[tool.rawValue] = nil
+                    } label: {
+                        Text(L10n.t("默认", "Default", isEnglish: en))
+                            .font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule().fill(ownColor == nil ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12))
+                            )
+                            .overlay(Capsule().stroke(ownColor == nil ? Color.accentColor : Color.clear, lineWidth: 1.2))
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.t("用上面的默认颜色", "Use the default color above", isEnglish: en))
+                    .accessibilityAddTraits(ownColor == nil ? .isSelected : [])
+                    ForEach(Array(FfiRgbaColor.annotationPalette.enumerated()), id: \.offset) { _, col in
+                        let selected = ownColor == col
+                        Button {
+                            store.config.annotation_tool_defaults.colors[tool.rawValue] = col
+                        } label: {
+                            Circle()
+                                .fill(Color(nsColor: col.nsColor))
+                                .frame(width: 17, height: 17)
+                                .overlay(
+                                    Circle()
+                                        .stroke(selected ? Color.accentColor : Color.primary.opacity(0.22), lineWidth: selected ? 2.2 : 1)
+                                        .padding(selected ? -2 : 0)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .iconHelp(col.paletteName ?? "")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                    ColorPicker(
+                        "",
+                        selection: Binding(
+                            get: { Color(nsColor: (ownColor ?? store.config.default_annotation_color).nsColor) },
+                            set: { newValue in
+                                if let color = FfiRgbaColor(opaque: NSColor(newValue)) {
+                                    store.config.annotation_tool_defaults.colors[tool.rawValue] = color
+                                }
+                            }
+                        ),
+                        supportsOpacity: false
+                    )
+                    .labelsHidden()
+                    .help(L10n.t("自定义颜色…", "Custom Color…", isEnglish: en))
+                }
+            }
+
+            if layout.showsStrokeWidth {
+                let range = AnnotationStyleMemory.strokeWidthRange
+                let width = ownWidth ?? store.config.default_stroke_width
+                HStack(spacing: 12) {
+                    Text(L10n.t("线宽", "Stroke width", isEnglish: en))
+                    Spacer()
+                    if ownWidth != nil {
+                        Button(L10n.t("用默认", "Use Default", isEnglish: en)) {
+                            store.config.annotation_tool_defaults.strokeWidths[tool.rawValue] = nil
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .help(L10n.t("用上面的默认线宽", "Use the default width above", isEnglish: en))
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(width) },
+                            set: { store.config.annotation_tool_defaults.strokeWidths[tool.rawValue] = Float($0.rounded()) }
+                        ),
+                        in: Double(range.lowerBound)...Double(range.upperBound)
+                    )
+                    .frame(width: 176)
+                    Text(ownWidth == nil
+                         ? L10n.t("默认", "Default", isEnglish: en)
+                         : String(format: "%.0f px", width))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 52, alignment: .trailing)
+                }
+            }
+
+            HStack {
+                Text(L10n.t("预览", "Preview", isEnglish: en))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                let color = layout.showsPalette ? (ownColor ?? store.config.default_annotation_color) : store.config.default_annotation_color
+                let previewWidth = layout.showsStrokeWidth ? CGFloat(ownWidth ?? store.config.default_stroke_width) : 8
+                Capsule()
+                    .fill(Color(nsColor: color.nsColor).opacity(tool == .highlight ? 0.45 : 1))
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
+                    .frame(width: 140, height: previewWidth)
+            }
+            .frame(height: 22)
         }
     }
 
@@ -1909,7 +2048,7 @@ struct PreferencesView: View {
         } header: {
             Text(L10n.t("框选前", "Before Selecting", isEnglish: en))
         } footer: {
-            Text(L10n.t("按 \(captureKey) 后对准像素，按 H、⇧H 或 R 复制颜色并退出。", "Press \(captureKey), point at a pixel, then press H, ⇧H, or R to copy its color and exit.", isEnglish: en))
+            Text(L10n.t("按 \(captureKey) 后对准像素，按 H、⇧H 或 R 复制颜色；截图不会结束，可以接着复制别处，按 Esc 退出。", "Press \(captureKey), point at a pixel, then press H, ⇧H, or R to copy its color. The capture stays open for more; Esc leaves.", isEnglish: en))
         }
     }
 

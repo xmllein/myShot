@@ -546,6 +546,9 @@ struct AppConfigModel: Codable, Equatable {
     /// Annotation tools taken off the capture toolbar and the pin's bar (raw values, so a tool
     /// from a later version does not make the list unreadable). Their keys still work.
     var annotation_toolbar_hidden: [String] = AnnotationToolKind.hiddenByDefault.map(\.rawValue)
+    /// Each tool's own default color and width; a tool not listed starts from the default color
+    /// and width above.
+    var annotation_tool_defaults: ToolStyleMemory = .builtInDefaults
     var floating_bar_appearance: FloatingBarAppearance = .dark
     var pin_default_opacity: Float = 1.0
     /// Double-clicking a pin closes it; off, only Esc and the menus do.
@@ -623,6 +626,7 @@ struct AppConfigModel: Codable, Equatable {
         default_mosaic_block_size = (try? c.decode(UInt32.self, forKey: .default_mosaic_block_size)) ?? def.default_mosaic_block_size
         remember_annotation_style = (try? c.decode(Bool.self, forKey: .remember_annotation_style)) ?? def.remember_annotation_style
         annotation_toolbar_hidden = (try? c.decode([String].self, forKey: .annotation_toolbar_hidden)) ?? def.annotation_toolbar_hidden
+        annotation_tool_defaults = (try? c.decode(ToolStyleMemory.self, forKey: .annotation_tool_defaults)) ?? def.annotation_tool_defaults
         floating_bar_appearance = (try? c.decode(FloatingBarAppearance.self, forKey: .floating_bar_appearance)) ?? def.floating_bar_appearance
         pin_default_opacity = (try? c.decode(Float.self, forKey: .pin_default_opacity)) ?? def.pin_default_opacity
         pin_double_click_closes = (try? c.decode(Bool.self, forKey: .pin_double_click_closes)) ?? def.pin_double_click_closes

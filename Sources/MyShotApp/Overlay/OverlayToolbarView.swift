@@ -8,6 +8,12 @@ struct AnnotationDefaults: Codable, Equatable {
     var fontSize: Float
     var mosaicMode: MosaicMode
     var mosaicBlockSize: UInt32
+    /// Each tool's own default color and width; nil while they are the built-in ones, so a style
+    /// remembered before tools had defaults (none stored) still matches.
+    var tools: ToolStyleMemory?
+
+    /// Each tool's own default color and width.
+    var toolDefaults: ToolStyleMemory { tools ?? .builtInDefaults }
 
     init(config: AppConfigModel) {
         color = config.default_annotation_color
@@ -15,6 +21,7 @@ struct AnnotationDefaults: Codable, Equatable {
         fontSize = min(max(config.default_font_size, AnnotationStyleMemory.fontSizeRange.lowerBound), AnnotationStyleMemory.fontSizeRange.upperBound)
         mosaicMode = config.default_mosaic_mode
         mosaicBlockSize = min(max(config.default_mosaic_block_size, AnnotationStyleMemory.mosaicBlockSizeRange.lowerBound), AnnotationStyleMemory.mosaicBlockSizeRange.upperBound)
+        tools = config.annotation_tool_defaults == .builtInDefaults ? nil : config.annotation_tool_defaults
     }
 }
 
@@ -245,6 +252,8 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
 
     /// The color and width each tool was last given, and the style a tool not given one starts from.
     private(set) var toolStyles = ToolStyleMemory()
+    /// Each tool's default from Settings, used until the tool is given a color or width of its own.
+    private var toolDefaults = ToolStyleMemory.builtInDefaults
     private var baseColor: FfiRgbaColor = .red
     private var baseStrokeWidth: Float = 4.0
 
@@ -278,10 +287,10 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
         defer { isSyncingSelection = wasSyncing }
         let layout = AnnotationOptionsLayout(tool: tool)
         if layout.showsPalette {
-            selectedColor = toolStyles.color(for: tool) ?? baseColor
+            selectedColor = toolStyles.color(for: tool, defaults: toolDefaults) ?? baseColor
         }
         if layout.showsStrokeWidth {
-            strokeWidth = toolStyles.strokeWidth(for: tool) ?? baseStrokeWidth
+            strokeWidth = toolStyles.strokeWidth(for: tool, defaults: toolDefaults) ?? baseStrokeWidth
         }
     }
     /// Device frame and backdrop used when "Beautify" is on; changed from the beautify bar.
@@ -444,6 +453,7 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
         mosaicBlockSize = defaults.mosaicBlockSize
         baseColor = defaults.color
         baseStrokeWidth = defaults.strokeWidth
+        toolDefaults = defaults.toolDefaults
         toolStyles = ToolStyleMemory()
         guard config.remember_annotation_style,
               let memory = AnnotationStyleMemory.lastUsed,
