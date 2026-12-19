@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.9] - 2026-12-19
+
 ### Added
 - **Line tool (L)**: a straight line with no arrowhead. ⇧ snaps it to 45°, and its ends can be dragged after drawing, like an arrow's.
 - **Filled rectangles and ellipses**: *Filled* in their options fills the shape with the color at the set opacity, for blocking out an area or making a colored badge.
