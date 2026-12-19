@@ -8,7 +8,7 @@ enum SettingAnchor: String, CaseIterable, Hashable {
     // Capture
     case crosshair, magnifier, doubleClick, delay, barcodes, dim, captureCursor, desktopIcons, captureSound
     // Annotate
-    case annotationColor, strokeWidth, textSize, redaction, rememberStyle
+    case annotationColor, strokeWidth, textSize, redaction, rememberStyle, annotationTools, barAppearance
     // Output
     case saveLocation, recordSaveLocation, imageFormat, quality, fileName, afterSaving, whenDone, history
     // Beautify
@@ -29,7 +29,7 @@ enum SettingAnchor: String, CaseIterable, Hashable {
             return .hotkeys
         case .crosshair, .magnifier, .doubleClick, .delay, .barcodes, .dim, .captureCursor, .desktopIcons, .captureSound:
             return .capture
-        case .annotationColor, .strokeWidth, .textSize, .redaction, .rememberStyle:
+        case .annotationColor, .strokeWidth, .textSize, .redaction, .rememberStyle, .annotationTools, .barAppearance:
             return .annotation
         case .saveLocation, .recordSaveLocation, .imageFormat, .quality, .fileName, .afterSaving, .whenDone, .history:
             return .output
@@ -71,6 +71,11 @@ enum SettingAnchor: String, CaseIterable, Hashable {
         case .textSize: return ("文字字号 字号 文字", "text size font")
         case .redaction: return ("打码方式 打码强度 打码 马赛克 毛玻璃", "redaction style strength mosaic pixelate frosted blur")
         case .rememberStyle: return ("记住上次使用的样式 记住 样式", "remember the last style")
+        case .annotationTools:
+            return ("工具栏上的工具 工具栏 工具 隐藏 直线 标尺 测距 聚光灯 表情 贴纸",
+                    "toolbar tools hide line ruler measure spotlight stamp emoji sticker")
+        case .barAppearance:
+            return ("工具栏外观 外观 深色 浅色 跟随系统", "toolbar appearance dark light match system")
         case .saveLocation: return ("保存位置 文件夹 目录", "save location folder")
         case .recordSaveLocation: return ("录屏保存位置 录屏 文件夹", "save recordings to folder recording")
         case .imageFormat: return ("图片格式 格式", "image format png jpeg jpg webp")

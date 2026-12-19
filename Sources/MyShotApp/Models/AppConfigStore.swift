@@ -543,6 +543,10 @@ struct AppConfigModel: Codable, Equatable {
     var default_mosaic_block_size: UInt32 = 10
     /// Start each capture with the style last used, also after a relaunch, instead of the defaults.
     var remember_annotation_style: Bool = true
+    /// Annotation tools taken off the capture toolbar and the pin's bar (raw values, so a tool
+    /// from a later version does not make the list unreadable). Their keys still work.
+    var annotation_toolbar_hidden: [String] = AnnotationToolKind.hiddenByDefault.map(\.rawValue)
+    var floating_bar_appearance: FloatingBarAppearance = .dark
     var pin_default_opacity: Float = 1.0
     /// Double-clicking a pin closes it; off, only Esc and the menus do.
     var pin_double_click_closes: Bool = true
@@ -618,6 +622,8 @@ struct AppConfigModel: Codable, Equatable {
         default_mosaic_mode = (try? c.decode(MosaicMode.self, forKey: .default_mosaic_mode)) ?? def.default_mosaic_mode
         default_mosaic_block_size = (try? c.decode(UInt32.self, forKey: .default_mosaic_block_size)) ?? def.default_mosaic_block_size
         remember_annotation_style = (try? c.decode(Bool.self, forKey: .remember_annotation_style)) ?? def.remember_annotation_style
+        annotation_toolbar_hidden = (try? c.decode([String].self, forKey: .annotation_toolbar_hidden)) ?? def.annotation_toolbar_hidden
+        floating_bar_appearance = (try? c.decode(FloatingBarAppearance.self, forKey: .floating_bar_appearance)) ?? def.floating_bar_appearance
         pin_default_opacity = (try? c.decode(Float.self, forKey: .pin_default_opacity)) ?? def.pin_default_opacity
         pin_double_click_closes = (try? c.decode(Bool.self, forKey: .pin_double_click_closes)) ?? def.pin_double_click_closes
         check_updates_automatically = (try? c.decode(Bool.self, forKey: .check_updates_automatically)) ?? def.check_updates_automatically
@@ -628,6 +634,17 @@ struct AppConfigModel: Codable, Equatable {
         // A saved config without this key comes from a version before the welcome window: that
         // user already knows myShot, so it is not shown to them. A fresh install has no file at all.
         onboarding_completed = (try? c.decode(Bool.self, forKey: .onboarding_completed)) ?? true
+    }
+
+    /// The annotation tools off the toolbars. Select is always on them.
+    var hiddenAnnotationTools: Set<AnnotationToolKind> {
+        get { Set(annotation_toolbar_hidden.compactMap(AnnotationToolKind.init(rawValue:))).subtracting([.select]) }
+        set {
+            // Kept in toolbar order, so the settings file reads the same however it was changed.
+            let known = AnnotationToolKind.customizable.filter { newValue.contains($0) }.map(\.rawValue)
+            let unknown = annotation_toolbar_hidden.filter { AnnotationToolKind(rawValue: $0) == nil }
+            annotation_toolbar_hidden = known + unknown
+        }
     }
 
     /// The folder recordings are saved to.

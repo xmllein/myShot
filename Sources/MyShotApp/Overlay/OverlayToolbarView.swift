@@ -34,6 +34,15 @@ struct AnnotationStyleMemory: Codable, Equatable {
     var roundedRect: Bool
     /// The Preferences defaults when this style was remembered.
     var defaults: AnnotationDefaults
+    // Added later, so optional: a style remembered by an earlier version still reads.
+    var filled: Bool?
+    var textFont: AnnotationTextFont?
+    var textOutline: Bool?
+    var spotlightDim: Float?
+    var magnifierZoom: Float?
+    var stampSymbol: String?
+    var stampSize: Float?
+    var toolStyles: ToolStyleMemory?
 
     static let storageKey = "annotationStyleLastUsed"
     private static var cached: AnnotationStyleMemory?
@@ -65,6 +74,11 @@ struct AnnotationStyleMemory: Codable, Equatable {
     static let mosaicBlockSizeRange: ClosedRange<UInt32> = 4...30
     /// Corner radius, in points, of a rectangle drawn with "Rounded" on.
     static let roundedRectRadius: Float = 10
+    static let spotlightDimRange: ClosedRange<Float> = 0.2...0.85
+    static let defaultSpotlightDim: Float = 0.55
+    static let stampSizeRange: ClosedRange<Float> = 20...120
+    static let defaultStampSize: Float = 40
+    static let defaultMagnifierZoom: Float = 2
 }
 
 /// The kind of message shown under the capture toolbar.
@@ -96,6 +110,8 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
     @Published var activeTool: AnnotationToolKind = .select {
         didSet {
             if oldValue != activeTool {
+                applyRememberedToolStyle(activeTool)
+                if showsMoreTools { showsMoreTools = false }
                 DispatchQueue.main.async { [weak self] in
                     self?.onLayoutChange?()
                 }
@@ -114,12 +130,18 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
     @Published var selectedColor: FfiRgbaColor = .red {
         didSet {
             onTextStyleChange?()
-            if !isSyncingSelection { onStyleChange?() }
+            if !isSyncingSelection {
+                recordToolColor()
+                onStyleChange?()
+            }
         }
     }
     @Published var strokeWidth: Float = 4.0 {
         didSet {
-            if !isSyncingSelection { onStyleChange?() }
+            if !isSyncingSelection {
+                recordToolStrokeWidth()
+                onStyleChange?()
+            }
         }
     }
     @Published var fontSize: Float = 20.0 {
@@ -169,6 +191,97 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
     @Published var roundedRect: Bool = false {
         didSet {
             if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var filled: Bool = false {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var textFont: AnnotationTextFont = .system {
+        didSet {
+            onTextStyleChange?()
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var textOutline: Bool = false {
+        didSet {
+            onTextStyleChange?()
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var spotlightDim: Float = AnnotationStyleMemory.defaultSpotlightDim {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var magnifierZoom: Float = AnnotationStyleMemory.defaultMagnifierZoom {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var stampSymbol: String = StampSymbols.defaultSymbol {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    @Published var stampSize: Float = AnnotationStyleMemory.defaultStampSize {
+        didSet {
+            if !isSyncingSelection { onStyleChange?() }
+        }
+    }
+    /// Tools taken off the toolbar in Settings; they are listed in the More Tools row instead.
+    @Published var hiddenTools: Set<AnnotationToolKind> = []
+    /// The row of tools that are not on the toolbar, opened with the More Tools button.
+    @Published var showsMoreTools: Bool = false {
+        didSet {
+            if oldValue != showsMoreTools {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
+
+    /// The color and width each tool was last given, and the style a tool not given one starts from.
+    private(set) var toolStyles = ToolStyleMemory()
+    private var baseColor: FfiRgbaColor = .red
+    private var baseStrokeWidth: Float = 4.0
+
+    /// A color picked by the user belongs to the tool it was picked for: the tool in use, or the
+    /// selected annotation's. Picked with neither, it is the base color new tools start from.
+    private func recordToolColor() {
+        let tool = effectiveSubPanelTool
+        if tool == .select {
+            baseColor = selectedColor
+        } else {
+            toolStyles.record(color: selectedColor, for: tool)
+        }
+    }
+
+    private func recordToolStrokeWidth() {
+        let tool = effectiveSubPanelTool
+        if tool == .select {
+            baseStrokeWidth = strokeWidth
+        } else {
+            toolStyles.record(strokeWidth: strokeWidth, for: tool)
+        }
+    }
+
+    /// Shows the color and width `tool` was last used with (or the base style). Nothing selected
+    /// is restyled by it.
+    private func applyRememberedToolStyle(_ tool: AnnotationToolKind) {
+        // A selected annotation of this kind keeps showing its own style.
+        guard tool != .select, selectedAnnotationTool != tool else { return }
+        let wasSyncing = isSyncingSelection
+        isSyncingSelection = true
+        defer { isSyncingSelection = wasSyncing }
+        let layout = AnnotationOptionsLayout(tool: tool)
+        if layout.showsPalette {
+            selectedColor = toolStyles.color(for: tool) ?? baseColor
+        }
+        if layout.showsStrokeWidth {
+            strokeWidth = toolStyles.strokeWidth(for: tool) ?? baseStrokeWidth
         }
     }
     /// Device frame and backdrop used when "Beautify" is on; changed from the beautify bar.
@@ -297,8 +410,8 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
             return
         }
         AnnotationStyleMemory.lastUsed = AnnotationStyleMemory(
-            color: selectedColor,
-            strokeWidth: strokeWidth,
+            color: baseColor,
+            strokeWidth: baseStrokeWidth,
             fontSize: fontSize,
             mosaicBlockSize: mosaicBlockSize,
             mosaicMode: mosaicMode,
@@ -306,7 +419,15 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
             textBackground: textBackground,
             curvedArrow: curvedArrow,
             roundedRect: roundedRect,
-            defaults: AnnotationDefaults(config: config)
+            defaults: AnnotationDefaults(config: config),
+            filled: filled,
+            textFont: textFont,
+            textOutline: textOutline,
+            spotlightDim: spotlightDim,
+            magnifierZoom: magnifierZoom,
+            stampSymbol: stampSymbol,
+            stampSize: stampSize,
+            toolStyles: toolStyles
         )
     }
 
@@ -321,11 +442,16 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
         fontSize = defaults.fontSize
         mosaicMode = defaults.mosaicMode
         mosaicBlockSize = defaults.mosaicBlockSize
+        baseColor = defaults.color
+        baseStrokeWidth = defaults.strokeWidth
+        toolStyles = ToolStyleMemory()
         guard config.remember_annotation_style,
               let memory = AnnotationStyleMemory.lastUsed,
               memory.defaults == defaults else { return }
         selectedColor = memory.color
         strokeWidth = memory.strokeWidth
+        baseColor = memory.color
+        baseStrokeWidth = memory.strokeWidth
         fontSize = memory.fontSize
         mosaicBlockSize = memory.mosaicBlockSize
         mosaicMode = memory.mosaicMode
@@ -333,6 +459,22 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
         textBackground = memory.textBackground
         curvedArrow = memory.curvedArrow
         roundedRect = memory.roundedRect
+        filled = memory.filled ?? false
+        textFont = memory.textFont ?? .system
+        textOutline = memory.textOutline ?? false
+        if let dim = memory.spotlightDim {
+            spotlightDim = min(max(dim, AnnotationStyleMemory.spotlightDimRange.lowerBound), AnnotationStyleMemory.spotlightDimRange.upperBound)
+        }
+        if let zoom = memory.magnifierZoom, AnnotationOptionsLayout.magnifierZoomLevels.contains(zoom) {
+            magnifierZoom = zoom
+        }
+        if let symbol = memory.stampSymbol, StampSymbols.all.contains(symbol) {
+            stampSymbol = symbol
+        }
+        if let size = memory.stampSize {
+            stampSize = min(max(size, AnnotationStyleMemory.stampSizeRange.lowerBound), AnnotationStyleMemory.stampSizeRange.upperBound)
+        }
+        toolStyles = memory.toolStyles ?? ToolStyleMemory()
     }
 
     var effectiveSubPanelTool: AnnotationToolKind {
@@ -385,30 +527,26 @@ struct OverlayToolbarView: View {
 
     @State private var isCopyHovered = false
 
-    /// Tool, SF Symbol, tooltip, and the key that picks it (shown in the button's corner).
-    private var tools: [(AnnotationToolKind, String, String, String)] {
-        [
-            (.select, "cursorarrow", L10n.t("选择：移动、缩放或修改标注 (V)", "Select: move, resize, or restyle annotations (V)"), "V"),
-            (.rect, "square", L10n.t("矩形 (R)", "Rectangle (R)"), "R"),
-            (.ellipse, "circle", L10n.t("椭圆 (E)", "Ellipse (E)"), "E"),
-            (.arrow, "arrow.up.right", L10n.t("箭头 (A)", "Arrow (A)"), "A"),
-            (.freehand, "pencil.tip", L10n.t("画笔 (P)", "Pen (P)"), "P"),
-            (.mosaic, "checkerboard.rectangle", L10n.t("马赛克 (M)", "Mosaic (M)"), "M"),
-            (.highlight, "highlighter", L10n.t("高亮 (H)", "Highlight (H)"), "H"),
-            (.text, "textformat", L10n.t("文字 (X)", "Text (X)"), "X"),
-            (.counter, "1.circle", L10n.t("序号 (N)", "Step Number (N)"), "N")
-        ]
+    /// The tools on the toolbar: Select, then every tool not taken off it in Settings.
+    private var toolbarTools: [AnnotationToolKind] {
+        AnnotationToolKind.allCases.filter { !state.hiddenTools.contains($0) || $0 == .select }
+    }
+
+    /// The tools taken off the toolbar, listed in the More Tools row.
+    private var hiddenTools: [AnnotationToolKind] {
+        AnnotationToolKind.customizable.filter { state.hiddenTools.contains($0) }
     }
 
     /// The rows that open under the primary bar (or over it, when the bar sits above the
     /// selection), nearest the bar first.
     private enum Panel: Hashable {
-        case toast, moreActions, sizeBar, barcode, beautify, subPanel
+        case toast, moreTools, moreActions, sizeBar, barcode, beautify, subPanel
     }
 
     private var visiblePanels: [Panel] {
         var panels: [Panel] = []
         if let toast = state.statusToast, !toast.isEmpty { panels.append(.toast) }
+        if state.showsMoreTools && !hiddenTools.isEmpty { panels.append(.moreTools) }
         if state.showsMoreActions { panels.append(.moreActions) }
         if state.showsSizeBar && !state.editOnlyMode { panels.append(.sizeBar) }
         if !state.detectedBarcodes.isEmpty { panels.append(.barcode) }
@@ -436,6 +574,7 @@ struct OverlayToolbarView: View {
         .animation(.easeOut(duration: 0.14), value: state.showsSubPanel)
         .animation(.easeOut(duration: 0.14), value: state.beautifyEnabled)
         .animation(.easeOut(duration: 0.14), value: state.showsMoreActions)
+        .animation(.easeOut(duration: 0.14), value: state.showsMoreTools)
         .animation(.easeOut(duration: 0.14), value: state.showsSizeBar)
         .animation(.easeOut(duration: 0.14), value: state.detectedBarcodes)
         .animation(.easeOut(duration: 0.14), value: state.barcodeBarExpanded)
@@ -449,6 +588,8 @@ struct OverlayToolbarView: View {
             if let toast = state.statusToast {
                 toastView(toast)
             }
+        case .moreTools:
+            moreToolsBar
         case .moreActions:
             moreActionsBar
         case .sizeBar:
@@ -476,13 +617,40 @@ struct OverlayToolbarView: View {
                 .foregroundStyle(kind.tint)
             Text(toast)
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(FloatingBarStyle.primaryText)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(FloatingBarStyle.background, in: Capsule())
         .overlay(Capsule().stroke(kind.tint.opacity(0.45), lineWidth: 1))
         .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
+    }
+
+    /// The tools taken off the toolbar, with their names and keys; picking one closes the row.
+    private var moreToolsBar: some View {
+        HStack(spacing: 4) {
+            ForEach(hiddenTools) { tool in
+                MoreActionButton(
+                    symbol: tool.symbolName,
+                    title: tool.displayName,
+                    key: tool.shortcutKey,
+                    disabled: false,
+                    isSelected: state.activeTool == tool,
+                    action: {
+                        state.activeTool = state.activeTool == tool ? .select : tool
+                        state.showsMoreTools = false
+                    }
+                )
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(FloatingBarStyle.primaryText.opacity(0.15), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.34), radius: 12, y: 5)
     }
 
     /// The less frequent actions, with their names and keys spelled out.
@@ -546,7 +714,7 @@ struct OverlayToolbarView: View {
         .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                .stroke(FloatingBarStyle.primaryText.opacity(0.15), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.34), radius: 12, y: 5)
     }
@@ -567,10 +735,10 @@ struct OverlayToolbarView: View {
                     .foregroundStyle(Color.green)
                 Text(label)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.92))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.6))
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
@@ -594,14 +762,14 @@ struct OverlayToolbarView: View {
 
             Text(barcode.symbologyName)
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.9))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(Color.green.opacity(0.25), in: Capsule())
 
             Text(barcode.payload)
                 .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.95))
+                .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.95))
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: 260, alignment: .leading)
@@ -616,12 +784,12 @@ struct OverlayToolbarView: View {
                             .frame(width: 18, height: 20)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.85))
                     .iconHelp(L10n.t("上一个码", "Previous code"))
 
                     Text("\(safeIdx + 1)/\(count)")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.75))
 
                     Button {
                         state.selectedBarcodeIndex = (safeIdx + 1) % count
@@ -631,7 +799,7 @@ struct OverlayToolbarView: View {
                             .frame(width: 18, height: 20)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.85))
                     .iconHelp(L10n.t("下一个码", "Next code"))
                 }
             }
@@ -649,8 +817,8 @@ struct OverlayToolbarView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .foregroundStyle(.white)
+                .background(FloatingBarStyle.primaryText.opacity(0.16), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .foregroundStyle(FloatingBarStyle.primaryText)
             }
             .buttonStyle(.plain)
 
@@ -680,7 +848,7 @@ struct OverlayToolbarView: View {
                     .frame(width: 18, height: 20)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.white.opacity(0.7))
+            .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.7))
             .iconHelp(L10n.t("收起", "Collapse"))
         }
         .padding(.horizontal, 10)
@@ -712,17 +880,32 @@ struct OverlayToolbarView: View {
 
             // Annotation tools
             HStack(spacing: 2) {
-                ForEach(tools, id: \.0) { kind, symbol, tooltip, key in
+                ForEach(toolbarTools) { kind in
                     let isSelected = state.activeTool == kind
                     ToolbarIconButton(
-                        symbol: symbol,
+                        symbol: kind.symbolName,
                         isSelected: isSelected,
                         activeColor: Color.accentColor,
                         disabled: false,
-                        help: tooltip,
-                        keyHint: key
+                        help: kind.tooltip,
+                        keyHint: kind.shortcutKey
                     ) {
                         state.activeTool = isSelected ? .select : kind
+                    }
+                }
+                if !hiddenTools.isEmpty {
+                    // Shows the tool in use when it is one of these, so the toolbar always says
+                    // which tool is drawing.
+                    let activeHidden = hiddenTools.first { $0 == state.activeTool }
+                    ToolbarIconButton(
+                        symbol: activeHidden?.symbolName ?? "chevron.down",
+                        isSelected: activeHidden != nil || state.showsMoreTools,
+                        activeColor: Color.accentColor,
+                        disabled: false,
+                        help: L10n.t("更多工具：", "More Tools: ") + hiddenTools.map(\.displayName).joined(separator: L10n.t("、", ", "))
+                    ) {
+                        state.showsMoreTools.toggle()
+                        if state.showsMoreTools { state.showsMoreActions = false }
                     }
                 }
             }
@@ -817,7 +1000,7 @@ struct OverlayToolbarView: View {
         .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.white.opacity(state.isDraggingToolbar ? 0.34 : 0.16), lineWidth: 1)
+                .stroke(FloatingBarStyle.primaryText.opacity(state.isDraggingToolbar ? 0.34 : 0.16), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.38), radius: 14, y: 6)
     }
@@ -847,7 +1030,7 @@ struct OverlayToolbarView: View {
         HStack(spacing: 8) {
             Image(systemName: "aspectratio")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.75))
+                .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.75))
                 .accessibilityHidden(true)
 
             if state.isEnteringSize {
@@ -864,7 +1047,7 @@ struct OverlayToolbarView: View {
                     .frame(width: 18, height: 20)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.white.opacity(0.7))
+            .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.7))
             .iconHelp(L10n.t("收起", "Close"))
         }
         .padding(.horizontal, 10)
@@ -872,7 +1055,7 @@ struct OverlayToolbarView: View {
         .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                .stroke(FloatingBarStyle.primaryText.opacity(0.15), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
     }
@@ -894,7 +1077,7 @@ struct OverlayToolbarView: View {
 
             Text("×")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.7))
                 .accessibilityHidden(true)
 
             SizeEntryField(
@@ -910,7 +1093,7 @@ struct OverlayToolbarView: View {
 
             Text("px")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.6))
 
             barDivider
 
@@ -952,8 +1135,8 @@ struct OverlayToolbarView: View {
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Color.white.opacity(0.12))
-                .foregroundStyle(.white)
+                .background(FloatingBarStyle.primaryText.opacity(0.12))
+                .foregroundStyle(FloatingBarStyle.primaryText)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
@@ -981,7 +1164,7 @@ struct OverlayToolbarView: View {
                             .frame(width: 42, height: 32)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(selected ? Color.white.opacity(0.22) : Color.white.opacity(0.06))
+                                    .fill(selected ? FloatingBarStyle.primaryText.opacity(0.22) : FloatingBarStyle.primaryText.opacity(0.06))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -1006,11 +1189,11 @@ struct OverlayToolbarView: View {
                         Group {
                             if preset.isTransparent {
                                 Circle()
-                                    .fill(Color.white.opacity(0.12))
+                                    .fill(FloatingBarStyle.primaryText.opacity(0.12))
                                     .overlay(
                                         Image(systemName: "circle.slash")
                                             .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(.white.opacity(0.75))
+                                            .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.75))
                                     )
                             } else {
                                 Circle()
@@ -1020,7 +1203,7 @@ struct OverlayToolbarView: View {
                         .frame(width: 17, height: 17)
                         .overlay(
                             Circle()
-                                .stroke(Color.white, lineWidth: selected ? 2 : 0.6)
+                                .stroke(FloatingBarStyle.primaryText, lineWidth: selected ? 2 : 0.6)
                                 .padding(selected ? -2.2 : 0)
                         )
                         .frame(width: 22, height: 22)
@@ -1044,7 +1227,7 @@ struct OverlayToolbarView: View {
 
     private var barDivider: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.16))
+            .fill(FloatingBarStyle.primaryText.opacity(0.16))
             .frame(width: 1, height: 20)
     }
 }
@@ -1103,14 +1286,14 @@ struct ToolbarIconButton: View {
     private var backgroundColor: Color {
         if disabled { return Color.clear }
         if isSelected { return activeColor }
-        if isHovered { return Color.white.opacity(0.15) }
+        if isHovered { return FloatingBarStyle.primaryText.opacity(0.15) }
         return Color.clear
     }
 
     private var foregroundColor: Color {
-        if disabled { return Color.white.opacity(0.28) }
+        if disabled { return FloatingBarStyle.primaryText.opacity(0.28) }
         if isSelected { return Color.white }
-        return Color.white.opacity(isHovered ? 1.0 : 0.90)
+        return FloatingBarStyle.primaryText.opacity(isHovered ? 1.0 : 0.90)
     }
 }
 
@@ -1120,6 +1303,8 @@ private struct MoreActionButton: View {
     let title: String
     let key: String
     let disabled: Bool
+    /// The tool in use, for the More Tools row.
+    var isSelected: Bool = false
     var help: String? = nil
     let action: () -> Void
 
@@ -1136,17 +1321,20 @@ private struct MoreActionButton: View {
                 if !key.isEmpty {
                     Text(key)
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(textColor.opacity(0.6))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .background(textColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 9)
             .frame(height: 28)
-            .foregroundStyle(Color.white.opacity(disabled ? 0.35 : (isHovered ? 1.0 : 0.9)))
-            .background(isHovered && !disabled ? Color.white.opacity(0.15) : Color.clear)
+            .foregroundStyle(textColor.opacity(disabled ? 0.35 : (isHovered || isSelected ? 1.0 : 0.9)))
+            .background(
+                isSelected ? Color.accentColor
+                    : (isHovered && !disabled ? FloatingBarStyle.primaryText.opacity(0.15) : Color.clear)
+            )
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
@@ -1155,6 +1343,12 @@ private struct MoreActionButton: View {
         .onHover { isHovered = $0 }
         .help(key.isEmpty ? (help ?? title) : (help.map { "\($0) (\(key))" } ?? "\(title) (\(key))"))
         .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// White on the accent fill of the tool in use; the bar's own text color otherwise.
+    private var textColor: Color {
+        isSelected ? Color.white : FloatingBarStyle.primaryText
     }
 }
 

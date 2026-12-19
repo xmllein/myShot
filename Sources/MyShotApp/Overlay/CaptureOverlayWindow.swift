@@ -201,8 +201,10 @@ enum OverlayShortcutSheet {
             ("R E A", L10n.t("矩形、椭圆、箭头", "Rectangle, ellipse, arrow")),
             ("P M H", L10n.t("画笔、马赛克、高亮", "Pen, mosaic, highlight")),
             ("X N", L10n.t("文字、序号", "Text, step number")),
+            ("L U", L10n.t("直线、标尺", "Line, ruler")),
+            ("F Z K", L10n.t("聚光灯、放大镜、表情", "Spotlight, magnifier, stamp")),
             (L10n.t("滚轮", "Scroll"), L10n.t("粗细、字号", "Width, font size")),
-            (L10n.t("⇧ 拖拽", "⇧ Drag"), L10n.t("正方形、45° 箭头", "Square, 45° arrow")),
+            (L10n.t("⇧ 拖拽", "⇧ Drag"), L10n.t("正方形、45° 箭头和直线", "Square, 45° arrow or line")),
             (L10n.t("方向键", "Arrows"), L10n.t("移动 1 px，⇧ 10 px", "Move 1 px, ⇧ 10 px")),
             (L10n.t("⌥ 方向键", "⌥ Arrows"), L10n.t("调整选区大小", "Resize the selection")),
             ("⌫", L10n.t("删除标注", "Delete annotation")),
@@ -278,6 +280,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var activeTextOpenedTimestamp: TimeInterval?
     private var editingTextAnnotationIndex: Int?
     private var lastClickPlacedCounter: (index: Int, timestamp: TimeInterval, location: CGPoint)?
+    /// Image pixels per canvas point for rulers, when they differ from the capture's (re-editing
+    /// from history, where the canvas shows the saved image at another size).
+    var rulerPixelsPerPoint: CGFloat?
 
     private var selection: CGRect?
     private var selectedWindows: [DetectedWindow] = []
@@ -384,6 +389,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
 
         toolbarState.restoreRemembered(config: config)
+        toolbarState.hiddenTools = config.hiddenAnnotationTools
         toolbarState.beautifyEnabled = beautifyMode || config.beautify_enabled
         toolbarState.frameStyle = config.beautify_frame_style
         toolbarState.beautifyPreset = config.beautify_preset
@@ -525,6 +531,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onCancelSizeEntry: { [weak self] in self?.endSelectionSizeEntry() }
         )
         let host = NSHostingView(rootView: view)
+        host.appearance = config.floating_bar_appearance.nsAppearance
         host.isHidden = true
         addSubview(host)
         self.toolbarHost = host
@@ -1137,11 +1144,27 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             toolbarState.strokeWidth = style.stroke_width
             toolbarState.opacity = style.opacity
             toolbarState.roundedRect = cornerRadius > 0.5
-        case let .ellipse(_, style),
-             let .freehand(_, style):
+            toolbarState.filled = style.filled
+        case let .ellipse(_, style):
             toolbarState.selectedColor = style.color
             toolbarState.strokeWidth = style.stroke_width
             toolbarState.opacity = style.opacity
+            toolbarState.filled = style.filled
+        case let .freehand(_, style),
+             let .line(_, _, style),
+             let .ruler(_, _, style, _):
+            toolbarState.selectedColor = style.color
+            toolbarState.strokeWidth = style.stroke_width
+            toolbarState.opacity = style.opacity
+        case let .spotlight(_, dim):
+            toolbarState.spotlightDim = dim
+        case let .magnifier(_, zoom, style):
+            toolbarState.selectedColor = style.color
+            toolbarState.strokeWidth = style.stroke_width
+            toolbarState.magnifierZoom = zoom
+        case let .stamp(_, symbol, size):
+            toolbarState.stampSymbol = symbol
+            toolbarState.stampSize = size
         case let .arrow(_, _, style):
             toolbarState.selectedColor = style.color
             toolbarState.strokeWidth = style.stroke_width
@@ -1159,6 +1182,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             toolbarState.opacity = style.opacity
             toolbarState.textBold = style.text_bold
             toolbarState.textBackground = style.text_background
+            toolbarState.textFont = style.text_font
+            toolbarState.textOutline = style.text_outline
         case let .counter(_, _, style):
             toolbarState.selectedColor = style.color
             toolbarState.opacity = style.opacity
@@ -1207,6 +1232,16 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             annotations[idx] = .text(position: pos, content: content, style: style)
         case let .counter(pos, number, _):
             annotations[idx] = .counter(position: pos, number: number, style: style)
+        case let .line(start, end, _):
+            annotations[idx] = .line(start: start, end: end, style: style)
+        case let .ruler(start, end, _, pxPerPt):
+            annotations[idx] = .ruler(start: start, end: end, style: style, px_per_pt: pxPerPt)
+        case let .spotlight(rect, _):
+            annotations[idx] = .spotlight(rect: rect, dim: toolbarState.spotlightDim)
+        case let .magnifier(rect, _, _):
+            annotations[idx] = .magnifier(rect: rect, zoom: toolbarState.magnifierZoom, style: style)
+        case let .stamp(pos, _, _):
+            annotations[idx] = .stamp(position: pos, symbol: toolbarState.stampSymbol, size: toolbarState.stampSize)
         }
         needsDisplay = true
     }
@@ -1253,8 +1288,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func syncActiveTextFieldStyle() {
         guard let tf = activeTextField, let origin = activeTextOrigin else { return }
-        let weight: NSFont.Weight = toolbarState.textBold ? .bold : .medium
-        let font = NSFont.systemFont(ofSize: CGFloat(toolbarState.fontSize), weight: weight)
+        let font = ImageExportEngine.annotationFont(size: CGFloat(toolbarState.fontSize), style: currentStyle())
         tf.font = font
         tf.textColor = toolbarState.selectedColor.nsColor(opacity: toolbarState.opacity)
 
@@ -1479,7 +1513,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             case "s" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerScrollCapture()
             case "w" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerRecord()
             default:
-                // V R E A P M H X N pick a tool, as they do in a pin.
+                // The tool keys (V R E A L P M H X N U F Z K) pick a tool, as they do in a pin.
                 if let tool = AnnotationToolKind(shortcutKey: chars) {
                     toolbarState.activeTool = tool
                 }
@@ -1546,12 +1580,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     /// ⇧ while dragging: square rectangles, ellipses, mosaics, highlights and selections;
-    /// arrows snap to multiples of 45°. Freehand strokes are left alone.
+    /// arrows, lines, and rulers snap to multiples of 45°. Freehand strokes are left alone. A
+    /// magnifier is always round, so its box is always square.
     private func constrainedDragPoint(_ pt: CGPoint, from origin: CGPoint, tool: AnnotationToolKind?, shift: Bool) -> CGPoint {
-        guard shift, tool != .freehand else { return pt }
+        guard shift || tool == .magnifier, tool != .freehand else { return pt }
         let dx = pt.x - origin.x
         let dy = pt.y - origin.y
-        if tool == .arrow {
+        if tool == .arrow || tool == .line || tool == .ruler {
             let step = CGFloat.pi / 4
             let angle = (atan2(dy, dx) / step).rounded() * step
             let length = hypot(dx, dy)
@@ -1587,6 +1622,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             let range = AnnotationStyleMemory.mosaicBlockSizeRange
             let next = Int(toolbarState.mosaicBlockSize) + steps * 2
             toolbarState.mosaicBlockSize = UInt32(min(Int(range.upperBound), max(Int(range.lowerBound), next)))
+        case .stamp:
+            let range = AnnotationStyleMemory.stampSizeRange
+            toolbarState.stampSize = min(range.upperBound, max(range.lowerBound, toolbarState.stampSize.rounded() + Float(steps * 4)))
+        case .spotlight:
+            let range = AnnotationStyleMemory.spotlightDimRange
+            let next = ((toolbarState.spotlightDim + Float(steps) * 0.05) * 20).rounded() / 20
+            toolbarState.spotlightDim = min(range.upperBound, max(range.lowerBound, next))
         case .select, .highlight, .counter:
             break
         default:
@@ -1700,7 +1742,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                hypot(pt.x - placed.location.x, pt.y - placed.location.y) <= 10,
                event.timestamp - placed.timestamp <= NSEvent.doubleClickInterval {
                 annotations.removeLast()
-                nextCounter = max(1, nextCounter - 1)
+                recomputeNextCounter()
                 if !undoSnapshots.isEmpty {
                     undoSnapshots.removeLast()
                     toolbarState.canUndo = !undoSnapshots.isEmpty
@@ -1717,10 +1759,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         if let sel = selection {
             // 1. Prioritize handles of the currently selected annotation (arrow endpoints / 8 resize handles)
             if let idx = selectedAnnotationIndex, annotations.indices.contains(idx) {
-                switch annotations[idx] {
-                case let .arrow(start, end, _):
-                    let p0 = CGPoint(x: CGFloat(start.x), y: CGFloat(start.y))
-                    let p1 = CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
+                if case let (p0, p1)? = annotations[idx].endpoints {
                     if hypot(pt.x - p0.x, pt.y - p0.y) <= 11 {
                         dragMode = .draggingArrowStart(idx)
                         dragArrowOriginStart = p0
@@ -1739,7 +1778,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                         needsDisplay = true
                         return
                     }
-                case .rect, .ellipse, .mosaic, .highlight, .freehand, .text:
+                } else if annotations[idx].hasResizeHandles {
                     let box = annotations[idx].boundingBox
                     if let handle = hitTestAnnotationHandles(rect: box, pt: pt) {
                         dragMode = .resizingAnnotation(idx, handle)
@@ -1750,8 +1789,6 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                         needsDisplay = true
                         return
                     }
-                case .counter:
-                    break
                 }
             }
 
@@ -1759,11 +1796,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if let hit = hitTestEditableAnnotation(at: pt, activeTool: toolbarState.activeTool) {
                 switch hit {
                 case let .draggingArrowStart(idx), let .draggingArrowEnd(idx):
-                    if case let .arrow(start, end, _) = annotations[idx] {
+                    if case let (start, end)? = annotations[idx].endpoints {
                         selectAnnotation(at: idx)
                         dragMode = hit
-                        dragArrowOriginStart = CGPoint(x: CGFloat(start.x), y: CGFloat(start.y))
-                        dragArrowOriginEnd = CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
+                        dragArrowOriginStart = start
+                        dragArrowOriginEnd = end
                         dragSnapshotBeforeEdit = annotations
                         updateCursor(at: pt)
                         needsDisplay = true
@@ -1798,6 +1835,20 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 ))
                 nextCounter += 1
                 selectAnnotation(at: annotations.count - 1)
+                lastClickPlacedCounter = (index: annotations.count - 1, timestamp: event.timestamp, location: pt)
+                needsDisplay = true
+                return
+            }
+            if toolbarState.activeTool == .stamp && sel.contains(pt) {
+                selectedAnnotationIndex = nil
+                pushUndoSnapshot()
+                annotations.append(.stamp(
+                    position: FfiPoint(x: Float(pt.x), y: Float(pt.y)),
+                    symbol: toolbarState.stampSymbol,
+                    size: toolbarState.stampSize
+                ))
+                selectAnnotation(at: annotations.count - 1)
+                // A double-click places one stamp, not two, before its action runs.
                 lastClickPlacedCounter = (index: annotations.count - 1, timestamp: event.timestamp, location: pt)
                 needsDisplay = true
                 return
@@ -1916,28 +1967,25 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
         case let .draggingArrowStart(idx):
             guard annotations.indices.contains(idx),
-                  case let .arrow(_, end, style) = annotations[idx] else { break }
-            let clamped = clampPointToSelection(pt)
+                  case let (_, end)? = annotations[idx].endpoints else { break }
+            // ⇧ keeps the moved end on a 45° line from the other one.
+            let clamped = clampPointToSelection(constrainedDragPoint(
+                pt, from: end, tool: annotations[idx].toolKind, shift: event.modifierFlags.contains(.shift)
+            ))
             if hypot(clamped.x - dragArrowOriginStart.x, clamped.y - dragArrowOriginStart.y) > 0.5 {
                 dragDidModifyAnnotation = true
             }
-            annotations[idx] = .arrow(
-                start: FfiPoint(x: Float(clamped.x), y: Float(clamped.y)),
-                end: end,
-                style: style
-            )
+            annotations[idx] = annotations[idx].withEndpoints(start: clamped, end: end)
         case let .draggingArrowEnd(idx):
             guard annotations.indices.contains(idx),
-                  case let .arrow(start, _, style) = annotations[idx] else { break }
-            let clamped = clampPointToSelection(pt)
+                  case let (start, _)? = annotations[idx].endpoints else { break }
+            let clamped = clampPointToSelection(constrainedDragPoint(
+                pt, from: start, tool: annotations[idx].toolKind, shift: event.modifierFlags.contains(.shift)
+            ))
             if hypot(clamped.x - dragArrowOriginEnd.x, clamped.y - dragArrowOriginEnd.y) > 0.5 {
                 dragDidModifyAnnotation = true
             }
-            annotations[idx] = .arrow(
-                start: start,
-                end: FfiPoint(x: Float(clamped.x), y: Float(clamped.y)),
-                style: style
-            )
+            annotations[idx] = annotations[idx].withEndpoints(start: start, end: clamped)
         case let .movingAnnotation(idx):
             guard annotations.indices.contains(idx),
                   let original = dragOriginalAnnotation else { break }
@@ -2048,6 +2096,23 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 )
             case .highlight where r.width >= 2 && r.height >= 2:
                 newItem = .highlight(rect: rectFfi, color: style.color)
+            case .line where hypot(dragCurrent.x - dragStart.x, dragCurrent.y - dragStart.y) >= 3:
+                newItem = .line(
+                    start: FfiPoint(x: Float(dragStart.x), y: Float(dragStart.y)),
+                    end: FfiPoint(x: Float(dragCurrent.x), y: Float(dragCurrent.y)),
+                    style: style
+                )
+            case .ruler where hypot(dragCurrent.x - dragStart.x, dragCurrent.y - dragStart.y) >= 3:
+                newItem = .ruler(
+                    start: FfiPoint(x: Float(dragStart.x), y: Float(dragStart.y)),
+                    end: FfiPoint(x: Float(dragCurrent.x), y: Float(dragCurrent.y)),
+                    style: style,
+                    px_per_pt: Float(rulerScale)
+                )
+            case .spotlight where r.width >= 8 && r.height >= 8:
+                newItem = .spotlight(rect: rectFfi, dim: toolbarState.spotlightDim)
+            case .magnifier where r.width >= 16 && r.height >= 16:
+                newItem = .magnifier(rect: rectFfi, zoom: toolbarState.magnifierZoom, style: style)
             default: break
             }
             if let item = newItem {
@@ -2208,6 +2273,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             // Draw annotations clipped to selection
             ctx.saveGState()
             ctx.clip(to: sel)
+            drawSpotlights(ctx: ctx, in: sel)
             for (idx, item) in annotations.enumerated() {
                 if editingTextAnnotationIndex == idx { continue }
                 drawAnnotation(ctx: ctx, item: item)
@@ -2679,21 +2745,59 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private func drawAnnotation(ctx: CGContext, item: AnnotationItem) {
         switch item {
         case let .rect(r, style, cornerRadius):
-            ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
-            ctx.setLineWidth(CGFloat(style.stroke_width))
-            let box = CGRect(x: CGFloat(r.min.x), y: CGFloat(r.min.y), width: CGFloat(r.max.x - r.min.x), height: CGFloat(r.max.y - r.min.y)).standardized
-            if cornerRadius > 0.5 {
-                // Same rule as the export engine, so what is drawn here is what gets copied.
-                let cr = max(0, min(CGFloat(cornerRadius), min(box.width, box.height) * 0.5))
-                ctx.addPath(CGPath(roundedRect: box, cornerWidth: cr, cornerHeight: cr, transform: nil))
-                ctx.strokePath()
-            } else {
-                ctx.stroke(box)
-            }
+            // Same shapes as the export engine, so what is drawn here is what gets copied.
+            ImageExportEngine.drawShape(
+                ctx: ctx,
+                path: ImageExportEngine.roundedRectPath(cgRect(from: r), cornerRadius: CGFloat(cornerRadius)),
+                style: style,
+                lineWidth: CGFloat(style.stroke_width)
+            )
         case let .ellipse(r, style):
-            ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
-            ctx.setLineWidth(CGFloat(style.stroke_width))
-            ctx.strokeEllipse(in: CGRect(x: CGFloat(r.min.x), y: CGFloat(r.min.y), width: CGFloat(r.max.x - r.min.x), height: CGFloat(r.max.y - r.min.y)))
+            ImageExportEngine.drawShape(
+                ctx: ctx,
+                path: CGPath(ellipseIn: cgRect(from: r), transform: nil),
+                style: style,
+                lineWidth: CGFloat(style.stroke_width)
+            )
+        case let .line(start, end, style):
+            ImageExportEngine.drawStraightLine(
+                ctx: ctx,
+                start: CGPoint(x: CGFloat(start.x), y: CGFloat(start.y)),
+                end: CGPoint(x: CGFloat(end.x), y: CGFloat(end.y)),
+                strokeWidth: CGFloat(style.stroke_width),
+                color: style.color.nsColor(opacity: style.opacity)
+            )
+        case let .ruler(start, end, style, pxPerPt):
+            ImageExportEngine.drawRuler(
+                ctx: ctx,
+                start: CGPoint(x: CGFloat(start.x), y: CGFloat(start.y)),
+                end: CGPoint(x: CGFloat(end.x), y: CGFloat(end.y)),
+                strokeWidth: CGFloat(style.stroke_width),
+                color: style.color.nsColor(opacity: style.opacity),
+                label: ImageExportEngine.rulerLabel(start: start, end: end, pxPerPt: pxPerPt),
+                scale: 1
+            )
+        case .spotlight:
+            break  // Drawn once for all spotlights, under the other annotations (`drawSpotlights`).
+        case let .magnifier(r, zoom, style):
+            let lens = cgRect(from: r)
+            let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
+            ImageExportEngine.drawMagnifier(
+                ctx: ctx,
+                lens: lens,
+                source: capture.image,
+                sourceRectPx: geometry.pixelRect(for: lens),
+                zoom: CGFloat(zoom),
+                borderColor: style.color.nsColor(opacity: style.opacity),
+                borderWidth: CGFloat(style.stroke_width)
+            )
+        case let .stamp(pos, symbol, size):
+            ImageExportEngine.drawStamp(
+                ctx: ctx,
+                center: CGPoint(x: CGFloat(pos.x), y: CGFloat(pos.y)),
+                symbol: symbol,
+                size: CGFloat(size)
+            )
         case let .arrow(start, end, style):
             let p0 = CGPoint(x: CGFloat(start.x), y: CGFloat(start.y))
             let p1 = CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
@@ -2747,6 +2851,22 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// Dims the selection around every spotlight, the one being drawn included.
+    private func drawSpotlights(ctx: CGContext, in sel: CGRect) {
+        var items = annotations
+        if dragMode == .drawingAnnotation, toolbarState.activeTool == .spotlight {
+            items.append(.spotlight(rect: ffiRect(from: rectFromTwoPoints(dragStart, dragCurrent)), dim: toolbarState.spotlightDim))
+        }
+        guard let layer = AnnotationItem.spotlightLayer(in: items) else { return }
+        ImageExportEngine.drawSpotlightDim(
+            ctx: ctx,
+            area: sel,
+            clearRects: layer.rects.map { cgRect(from: $0) },
+            dim: layer.dim,
+            cornerRadius: ImageExportEngine.spotlightCornerRadius
+        )
+    }
+
     private func drawDraftAnnotation(ctx: CGContext) {
         let r = rectFromTwoPoints(dragStart, dragCurrent)
         let ffiRect = FfiRect(
@@ -2778,6 +2898,22 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
         case .highlight:
             drawAnnotation(ctx: ctx, item: .highlight(rect: ffiRect, color: style.color))
+        case .line, .ruler:
+            let start = FfiPoint(x: Float(dragStart.x), y: Float(dragStart.y))
+            let end = FfiPoint(x: Float(dragCurrent.x), y: Float(dragCurrent.y))
+            drawAnnotation(ctx: ctx, item: toolbarState.activeTool == .line
+                ? .line(start: start, end: end, style: style)
+                : .ruler(start: start, end: end, style: style, px_per_pt: Float(rulerScale)))
+            drawArrowEndpointHandles(ctx: ctx, start: dragStart, end: dragCurrent, borderColor: style.color.nsColor)
+        case .spotlight:
+            // The dimming is drawn with the others; outline the area being left clear.
+            if r.width >= 2 && r.height >= 2 {
+                drawMosaicSelectionOverlay(ctx: ctx, rect: r)
+            }
+        case .magnifier:
+            if r.width >= 4 && r.height >= 4 {
+                drawAnnotation(ctx: ctx, item: .magnifier(rect: ffiRect, zoom: toolbarState.magnifierZoom, style: style))
+            }
         default: break
         }
     }
@@ -2831,11 +2967,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func drawSelectedAnnotationHandles(ctx: CGContext, item: AnnotationItem) {
         switch item {
-        case let .arrow(start, end, style):
+        case let .arrow(start, end, style), let .line(start, end, style), let .ruler(start, end, style, _):
             let p0 = CGPoint(x: CGFloat(start.x), y: CGFloat(start.y))
             let p1 = CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
             drawArrowEndpointHandles(ctx: ctx, start: p0, end: p1, borderColor: style.color.nsColor)
-        case .rect, .ellipse, .mosaic, .highlight, .freehand, .text:
+        case .rect, .ellipse, .mosaic, .highlight, .freehand, .text, .spotlight, .magnifier, .stamp:
             drawBoundingBoxSelectionOverlay(ctx: ctx, rect: item.boundingBox, dashed: item.toolKind != .mosaic)
         case let .counter(pos, _, _):
             let c = CGPoint(x: CGFloat(pos.x), y: CGFloat(pos.y))
@@ -2923,15 +3059,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func currentStyle() -> FfiAnnotationStyle {
-        FfiAnnotationStyle(
-            color: toolbarState.selectedColor,
-            stroke_width: toolbarState.strokeWidth,
-            font_size: toolbarState.fontSize,
-            opacity: toolbarState.opacity,
-            curved_arrow: toolbarState.curvedArrow,
-            text_bold: toolbarState.textBold,
-            text_background: toolbarState.textBackground
-        )
+        toolbarState.annotationStyle
+    }
+
+    /// Image pixels per canvas point, the unit a new ruler measures in.
+    private var rulerScale: CGFloat {
+        rulerPixelsPerPoint ?? CaptureGeometry(image: capture.image, logicalSize: bounds.size).averageScale
     }
 
     private func rectFromTwoPoints(_ a: CGPoint, _ b: CGPoint) -> CGRect {
@@ -3078,9 +3211,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             if !isSelect && item.toolKind != activeTool {
                 continue
             }
-            if case let .arrow(start, end, _) = item {
-                let p0 = CGPoint(x: CGFloat(start.x), y: CGFloat(start.y))
-                let p1 = CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
+            if case let (p0, p1)? = item.endpoints {
                 if hypot(pt.x - p0.x, pt.y - p0.y) <= 11 {
                     return .draggingArrowStart(idx)
                 }
@@ -3151,15 +3282,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         // Hovering handles of selected annotation
         if let idx = selectedAnnotationIndex, annotations.indices.contains(idx) {
-            switch annotations[idx] {
-            case let .arrow(start, end, _):
-                let p0 = CGPoint(x: CGFloat(start.x), y: CGFloat(start.y))
-                let p1 = CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
+            if case let (p0, p1)? = annotations[idx].endpoints {
                 if hypot(pt.x - p0.x, pt.y - p0.y) <= 11 || hypot(pt.x - p1.x, pt.y - p1.y) <= 11 {
                     NSCursor.pointingHand.set()
                     return
                 }
-            case .rect, .ellipse, .mosaic, .highlight, .freehand, .text:
+            } else if annotations[idx].hasResizeHandles {
                 let box = annotations[idx].boundingBox
                 if let h = hitTestAnnotationHandles(rect: box, pt: pt) {
                     hoveredResizeHandlePoint = handlePoint(for: h, in: box)
@@ -3171,8 +3299,6 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     }
                     return
                 }
-            case .counter:
-                break
             }
         }
 

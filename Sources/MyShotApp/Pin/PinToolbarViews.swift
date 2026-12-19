@@ -19,6 +19,7 @@ final class PinControlState: ObservableObject, AnnotationOptionsModel {
         didSet {
             // The options row under the tools changes with the tool, so the bar is resized.
             if oldValue != activeTool {
+                applyRememberedToolStyle(activeTool)
                 DispatchQueue.main.async { [weak self] in
                     self?.onLayoutChange?()
                 }
@@ -39,8 +40,16 @@ final class PinControlState: ObservableObject, AnnotationOptionsModel {
     }
 
     // Annotation style, the same options the capture toolbar offers (`AnnotationOptionsModel`).
-    @Published var selectedColor: FfiRgbaColor = .red
-    @Published var strokeWidth: Float = 4.0
+    @Published var selectedColor: FfiRgbaColor = .red {
+        didSet {
+            if !isApplyingToolStyle { toolStyles.record(color: selectedColor, for: activeTool) }
+        }
+    }
+    @Published var strokeWidth: Float = 4.0 {
+        didSet {
+            if !isApplyingToolStyle { toolStyles.record(strokeWidth: strokeWidth, for: activeTool) }
+        }
+    }
     @Published var fontSize: Float = 20.0
     @Published var opacity: Float = 1.0
     @Published var mosaicBlockSize: UInt32 = 10
@@ -50,6 +59,35 @@ final class PinControlState: ObservableObject, AnnotationOptionsModel {
     @Published var roundedRect: Bool = false
     @Published var textBold: Bool = false
     @Published var textBackground: Bool = false
+    @Published var filled: Bool = false
+    @Published var textFont: AnnotationTextFont = .system
+    @Published var textOutline: Bool = false
+    @Published var spotlightDim: Float = AnnotationStyleMemory.defaultSpotlightDim
+    @Published var magnifierZoom: Float = AnnotationStyleMemory.defaultMagnifierZoom
+    @Published var stampSymbol: String = StampSymbols.defaultSymbol
+    @Published var stampSize: Float = AnnotationStyleMemory.defaultStampSize
+
+    /// Tools taken off the toolbars in Settings; their keys still pick them.
+    var hiddenTools: Set<AnnotationToolKind> = []
+    /// Each tool's own color and width, as in the capture toolbar. A pin starts from the Settings
+    /// defaults (`baseColor`, `baseStrokeWidth`).
+    private var toolStyles = ToolStyleMemory()
+    private var baseColor: FfiRgbaColor = .red
+    private var baseStrokeWidth: Float = 4.0
+    private var isApplyingToolStyle = false
+
+    private func applyRememberedToolStyle(_ tool: AnnotationToolKind) {
+        guard tool != .select else { return }
+        isApplyingToolStyle = true
+        defer { isApplyingToolStyle = false }
+        let layout = AnnotationOptionsLayout(tool: tool)
+        if layout.showsPalette {
+            selectedColor = toolStyles.color(for: tool) ?? baseColor
+        }
+        if layout.showsStrokeWidth {
+            strokeWidth = toolStyles.strokeWidth(for: tool) ?? baseStrokeWidth
+        }
+    }
 
     // Translucent UI Comparison Mode
     @Published var isCompareMode: Bool = false
@@ -65,6 +103,7 @@ final class PinControlState: ObservableObject, AnnotationOptionsModel {
     init(windowOpacity: Double, annotationDefaults: AnnotationDefaults? = nil) {
         self.windowOpacity = windowOpacity
         self.savedOpacityBeforeCompare = windowOpacity
+        isApplyingToolStyle = true
         if let defaults = annotationDefaults {
             selectedColor = defaults.color
             strokeWidth = defaults.strokeWidth
@@ -72,10 +111,13 @@ final class PinControlState: ObservableObject, AnnotationOptionsModel {
             mosaicMode = defaults.mosaicMode
             mosaicBlockSize = defaults.mosaicBlockSize
         }
+        baseColor = selectedColor
+        baseStrokeWidth = strokeWidth
+        isApplyingToolStyle = false
     }
 }
 
-/// What a key typed on a pin does. Tool keys are the capture toolbar's (V R E A P M H X N) and work
+/// What a key typed on a pin does. Tool keys are the capture toolbar's (V R E A L P M H X N U F Z K) and work
 /// only while annotating, so A still starts annotating; once annotating, A picks the arrow and
 /// Esc or the ✓ button ends it. C (Compare) and G (grid, in Compare) are not tool keys.
 enum PinKeyAction: Equatable {
@@ -190,18 +232,15 @@ struct PinAccessoryBarView: View {
     let onDoneAnnotating: () -> Void
     let onPickCustomColor: () -> Void
 
-    /// Tool, SF Symbol, and tooltip; the key that picks the tool is added to the tooltip.
-    private let pinTools: [(AnnotationToolKind, String, String)] = [
-        (.select, "cursorarrow", L10n.t("选择：拖动移动，Delete 删除", "Select: drag to move, Delete removes")),
-        (.rect, "square", L10n.t("矩形", "Rectangle")),
-        (.ellipse, "circle", L10n.t("椭圆", "Ellipse")),
-        (.arrow, "arrow.up.right", L10n.t("箭头", "Arrow")),
-        (.freehand, "pencil.tip", L10n.t("画笔", "Pen")),
-        (.mosaic, "checkerboard.rectangle", L10n.t("马赛克", "Mosaic")),
-        (.highlight, "highlighter", L10n.t("高亮", "Highlight")),
-        (.text, "textformat", L10n.t("文字", "Text")),
-        (.counter, "1.circle", L10n.t("序号", "Step Number"))
-    ]
+    /// The tools on the bar: Select, then every tool not taken off the toolbars in Settings.
+    private var pinTools: [AnnotationToolKind] {
+        AnnotationToolKind.allCases.filter { $0 == .select || !state.hiddenTools.contains($0) }
+    }
+
+    /// The pin's own tooltip for Select, which moves and deletes but does not resize here.
+    private func toolTip(for kind: AnnotationToolKind) -> String {
+        kind == .select ? L10n.t("选择：拖动移动，Delete 删除", "Select: drag to move, Delete removes") : kind.displayName
+    }
 
     var body: some View {
         VStack(spacing: 5) {
@@ -230,7 +269,7 @@ struct PinAccessoryBarView: View {
 
             Text(L10n.t("对比", "Compare"))
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(FloatingBarStyle.primaryText)
 
             ForEach([0.3, 0.5, 0.7], id: \.self) { preset in
                 let isCurrent = abs(state.windowOpacity - preset) < 0.04
@@ -242,8 +281,8 @@ struct PinAccessoryBarView: View {
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(isCurrent ? Color.cyan : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .foregroundStyle(.white)
+                        .background(isCurrent ? Color.cyan : FloatingBarStyle.primaryText.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .foregroundStyle(isCurrent ? Color.white : FloatingBarStyle.primaryText)
                 }
                 .buttonStyle(.plain)
             }
@@ -272,8 +311,8 @@ struct PinAccessoryBarView: View {
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(state.showPixelGrid ? Color.cyan.opacity(0.85) : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .foregroundStyle(.white)
+                .background(state.showPixelGrid ? Color.cyan.opacity(0.85) : FloatingBarStyle.primaryText.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(state.showPixelGrid ? Color.white : FloatingBarStyle.primaryText)
             }
             .buttonStyle(.plain)
             .help(L10n.t("显示 16 px 对齐网格和像素十字线 (G)", "Show a 16 px alignment grid and pixel crosshair (G)"))
@@ -287,8 +326,8 @@ struct PinAccessoryBarView: View {
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(state.isClickThrough ? Color.orange : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .foregroundStyle(.white)
+                .background(state.isClickThrough ? Color.orange : FloatingBarStyle.primaryText.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(state.isClickThrough ? Color.white : FloatingBarStyle.primaryText)
             }
             .buttonStyle(.plain)
             .help(L10n.t("点击会落到下方的窗口（方向键移动 1 px）", "Clicks go to the window below (arrow keys move 1 px)"))
@@ -297,7 +336,7 @@ struct PinAccessoryBarView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .bold))
                     .frame(width: 20, height: 20)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(FloatingBarStyle.primaryText.opacity(0.85))
             }
             .buttonStyle(.plain)
             .iconHelp(L10n.t("退出对比模式", "Exit Compare Mode"))
@@ -311,19 +350,20 @@ struct PinAccessoryBarView: View {
 
     private var annotationBar: some View {
         HStack(spacing: 5) {
-            ForEach(pinTools, id: \.0) { kind, symbol, tip in
+            ForEach(pinTools) { kind in
                 let selected = state.activeTool == kind
+                let tipText = toolTip(for: kind)
                 Button {
                     state.activeTool = kind
                 } label: {
-                    Image(systemName: symbol)
+                    Image(systemName: kind.symbolName)
                         .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                         .frame(width: 26, height: 24)
                         .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .foregroundStyle(selected ? .white : .white.opacity(0.88))
+                        .foregroundStyle(selected ? Color.white : FloatingBarStyle.primaryText.opacity(0.88))
                 }
                 .buttonStyle(.plain)
-                .iconHelp("\(tip) (\(kind.shortcutKey))", label: tip)
+                .iconHelp("\(tipText) (\(kind.shortcutKey))", label: tipText)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
 
@@ -333,7 +373,7 @@ struct PinAccessoryBarView: View {
                 Image(systemName: "arrow.uturn.backward")
                     .font(.system(size: 12))
                     .frame(width: 22, height: 22)
-                    .foregroundStyle(state.canUndo ? .white : .white.opacity(0.3))
+                    .foregroundStyle(state.canUndo ? FloatingBarStyle.primaryText : FloatingBarStyle.primaryText.opacity(0.3))
             }
             .buttonStyle(.plain)
             .disabled(!state.canUndo)
@@ -343,7 +383,7 @@ struct PinAccessoryBarView: View {
                 Image(systemName: "arrow.uturn.forward")
                     .font(.system(size: 12))
                     .frame(width: 22, height: 22)
-                    .foregroundStyle(state.canRedo ? .white : .white.opacity(0.3))
+                    .foregroundStyle(state.canRedo ? FloatingBarStyle.primaryText : FloatingBarStyle.primaryText.opacity(0.3))
             }
             .buttonStyle(.plain)
             .disabled(!state.canRedo)
@@ -364,8 +404,8 @@ struct PinAccessoryBarView: View {
                 Image(systemName: "square.and.arrow.down")
                     .font(.system(size: 11.5))
                     .frame(width: 24, height: 22)
-                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .foregroundStyle(.white)
+                    .background(FloatingBarStyle.primaryText.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .foregroundStyle(FloatingBarStyle.primaryText)
             }
             .buttonStyle(.plain)
             .iconHelp(L10n.t("保存图片（含标注）(⌘S)", "Save Image with Annotations (⌘S)"))
@@ -388,8 +428,8 @@ struct PinAccessoryBarView: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .bold))
                     .frame(width: 22, height: 22)
-                    .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .foregroundStyle(.white)
+                    .background(FloatingBarStyle.primaryText.opacity(0.16), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .foregroundStyle(FloatingBarStyle.primaryText)
             }
             .buttonStyle(.plain)
             .iconHelp(L10n.t("完成标注 (Esc)", "Done Annotating (Esc)"))
@@ -397,7 +437,7 @@ struct PinAccessoryBarView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(FloatingBarStyle.background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(FloatingBarStyle.primaryText.opacity(0.18), lineWidth: 1))
         .shadow(color: .black.opacity(0.34), radius: 12, y: 4)
     }
 }

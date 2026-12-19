@@ -86,6 +86,34 @@ struct FfiRgbaColor: Codable, Equatable {
     }
 }
 
+/// The typeface of a text annotation: the system font in one of its designs.
+enum AnnotationTextFont: String, Codable, CaseIterable, Identifiable {
+    case system
+    case rounded
+    case serif
+    case monospaced
+
+    var id: String { rawValue }
+
+    var design: NSFontDescriptor.SystemDesign {
+        switch self {
+        case .system: return .default
+        case .rounded: return .rounded
+        case .serif: return .serif
+        case .monospaced: return .monospaced
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .system: return L10n.t("系统", "System")
+        case .rounded: return L10n.t("圆体", "Rounded")
+        case .serif: return L10n.t("衬线", "Serif")
+        case .monospaced: return L10n.t("等宽", "Mono")
+        }
+    }
+}
+
 struct FfiAnnotationStyle: Codable {
     var color: FfiRgbaColor
     var stroke_width: Float
@@ -94,6 +122,35 @@ struct FfiAnnotationStyle: Codable {
     var curved_arrow: Bool = false
     var text_bold: Bool = false
     var text_background: Bool = false
+    /// Rectangles and ellipses: filled with the color instead of outlined.
+    var filled: Bool = false
+    var text_font: AnnotationTextFont = .system
+    /// Text drawn with a contrasting outline, readable over any background.
+    var text_outline: Bool = false
+}
+
+// In an extension so the struct keeps its memberwise initializer. Every field but the first three
+// came later; history entries and settings saved before them must still read, so a missing (or,
+// for the font, unknown) value falls back to its default instead of failing the whole file.
+extension FfiAnnotationStyle {
+    private enum CodingKeys: String, CodingKey {
+        case color, stroke_width, font_size, opacity, curved_arrow, text_bold, text_background
+        case filled, text_font, text_outline
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        color = try c.decode(FfiRgbaColor.self, forKey: .color)
+        stroke_width = try c.decode(Float.self, forKey: .stroke_width)
+        font_size = try c.decode(Float.self, forKey: .font_size)
+        opacity = try c.decodeIfPresent(Float.self, forKey: .opacity) ?? 1.0
+        curved_arrow = try c.decodeIfPresent(Bool.self, forKey: .curved_arrow) ?? false
+        text_bold = try c.decodeIfPresent(Bool.self, forKey: .text_bold) ?? false
+        text_background = try c.decodeIfPresent(Bool.self, forKey: .text_background) ?? false
+        filled = try c.decodeIfPresent(Bool.self, forKey: .filled) ?? false
+        text_font = ((try? c.decodeIfPresent(AnnotationTextFont.self, forKey: .text_font)) ?? nil) ?? .system
+        text_outline = try c.decodeIfPresent(Bool.self, forKey: .text_outline) ?? false
+    }
 }
 
 enum AnnotationToolKind: String, CaseIterable, Identifiable {
@@ -101,11 +158,16 @@ enum AnnotationToolKind: String, CaseIterable, Identifiable {
     case rect
     case ellipse
     case arrow
+    case line
     case freehand
     case mosaic
     case highlight
     case text
     case counter
+    case ruler
+    case spotlight
+    case magnifier
+    case stamp
 
     var id: String { rawValue }
 }
@@ -124,6 +186,40 @@ enum AnnotationItem: Codable {
     case highlight(rect: FfiRect, color: FfiRgbaColor)
     case text(position: FfiPoint, content: String, style: FfiAnnotationStyle)
     case counter(position: FfiPoint, number: UInt32, style: FfiAnnotationStyle)
+    /// A straight line with no arrowhead.
+    case line(start: FfiPoint, end: FfiPoint, style: FfiAnnotationStyle)
+    /// A measuring line labeled with its length in the image's pixels. `px_per_pt` is how many
+    /// image pixels one unit of these coordinates covers, so the label stays right however the
+    /// coordinates are scaled (see `HistoryReEditWindowController.scaledAnnotation`).
+    case ruler(start: FfiPoint, end: FfiPoint, style: FfiAnnotationStyle, px_per_pt: Float)
+    /// An area left as it is while everything around it is dimmed by `dim` (0–1). Several
+    /// spotlights share one dimmed backdrop.
+    case spotlight(rect: FfiRect, dim: Float)
+    /// A round lens over `rect` showing what is under its center enlarged `zoom` times, outlined in
+    /// the style's color and width.
+    case magnifier(rect: FfiRect, zoom: Float, style: FfiAnnotationStyle)
+    /// An emoji or symbol centered on `position`, `size` points tall.
+    case stamp(position: FfiPoint, symbol: String, size: Float)
+}
+
+extension AnnotationItem {
+    var isSpotlight: Bool {
+        if case .spotlight = self { return true }
+        return false
+    }
+
+    /// The dimming shared by every spotlight: the strongest one asked for, and the areas left clear.
+    static func spotlightLayer(in annotations: [AnnotationItem]) -> (dim: Float, rects: [FfiRect])? {
+        var dim: Float = 0
+        var rects: [FfiRect] = []
+        for item in annotations {
+            if case let .spotlight(rect, itemDim) = item {
+                dim = max(dim, itemDim)
+                rects.append(rect)
+            }
+        }
+        return rects.isEmpty ? nil : (dim, rects)
+    }
 }
 
 // MARK: - Pure Swift Native Image Export Engine (CoreGraphics + CoreImage)
@@ -218,28 +314,75 @@ enum ImageExportEngine {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = nsCtx
 
+        // Spotlights dim the capture under every other annotation, so arrows and text pointing at
+        // the bright area stay as bright as they were drawn.
+        if let layer = AnnotationItem.spotlightLayer(in: annotations) {
+            drawSpotlightDim(
+                ctx: ctx,
+                area: CGRect(x: 0, y: 0, width: w, height: h),
+                clearRects: layer.rects.map(toLocalRect),
+                dim: layer.dim,
+                cornerRadius: spotlightCornerRadius * s
+            )
+        }
+
         for item in annotations {
             switch item {
             case let .rect(r, style, cornerRadius):
                 let rect = toLocalRect(r)
-                ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
-                ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * s))
-                if cornerRadius > 0.5 {
-                    // CGPath traps when a corner is wider than half the rectangle.
-                    let box = rect.standardized
-                    let cr = max(0, min(CGFloat(cornerRadius) * s, min(box.width, box.height) * 0.5))
-                    let path = clampedRoundedPath(box, radius: cr)
-                    ctx.addPath(path)
-                    ctx.strokePath()
-                } else {
-                    ctx.stroke(rect)
-                }
+                drawShape(
+                    ctx: ctx,
+                    path: roundedRectPath(rect, cornerRadius: CGFloat(cornerRadius) * s),
+                    style: style,
+                    lineWidth: max(1.0, CGFloat(style.stroke_width) * s)
+                )
 
             case let .ellipse(r, style):
-                let rect = toLocalRect(r)
-                ctx.setStrokeColor(style.color.nsColor(opacity: style.opacity).cgColor)
-                ctx.setLineWidth(max(1.0, CGFloat(style.stroke_width) * s))
-                ctx.strokeEllipse(in: rect)
+                drawShape(
+                    ctx: ctx,
+                    path: CGPath(ellipseIn: toLocalRect(r), transform: nil),
+                    style: style,
+                    lineWidth: max(1.0, CGFloat(style.stroke_width) * s)
+                )
+
+            case let .line(start, end, style):
+                drawStraightLine(
+                    ctx: ctx,
+                    start: toLocal(start),
+                    end: toLocal(end),
+                    strokeWidth: max(1.0, CGFloat(style.stroke_width) * s),
+                    color: style.color.nsColor(opacity: style.opacity)
+                )
+
+            case let .ruler(start, end, style, pxPerPt):
+                drawRuler(
+                    ctx: ctx,
+                    start: toLocal(start),
+                    end: toLocal(end),
+                    strokeWidth: max(1.0, CGFloat(style.stroke_width) * s),
+                    color: style.color.nsColor(opacity: style.opacity),
+                    label: rulerLabel(start: start, end: end, pxPerPt: pxPerPt),
+                    scale: s
+                )
+
+            case .spotlight:
+                break  // Drawn once, before the other annotations.
+
+            case let .magnifier(r, zoom, style):
+                let lens = toLocalRect(r)
+                // `cropped` is in this context's pixels already, one to one.
+                drawMagnifier(
+                    ctx: ctx,
+                    lens: lens,
+                    source: cropped,
+                    sourceRectPx: lens,
+                    zoom: CGFloat(zoom),
+                    borderColor: style.color.nsColor(opacity: style.opacity),
+                    borderWidth: max(1.0, CGFloat(style.stroke_width) * s)
+                )
+
+            case let .stamp(pos, symbol, size):
+                drawStamp(ctx: ctx, center: toLocal(pos), symbol: symbol, size: CGFloat(size) * s)
 
             case let .arrow(start, end, style):
                 let p0 = toLocal(start)
@@ -1224,10 +1367,10 @@ enum ImageExportEngine {
         scale: CGFloat
     ) {
         let fontSize = max(12.0, CGFloat(style.font_size) * scale)
-        let weight: NSFont.Weight = style.text_bold ? .bold : .medium
         let textColor = style.color.nsColor(opacity: style.opacity)
+        let font = annotationFont(size: fontSize, style: style)
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: fontSize, weight: weight),
+            .font: font,
             .foregroundColor: textColor
         ]
         let sz = (content as NSString).size(withAttributes: attrs)
@@ -1250,7 +1393,235 @@ enum ImageExportEngine {
             ctx.restoreGState()
         }
 
+        if style.text_outline {
+            // The outline first, as a wide stroke around each glyph; the fill drawn over it
+            // covers the inner half, leaving a clean edge outside the letters.
+            let outline: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .strokeColor: contrastingColor(for: style.color).withAlphaComponent(CGFloat(style.opacity)),
+                .strokeWidth: 24.0
+            ]
+            (content as NSString).draw(at: origin, withAttributes: outline)
+        }
         (content as NSString).draw(at: origin, withAttributes: attrs)
+    }
+
+    /// The font a text annotation is drawn and typed in.
+    static func annotationFont(size: CGFloat, style: FfiAnnotationStyle) -> NSFont {
+        let weight: NSFont.Weight = style.text_bold ? .bold : .medium
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        guard style.text_font != .system,
+              let descriptor = base.fontDescriptor.withDesign(style.text_font.design) else { return base }
+        return NSFont(descriptor: descriptor, size: size) ?? base
+    }
+
+    /// Black for light colors, white for dark ones: an outline or label that stands out from `color`.
+    static func contrastingColor(for color: FfiRgbaColor) -> NSColor {
+        let luminance = 0.299 * Double(color.r) + 0.587 * Double(color.g) + 0.114 * Double(color.b)
+        return luminance > 160 ? NSColor(white: 0.05, alpha: 1) : NSColor.white
+    }
+
+    // MARK: - Shapes, Lines, Rulers, Spotlights, Magnifiers, and Stamps
+
+    // Shared by the capture canvas, pins, and the exported image, so all three draw them alike.
+    // Each takes sizes already scaled to the context it draws into.
+
+    /// Corner radius, in points, of the clear area a spotlight leaves.
+    static let spotlightCornerRadius: CGFloat = 6
+
+    /// A rectangle, with rounded corners when `cornerRadius` is set (held to half its shorter side).
+    static func roundedRectPath(_ rect: CGRect, cornerRadius: CGFloat) -> CGPath {
+        cornerRadius > 0.5
+            ? clampedRoundedPath(rect, radius: cornerRadius)
+            : CGPath(rect: rect.standardized, transform: nil)
+    }
+
+    /// Fills `path` with the style's color when the style is filled, and outlines it otherwise.
+    static func drawShape(ctx: CGContext, path: CGPath, style: FfiAnnotationStyle, lineWidth: CGFloat) {
+        let color = style.color.nsColor(opacity: style.opacity).cgColor
+        ctx.saveGState()
+        ctx.addPath(path)
+        if style.filled {
+            ctx.setFillColor(color)
+            ctx.fillPath()
+        } else {
+            ctx.setStrokeColor(color)
+            ctx.setLineWidth(lineWidth)
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
+    static func drawStraightLine(ctx: CGContext, start: CGPoint, end: CGPoint, strokeWidth: CGFloat, color: NSColor) {
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(strokeWidth)
+        ctx.setLineCap(.round)
+        ctx.move(to: start)
+        ctx.addLine(to: end)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    /// A ruler's label: its length in image pixels, and the width and height when it is slanted.
+    static func rulerLabel(start: FfiPoint, end: FfiPoint, pxPerPt: Float) -> String {
+        let factor = CGFloat(max(0.01, pxPerPt))
+        let dx = abs(CGFloat(end.x - start.x)) * factor
+        let dy = abs(CGFloat(end.y - start.y)) * factor
+        let length = Int(hypot(dx, dy).rounded())
+        let w = Int(dx.rounded())
+        let h = Int(dy.rounded())
+        return w >= 2 && h >= 2 ? "\(length) px  \(w)×\(h)" : "\(length) px"
+    }
+
+    /// A measuring line: the line, a tick across each end, and its label in a pill at the middle.
+    /// `scale` sizes the ticks and label (1 on screen in points, the pixel scale in an export).
+    static func drawRuler(
+        ctx: CGContext,
+        start: CGPoint,
+        end: CGPoint,
+        strokeWidth: CGFloat,
+        color: NSColor,
+        label: String,
+        scale: CGFloat
+    ) {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let len = hypot(dx, dy)
+        guard len >= 1 else { return }
+        let nx = -dy / len
+        let ny = dx / len
+        let tick = max(6 * scale, strokeWidth * 2.5)
+
+        ctx.saveGState()
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(strokeWidth)
+        ctx.setLineCap(.butt)
+        ctx.move(to: start)
+        ctx.addLine(to: end)
+        for p in [start, end] {
+            ctx.move(to: CGPoint(x: p.x - nx * tick, y: p.y - ny * tick))
+            ctx.addLine(to: CGPoint(x: p.x + nx * tick, y: p.y + ny * tick))
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5 * scale, weight: .semibold),
+            .foregroundColor: rulerLabelTextColor(on: color)
+        ]
+        let text = label as NSString
+        let size = text.size(withAttributes: attrs)
+        let padX = 6 * scale
+        let padY = 2.5 * scale
+        let pill = CGRect(
+            x: (start.x + end.x) * 0.5 - size.width * 0.5 - padX,
+            y: (start.y + end.y) * 0.5 - size.height * 0.5 - padY,
+            width: size.width + padX * 2,
+            height: size.height + padY * 2
+        )
+        ctx.saveGState()
+        ctx.setFillColor(color.withAlphaComponent(max(0.85, color.alphaComponent)).cgColor)
+        ctx.addPath(clampedRoundedPath(pill, radius: pill.height * 0.5))
+        ctx.fillPath()
+        ctx.restoreGState()
+        text.draw(at: CGPoint(x: pill.minX + padX, y: pill.minY + padY), withAttributes: attrs)
+    }
+
+    private static func rulerLabelTextColor(on color: NSColor) -> NSColor {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return .white }
+        let luminance = 0.299 * rgb.redComponent + 0.587 * rgb.greenComponent + 0.114 * rgb.blueComponent
+        return luminance > 0.63 ? NSColor(white: 0.05, alpha: 1) : .white
+    }
+
+    /// Dims `area` by `dim` except inside `clearRects`. Drawn in a transparency layer, so where two
+    /// clear areas overlap they stay clear.
+    static func drawSpotlightDim(ctx: CGContext, area: CGRect, clearRects: [CGRect], dim: Float, cornerRadius: CGFloat) {
+        guard dim > 0.01 else { return }
+        ctx.saveGState()
+        ctx.clip(to: area)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.setFillColor(NSColor(white: 0, alpha: CGFloat(min(0.9, dim))).cgColor)
+        ctx.fill(area)
+        ctx.setBlendMode(.clear)
+        for rect in clearRects {
+            ctx.addPath(clampedRoundedPath(rect, radius: cornerRadius))
+            ctx.fillPath()
+        }
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
+
+    /// A round lens over `lens` showing the middle of `sourceRectPx` (the same area, in `source`'s
+    /// pixels) enlarged `zoom` times. The context is flipped (top-left origin), as every canvas here is.
+    static func drawMagnifier(
+        ctx: CGContext,
+        lens: CGRect,
+        source: CGImage,
+        sourceRectPx: CGRect,
+        zoom: CGFloat,
+        borderColor: NSColor,
+        borderWidth: CGFloat
+    ) {
+        let box = lens.standardized
+        guard box.width >= 4, box.height >= 4 else { return }
+        let z = max(1.25, min(8, zoom))
+        let src = sourceRectPx.standardized
+        let viewW = max(1, min(CGFloat(source.width), src.width / z))
+        let viewH = max(1, min(CGFloat(source.height), src.height / z))
+        // Moved back inside the image near its edges, rather than cut, so the lens keeps its shape.
+        let viewRect = CGRect(
+            x: max(0, min(CGFloat(source.width) - viewW, src.midX - viewW * 0.5)),
+            y: max(0, min(CGFloat(source.height) - viewH, src.midY - viewH * 0.5)),
+            width: viewW,
+            height: viewH
+        ).integral
+        let ellipse = CGPath(ellipseIn: box, transform: nil)
+
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: max(5, borderWidth * 2), color: NSColor(white: 0, alpha: 0.4).cgColor)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.addPath(ellipse)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        if let sub = source.cropping(to: viewRect) {
+            ctx.saveGState()
+            ctx.addPath(ellipse)
+            ctx.clip()
+            ctx.interpolationQuality = .high
+            ctx.translateBy(x: 0, y: box.minY + box.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(sub, in: box)
+            ctx.restoreGState()
+        }
+
+        ctx.saveGState()
+        ctx.setStrokeColor(borderColor.cgColor)
+        ctx.setLineWidth(borderWidth)
+        ctx.addPath(ellipse)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private static func stampAttributes(size: CGFloat) -> [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: max(8, size))]
+    }
+
+    /// The area a stamp covers, centered on `center`.
+    static func stampBounds(center: CGPoint, symbol: String, size: CGFloat) -> CGRect {
+        let measured = (symbol as NSString).size(withAttributes: stampAttributes(size: size))
+        return CGRect(
+            x: center.x - measured.width * 0.5,
+            y: center.y - measured.height * 0.5,
+            width: max(8, measured.width),
+            height: max(8, measured.height)
+        )
+    }
+
+    static func drawStamp(ctx: CGContext, center: CGPoint, symbol: String, size: CGFloat) {
+        let rect = stampBounds(center: center, symbol: symbol, size: size)
+        (symbol as NSString).draw(at: rect.origin, withAttributes: stampAttributes(size: size))
     }
 
     // MARK: - Local Watermark Renderer

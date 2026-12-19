@@ -1708,6 +1708,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             pixelsPerPoint: pixelsPerPoint,
             defaultOpacity: configStore.config.pin_default_opacity,
             annotationDefaults: AnnotationDefaults(config: configStore.config),
+            hiddenTools: configStore.config.hiddenAnnotationTools,
+            barAppearance: configStore.config.floating_bar_appearance,
             onSave: { [weak self] image in
                 self?.saveImageToConfiguredFolder(image, appName: "Pin") { [weak self] url in
                     guard let self else { return }

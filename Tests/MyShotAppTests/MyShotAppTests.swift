@@ -214,7 +214,7 @@ final class MyShotAppTests: XCTestCase {
             XCTAssertFalse(row.text.isEmpty)
         }
         let keys = rows.map(\.key).joined(separator: " ")
-        for tool in ["V", "R", "E", "A", "P", "M", "H", "X", "N"] {
+        for tool in AnnotationToolKind.allCases.map(\.shortcutKey) {
             XCTAssertTrue(keys.contains(tool), "missing \(tool)")
         }
     }
@@ -2372,18 +2372,222 @@ final class MyShotAppTests: XCTestCase {
             XCTAssertEqual(layout.showsRoundedRect, tool == .rect, "\(tool)")
             XCTAssertEqual(layout.showsTextStyle, tool == .text, "\(tool)")
             XCTAssertEqual(layout.showsMosaicMode, tool == .mosaic, "\(tool)")
+            XCTAssertEqual(layout.showsFill, tool == .rect || tool == .ellipse, "\(tool)")
+            XCTAssertEqual(layout.showsSpotlightDim, tool == .spotlight, "\(tool)")
+            XCTAssertEqual(layout.showsMagnifierZoom, tool == .magnifier, "\(tool)")
+            XCTAssertEqual(layout.showsStampPicker, tool == .stamp, "\(tool)")
             XCTAssertEqual(layout.isEmpty, tool == .select, "\(tool)")
         }
+        for tool in [AnnotationToolKind.line, .ruler] {
+            let layout = AnnotationOptionsLayout(tool: tool)
+            XCTAssertTrue(layout.showsStrokeWidth && layout.showsOpacity && layout.showsPalette, "\(tool)")
+        }
+        XCTAssertFalse(AnnotationOptionsLayout(tool: .spotlight).showsPalette, "A spotlight only dims")
+        XCTAssertFalse(AnnotationOptionsLayout(tool: .stamp).showsPalette, "An emoji has its own colors")
+    }
+
+    // MARK: - Line, ruler, spotlight, magnifier, stamp; per-tool styles; toolbar settings
+
+    func testHistoryWrittenBeforeNewStyleOptionsStillReads() throws {
+        // A style as an earlier version saved it: no fill, font, or outline.
+        let old = Data(#"{"color":{"r":1,"g":2,"b":3,"a":255},"stroke_width":5,"font_size":18,"opacity":0.5,"curved_arrow":true,"text_bold":true,"text_background":false}"#.utf8)
+        let style = try JSONDecoder().decode(FfiAnnotationStyle.self, from: old)
+        XCTAssertEqual(style.stroke_width, 5)
+        XCTAssertEqual(style.opacity, 0.5)
+        XCTAssertTrue(style.curved_arrow)
+        XCTAssertFalse(style.filled)
+        XCTAssertEqual(style.text_font, .system)
+        XCTAssertFalse(style.text_outline)
+
+        // A font this version does not know falls back to the system font, not a failed read.
+        let unknownFont = Data(#"{"color":{"r":1,"g":2,"b":3,"a":255},"stroke_width":5,"font_size":18,"text_font":"gothic"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(FfiAnnotationStyle.self, from: unknownFont).text_font, .system)
+    }
+
+    func testNewAnnotationKindsRoundTripAndMove() throws {
+        var style = FfiAnnotationStyle(color: .blue, stroke_width: 3, font_size: 18)
+        style.filled = true
+        style.text_font = .serif
+        style.text_outline = true
+        let rect = FfiRect(min: FfiPoint(x: 10, y: 10), max: FfiPoint(x: 60, y: 40))
+        let items: [AnnotationItem] = [
+            .line(start: FfiPoint(x: 0, y: 0), end: FfiPoint(x: 30, y: 40), style: style),
+            .ruler(start: FfiPoint(x: 0, y: 0), end: FfiPoint(x: 30, y: 40), style: style, px_per_pt: 2),
+            .spotlight(rect: rect, dim: 0.5),
+            .magnifier(rect: rect, zoom: 2, style: style),
+            .stamp(position: FfiPoint(x: 20, y: 20), symbol: "⭐️", size: 40),
+            .rect(rect: rect, style: style, corner_radius: 0)
+        ]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(items)
+        let decoded = try JSONDecoder().decode([AnnotationItem].self, from: data)
+        XCTAssertEqual(try encoder.encode(decoded), data)
+        XCTAssertEqual(decoded.map(\.toolKind), [.line, .ruler, .spotlight, .magnifier, .stamp, .rect])
+
+        for item in items {
+            let moved = item.translated(dx: 5, dy: -3)
+            let before = item.boundingBox
+            let after = moved.boundingBox
+            XCTAssertEqual(after.minX - before.minX, 5, accuracy: 0.01, "\(item.toolKind)")
+            XCTAssertEqual(after.minY - before.minY, -3, accuracy: 0.01, "\(item.toolKind)")
+        }
+
+        // A line and a ruler are dragged by their ends.
+        let line = items[0]
+        XCTAssertNotNil(line.endpoints)
+        XCTAssertFalse(line.hasResizeHandles)
+        let stretched = line.withEndpoints(start: CGPoint(x: 1, y: 2), end: CGPoint(x: 50, y: 60))
+        XCTAssertEqual(stretched.endpoints?.end, CGPoint(x: 50, y: 60))
+        XCTAssertNil(items[2].endpoints)
+        XCTAssertTrue(items[2].hasResizeHandles)
+
+        // A line is hit near the line, not across the box it spans.
+        XCTAssertTrue(line.hitTest(at: CGPoint(x: 15, y: 20), preferInterior: true))
+        XCTAssertFalse(line.hitTest(at: CGPoint(x: 28, y: 2), preferInterior: true))
+        // A spotlight is picked by its edge, so what it shows can still be clicked through.
+        XCTAssertTrue(items[2].hitTest(at: CGPoint(x: 10, y: 25), preferInterior: true))
+        XCTAssertFalse(items[2].hitTest(at: CGPoint(x: 35, y: 25), preferInterior: true))
+    }
+
+    func testRulerMeasuresInImagePixels() {
+        let start = FfiPoint(x: 0, y: 0)
+        XCTAssertEqual(ImageExportEngine.rulerLabel(start: start, end: FfiPoint(x: 100, y: 0), pxPerPt: 2), "200 px")
+        XCTAssertEqual(ImageExportEngine.rulerLabel(start: start, end: FfiPoint(x: 30, y: 40), pxPerPt: 1), "50 px  30×40")
+        // Almost straight: no width × height, which would only repeat the length.
+        XCTAssertEqual(ImageExportEngine.rulerLabel(start: start, end: FfiPoint(x: 100, y: 1), pxPerPt: 1), "100 px")
+
+        // Re-editing at another size keeps the label: points shrink, pixels per point grow.
+        let ruler = AnnotationItem.ruler(start: start, end: FfiPoint(x: 100, y: 0), style: FfiAnnotationStyle(color: .red, stroke_width: 2, font_size: 12), px_per_pt: 2)
+        guard case let .ruler(s, e, _, pxPerPt) = HistoryReEditWindowController.scaledAnnotation(ruler, by: 0.5) else {
+            return XCTFail("still a ruler")
+        }
+        XCTAssertEqual(ImageExportEngine.rulerLabel(start: s, end: e, pxPerPt: pxPerPt), "200 px")
+    }
+
+    func testSpotlightsShareOneDimLayer() {
+        let a = FfiRect(min: FfiPoint(x: 0, y: 0), max: FfiPoint(x: 10, y: 10))
+        let b = FfiRect(min: FfiPoint(x: 20, y: 20), max: FfiPoint(x: 30, y: 30))
+        XCTAssertNil(AnnotationItem.spotlightLayer(in: [.highlight(rect: a, color: .yellow)]))
+        let layer = AnnotationItem.spotlightLayer(in: [.spotlight(rect: a, dim: 0.3), .spotlight(rect: b, dim: 0.6)])
+        XCTAssertEqual(layer?.rects.count, 2)
+        XCTAssertEqual(layer?.dim, 0.6)
+    }
+
+    func testEachToolKeepsItsOwnColorAndWidth() {
+        var config = AppConfigModel.defaultConfig()
+        config.remember_annotation_style = false
+        let state = OverlayToolbarState()
+        state.restoreRemembered(config: config)
+        let base = state.selectedColor
+
+        state.activeTool = .rect
+        XCTAssertEqual(state.selectedColor, base, "A tool not used yet starts from the base color")
+        state.selectedColor = .green
+        state.strokeWidth = 9
+
+        state.activeTool = .highlight
+        XCTAssertEqual(state.selectedColor, .yellow, "Highlights start yellow")
+        state.activeTool = .arrow
+        XCTAssertEqual(state.selectedColor, base)
+        XCTAssertNotEqual(state.strokeWidth, 9)
+
+        state.activeTool = .rect
+        XCTAssertEqual(state.selectedColor, .green)
+        XCTAssertEqual(state.strokeWidth, 9)
+
+        // A mosaic has no color, so picking one with it does not change the base.
+        var memory = ToolStyleMemory()
+        memory.record(color: .purple, for: .mosaic)
+        XCTAssertNil(memory.color(for: .mosaic))
+        memory.record(strokeWidth: 6, for: .counter)
+        XCTAssertNil(memory.strokeWidth(for: .counter))
+
+        // Pins remember per tool the same way.
+        let pin = PinControlState(windowOpacity: 1, annotationDefaults: AnnotationDefaults(config: AppConfigModel.defaultConfig()))
+        pin.activeTool = .rect
+        pin.selectedColor = .blue
+        pin.activeTool = .highlight
+        XCTAssertEqual(pin.selectedColor, .yellow)
+        pin.activeTool = .rect
+        XCTAssertEqual(pin.selectedColor, .blue)
+    }
+
+    func testRememberedStyleFromAnEarlierVersionStillRestores() throws {
+        let saved = UserDefaults.standard.data(forKey: AnnotationStyleMemory.storageKey)
+        defer {
+            if let saved {
+                UserDefaults.standard.set(saved, forKey: AnnotationStyleMemory.storageKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: AnnotationStyleMemory.storageKey)
+            }
+        }
+        var config = AppConfigModel.defaultConfig()
+        config.remember_annotation_style = true
+        let first = OverlayToolbarState()
+        first.restoreRemembered(config: config)
+        first.stampSymbol = "🔥"
+        first.filled = true
+        first.activeTool = .arrow
+        first.selectedColor = .purple
+        first.remember(config: config)
+
+        let second = OverlayToolbarState()
+        second.restoreRemembered(config: config)
+        XCTAssertEqual(second.stampSymbol, "🔥")
+        XCTAssertTrue(second.filled)
+        second.activeTool = .arrow
+        XCTAssertEqual(second.selectedColor, .purple)
+
+        // Stored by an earlier version: none of the new keys.
+        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(UserDefaults.standard.data(forKey: AnnotationStyleMemory.storageKey))) as? [String: Any])
+        for key in ["filled", "textFont", "textOutline", "spotlightDim", "magnifierZoom", "stampSymbol", "stampSize", "toolStyles"] {
+            stored.removeValue(forKey: key)
+        }
+        UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: stored), forKey: AnnotationStyleMemory.storageKey)
+        XCTAssertNotNil(AnnotationStyleMemory.lastUsed)
+        let third = OverlayToolbarState()
+        third.restoreRemembered(config: config)
+        XCTAssertEqual(third.stampSymbol, StampSymbols.defaultSymbol)
+        XCTAssertFalse(third.filled)
+    }
+
+    func testToolbarToolsAndAppearanceSettings() throws {
+        var config = AppConfigModel.defaultConfig()
+        XCTAssertEqual(config.hiddenAnnotationTools, Set(AnnotationToolKind.hiddenByDefault))
+        XCTAssertEqual(config.floating_bar_appearance, .dark)
+
+        config.hiddenAnnotationTools = [.mosaic, .select]
+        XCTAssertEqual(config.hiddenAnnotationTools, [.mosaic], "Select is always on the toolbar")
+        XCTAssertEqual(config.annotation_toolbar_hidden, ["mosaic"])
+
+        // A tool from a later version is kept, not dropped, when the list is changed here.
+        config.annotation_toolbar_hidden = ["blur", "ruler"]
+        XCTAssertEqual(config.hiddenAnnotationTools, [.ruler])
+        config.hiddenAnnotationTools = [.ruler, .stamp]
+        XCTAssertEqual(config.annotation_toolbar_hidden, ["ruler", "stamp", "blur"])
+
+        // Settings written before these existed read with the defaults.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AppConfigModel.defaultConfig())) as? [String: Any])
+        json.removeValue(forKey: "annotation_toolbar_hidden")
+        json["floating_bar_appearance"] = "sepia"
+        let read = try JSONDecoder().decode(AppConfigModel.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(read.hiddenAnnotationTools, Set(AnnotationToolKind.hiddenByDefault))
+        XCTAssertEqual(read.floating_bar_appearance, .dark)
+        XCTAssertNil(FloatingBarAppearance.system.nsAppearance)
+
+        XCTAssertEqual(SettingAnchor.firstMatch("ruler", in: .annotation), .annotationTools)
+        XCTAssertEqual(SettingAnchor.firstMatch("外观", in: .annotation), .barAppearance)
     }
 
     func testAnnotationToolKeysAreSharedAndDistinct() {
-        XCTAssertEqual(AnnotationToolKind.allCases.map(\.shortcutKey).joined(), "VREAPMHXN")
+        XCTAssertEqual(AnnotationToolKind.allCases.map(\.shortcutKey).joined(), "VREALPMHXNUFZK")
         XCTAssertEqual(Set(AnnotationToolKind.allCases.map(\.shortcutKey)).count, AnnotationToolKind.allCases.count)
         for tool in AnnotationToolKind.allCases {
             XCTAssertEqual(AnnotationToolKind(shortcutKey: tool.shortcutKey), tool)
             XCTAssertEqual(AnnotationToolKind(shortcutKey: tool.shortcutKey.lowercased()), tool)
         }
-        for other in ["c", "g", "t", "o", "", "rr"] {
+        for other in ["c", "g", "t", "o", "i", "s", "w", "", "rr"] {
             XCTAssertNil(AnnotationToolKind(shortcutKey: other), other)
         }
     }
@@ -2407,7 +2611,7 @@ final class MyShotAppTests: XCTestCase {
         // The pin's own keys still work while annotating.
         XCTAssertEqual(PinKeyAction.forKey("c", isAnnotating: true, isCompareMode: false), .toggleCompare)
         XCTAssertEqual(PinKeyAction.forKey("g", isAnnotating: true, isCompareMode: true), .togglePixelGrid)
-        XCTAssertNil(PinKeyAction.forKey("z", isAnnotating: true, isCompareMode: false))
+        XCTAssertNil(PinKeyAction.forKey("j", isAnnotating: true, isCompareMode: false))
     }
 
     func testPinAnnotationStyleStartsFromSettingsAndCarriesEveryOption() {

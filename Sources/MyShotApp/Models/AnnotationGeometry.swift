@@ -13,6 +13,44 @@ extension AnnotationItem {
         case .highlight: return .highlight
         case .text: return .text
         case .counter: return .counter
+        case .line: return .line
+        case .ruler: return .ruler
+        case .spotlight: return .spotlight
+        case .magnifier: return .magnifier
+        case .stamp: return .stamp
+        }
+    }
+
+    /// Whether the selected annotation shows eight resize handles around its box. Arrows, lines,
+    /// and rulers are changed by their ends instead, and a step number keeps its size.
+    var hasResizeHandles: Bool {
+        switch self {
+        case .rect, .ellipse, .mosaic, .highlight, .freehand, .text, .spotlight, .magnifier, .stamp:
+            return true
+        case .arrow, .line, .ruler, .counter:
+            return false
+        }
+    }
+
+    /// The two ends of an arrow, line, or ruler, which are moved one at a time; nil for other kinds.
+    var endpoints: (start: CGPoint, end: CGPoint)? {
+        switch self {
+        case let .arrow(start, end, _), let .line(start, end, _), let .ruler(start, end, _, _):
+            return (CGPoint(x: CGFloat(start.x), y: CGFloat(start.y)), CGPoint(x: CGFloat(end.x), y: CGFloat(end.y)))
+        default:
+            return nil
+        }
+    }
+
+    /// The same arrow, line, or ruler with new ends; any other kind is returned unchanged.
+    func withEndpoints(start: CGPoint, end: CGPoint) -> AnnotationItem {
+        let s = FfiPoint(x: Float(start.x), y: Float(start.y))
+        let e = FfiPoint(x: Float(end.x), y: Float(end.y))
+        switch self {
+        case let .arrow(_, _, style): return .arrow(start: s, end: e, style: style)
+        case let .line(_, _, style): return .line(start: s, end: e, style: style)
+        case let .ruler(_, _, style, pxPerPt): return .ruler(start: s, end: e, style: style, px_per_pt: pxPerPt)
+        default: return self
         }
     }
 
@@ -21,14 +59,16 @@ extension AnnotationItem {
         case let .rect(r, _, _),
              let .ellipse(r, _),
              let .mosaic(r, _, _, _),
-             let .highlight(r, _):
+             let .highlight(r, _),
+             let .spotlight(r, _),
+             let .magnifier(r, _, _):
             return CGRect(
                 x: CGFloat(min(r.min.x, r.max.x)),
                 y: CGFloat(min(r.min.y, r.max.y)),
                 width: CGFloat(abs(r.max.x - r.min.x)),
                 height: CGFloat(abs(r.max.y - r.min.y))
             )
-        case let .arrow(start, end, _):
+        case let .arrow(start, end, _), let .line(start, end, _), let .ruler(start, end, _, _):
             let minX = CGFloat(min(start.x, end.x))
             let minY = CGFloat(min(start.y, end.y))
             let maxX = CGFloat(max(start.x, end.x))
@@ -49,9 +89,8 @@ extension AnnotationItem {
             return CGRect(x: minX, y: minY, width: max(8, maxX - minX), height: max(8, maxY - minY))
         case let .text(pos, content, style):
             let fontSize = max(12.0, CGFloat(style.font_size))
-            let weight: NSFont.Weight = style.text_bold ? .bold : .medium
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: fontSize, weight: weight)
+                .font: ImageExportEngine.annotationFont(size: fontSize, style: style)
             ]
             let measured = (content as NSString).size(withAttributes: attrs)
             let padX: CGFloat = style.text_background ? 8.0 : 4.0
@@ -64,6 +103,12 @@ extension AnnotationItem {
             )
         case let .counter(pos, _, _):
             return CGRect(x: CGFloat(pos.x) - 13, y: CGFloat(pos.y) - 13, width: 26, height: 26)
+        case let .stamp(pos, symbol, size):
+            return ImageExportEngine.stampBounds(
+                center: CGPoint(x: CGFloat(pos.x), y: CGFloat(pos.y)),
+                symbol: symbol,
+                size: CGFloat(size)
+            )
         }
     }
 
@@ -116,6 +161,33 @@ extension AnnotationItem {
                 strokeWidth: CGFloat(style.stroke_width),
                 curved: style.curved_arrow
             )
+
+        case let .line(start, end, style), let .ruler(start, end, style, _):
+            let tol = max(9.0, CGFloat(style.stroke_width) * 0.8 + 5.0)
+            return AnnotationItem.distanceFromPointToSegment(
+                pt,
+                CGPoint(x: CGFloat(start.x), y: CGFloat(start.y)),
+                CGPoint(x: CGFloat(end.x), y: CGFloat(end.y))
+            ) <= tol
+
+        case .spotlight:
+            // Only its edge: the clear area holds what the other annotations point at, and a click
+            // there should reach them.
+            let rect = boundingBox
+            guard rect.insetBy(dx: -8, dy: -8).contains(pt) else { return false }
+            let inner = rect.insetBy(dx: 8, dy: 8)
+            return inner.isNull || inner.width <= 0 || inner.height <= 0 || !inner.contains(pt)
+
+        case .magnifier:
+            let rect = boundingBox
+            let rx = max(1.0, rect.width * 0.5)
+            let ry = max(1.0, rect.height * 0.5)
+            let dx = pt.x - rect.midX
+            let dy = pt.y - rect.midY
+            return (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1.15
+
+        case .stamp:
+            return boundingBox.insetBy(dx: -4, dy: -4).contains(pt)
 
         case let .freehand(points, style):
             guard points.count >= 2 else { return false }
@@ -179,6 +251,16 @@ extension AnnotationItem {
             return .text(position: shiftPt(pos), content: content, style: style)
         case let .counter(pos, number, style):
             return .counter(position: shiftPt(pos), number: number, style: style)
+        case let .line(start, end, style):
+            return .line(start: shiftPt(start), end: shiftPt(end), style: style)
+        case let .ruler(start, end, style, pxPerPt):
+            return .ruler(start: shiftPt(start), end: shiftPt(end), style: style, px_per_pt: pxPerPt)
+        case let .spotlight(r, dim):
+            return .spotlight(rect: shiftRect(r), dim: dim)
+        case let .magnifier(r, zoom, style):
+            return .magnifier(rect: shiftRect(r), zoom: zoom, style: style)
+        case let .stamp(pos, symbol, size):
+            return .stamp(position: shiftPt(pos), symbol: symbol, size: size)
         }
     }
 
@@ -219,7 +301,18 @@ extension AnnotationItem {
                 content: content,
                 style: updated
             )
-        case .arrow, .counter:
+        case let .spotlight(_, dim):
+            return .spotlight(rect: newFfiRect, dim: dim)
+        case let .magnifier(_, zoom, style):
+            return .magnifier(rect: newFfiRect, zoom: zoom, style: style)
+        case let .stamp(_, symbol, size):
+            let factor = newRect.height / max(8.0, oldRect.height)
+            return .stamp(
+                position: FfiPoint(x: Float(newRect.midX), y: Float(newRect.midY)),
+                symbol: symbol,
+                size: max(AnnotationStyleMemory.stampSizeRange.lowerBound, min(AnnotationStyleMemory.stampSizeRange.upperBound, Float(CGFloat(size) * factor)))
+            )
+        case .arrow, .counter, .line, .ruler:
             return self
         }
     }
