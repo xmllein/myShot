@@ -38,9 +38,33 @@ final class OCRResultState: ObservableObject {
         self.isLoading = isLoading
     }
 
+    /// Whether there is text to copy or merge; spaces and line breaks alone count as none.
+    var hasText: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var copiedGeneration = 0
+
+    /// Shows "Copied" for a moment; copying again restarts the moment instead of the first
+    /// copy's timer hiding it early.
+    func flashCopied() {
+        copiedGeneration += 1
+        let current = copiedGeneration
+        withAnimation { copiedToast = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.copiedGeneration == current else { return }
+            withAnimation { self.copiedToast = false }
+        }
+    }
+
+    /// Whether the last recognition found no text. Deleting all the text while editing does not
+    /// set it, so the editor stays to type into.
+    @Published private(set) var foundNoText = false
+
     func finish(with recognized: String) {
         mergeLines = false
         text = recognized
+        foundNoText = recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         isLoading = false
     }
 
@@ -76,7 +100,9 @@ struct OCRResultView: View {
                         .font(.system(size: 14, weight: .semibold))
                     Text(state.isLoading
                          ? L10n.t("正在本机识别…", "Recognizing on this Mac…")
-                         : L10n.t("本机识别 · \(state.text.count) 个字符，可直接修改", "Recognized on this Mac · \(state.text.count) characters, editable"))
+                         : !state.foundNoText
+                         ? L10n.t("本机识别 · \(state.text.count) 个字符，可直接修改", "Recognized on this Mac · \(state.text.count) characters, editable")
+                         : L10n.t("本机识别 · 没有找到文字", "Recognized on this Mac · no text found"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -138,7 +164,7 @@ struct OCRResultView: View {
                         systemImage: "text.alignleft"
                     )
                 }
-                .disabled(state.isLoading || state.text.isEmpty)
+                .disabled(state.isLoading || !state.hasText)
 
                 Spacer()
 
@@ -147,14 +173,11 @@ struct OCRResultView: View {
 
                 Button {
                     ClipboardService.copyText(state.text)
-                    withAnimation { state.copiedToast = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                        withAnimation { state.copiedToast = false }
-                    }
+                    state.flashCopied()
                 } label: {
                     Label(L10n.t("复制", "Copy"), systemImage: "doc.on.doc")
                 }
-                .disabled(state.isLoading || state.text.isEmpty)
+                .disabled(state.isLoading || !state.hasText)
 
                 Button {
                     ClipboardService.copyText(state.text)
@@ -166,7 +189,7 @@ struct OCRResultView: View {
                 // ⌘↩ rather than ↩: Return must insert a line break while editing the text.
                 .keyboardShortcut(.return, modifiers: .command)
                 .help(L10n.t("复制全部文字并关闭 (⌘↩)", "Copy all the text and close (⌘↩)"))
-                .disabled(state.isLoading || state.text.isEmpty)
+                .disabled(state.isLoading || !state.hasText)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -186,7 +209,7 @@ struct OCRResultView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        } else if state.foundNoText {
             VStack(spacing: 10) {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(.system(size: 36))
@@ -194,7 +217,8 @@ struct OCRResultView: View {
                 Text(L10n.t("未识别到文字", "No Text Detected"))
                     .font(.headline)
                     .foregroundStyle(.secondary)
-                Text(L10n.t("试试框选更清晰的文字", "Try selecting clearer text"))
+                // The language menu is right above: a wrong language is a common reason.
+                Text(L10n.t("试试换一种识别语言，或框选更清晰的文字", "Try another text language, or select clearer text"))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
