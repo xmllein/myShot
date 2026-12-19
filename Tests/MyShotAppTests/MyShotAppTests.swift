@@ -2582,6 +2582,89 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(SettingAnchor.firstMatch("外观", in: .annotation), .barAppearance)
     }
 
+    func testToolDefaultsFromSettings() throws {
+        var config = AppConfigModel.defaultConfig()
+        config.remember_annotation_style = false
+        XCTAssertEqual(config.annotation_tool_defaults, .builtInDefaults)
+        XCTAssertNil(AnnotationDefaults(config: config).tools, "Built-in tool defaults are not stored")
+
+        config.annotation_tool_defaults.colors[AnnotationToolKind.arrow.rawValue] = .blue
+        config.annotation_tool_defaults.strokeWidths[AnnotationToolKind.arrow.rawValue] = 7
+        config.annotation_tool_defaults.colors[AnnotationToolKind.highlight.rawValue] = nil
+        XCTAssertNotNil(AnnotationDefaults(config: config).tools)
+
+        let state = OverlayToolbarState()
+        state.restoreRemembered(config: config)
+        let base = state.selectedColor
+        state.activeTool = .arrow
+        XCTAssertEqual(state.selectedColor, .blue)
+        XCTAssertEqual(state.strokeWidth, 7)
+        state.activeTool = .highlight
+        XCTAssertEqual(state.selectedColor, base, "A tool taken back to the default uses the base color")
+        state.activeTool = .rect
+        XCTAssertEqual(state.selectedColor, base)
+        // A color picked during the capture wins over the tool's default.
+        state.activeTool = .arrow
+        state.selectedColor = .green
+        state.activeTool = .rect
+        state.activeTool = .arrow
+        XCTAssertEqual(state.selectedColor, .green)
+
+        let pin = PinControlState(windowOpacity: 1, annotationDefaults: AnnotationDefaults(config: config))
+        pin.activeTool = .rect
+        pin.activeTool = .arrow
+        XCTAssertEqual(pin.selectedColor, .blue)
+        XCTAssertEqual(pin.strokeWidth, 7)
+
+        // A settings file from before tool defaults gets the built-in ones.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AppConfigModel.defaultConfig())) as? [String: Any])
+        json.removeValue(forKey: "annotation_tool_defaults")
+        let read = try JSONDecoder().decode(AppConfigModel.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(read.annotation_tool_defaults, .builtInDefaults)
+
+        var memory = ToolStyleMemory.builtInDefaults
+        memory.clear(.highlight)
+        XCTAssertNil(memory.color(for: .highlight, defaults: ToolStyleMemory()))
+        XCTAssertFalse(ToolStyleMemory.styledTools.contains(.mosaic), "A mosaic has no color or width")
+        XCTAssertTrue(ToolStyleMemory.styledTools.contains(.counter))
+        XCTAssertEqual(SettingAnchor.firstMatch("per-tool", in: .annotation), .toolDefaults)
+    }
+
+    func testRememberedStyleSurvivesWhileToolDefaultsAreBuiltIn() {
+        let saved = AnnotationStyleMemory.lastUsed
+        defer { AnnotationStyleMemory.lastUsed = saved }
+        var config = AppConfigModel.defaultConfig()
+        config.remember_annotation_style = true
+        let first = OverlayToolbarState()
+        first.restoreRemembered(config: config)
+        first.activeTool = .arrow
+        first.selectedColor = .purple
+        first.remember(config: config)
+
+        let second = OverlayToolbarState()
+        second.restoreRemembered(config: config)
+        second.activeTool = .arrow
+        XCTAssertEqual(second.selectedColor, .purple)
+
+        // Changing a tool's default starts from the new defaults, like any other default.
+        config.annotation_tool_defaults.colors[AnnotationToolKind.arrow.rawValue] = .blue
+        let third = OverlayToolbarState()
+        third.restoreRemembered(config: config)
+        third.activeTool = .arrow
+        XCTAssertEqual(third.selectedColor, .blue)
+    }
+
+    func testOpenedImageScaleComesFromItsResolution() {
+        XCTAssertEqual(ImageFileLoader.pixelsPerPoint(pixelWidth: 2880, pointWidth: 1440), 2)
+        XCTAssertEqual(ImageFileLoader.pixelsPerPoint(pixelWidth: 800, pointWidth: 800), 1)
+        XCTAssertEqual(ImageFileLoader.pixelsPerPoint(pixelWidth: 300, pointWidth: 600), 1, "Never below one pixel per point")
+        XCTAssertEqual(ImageFileLoader.pixelsPerPoint(pixelWidth: 9000, pointWidth: 1000), 3)
+        XCTAssertEqual(ImageFileLoader.pixelsPerPoint(pixelWidth: 100, pointWidth: 0), 1)
+        XCTAssertTrue(ImageFileLoader.isImageFile(URL(fileURLWithPath: "/tmp/nothing-here.png")))
+        XCTAssertFalse(ImageFileLoader.isImageFile(URL(fileURLWithPath: "/tmp/nothing-here.txt")))
+        XCTAssertFalse(ImageFileLoader.isImageFile(URL(string: "myshot://capture")!))
+    }
+
     func testAnnotationToolKeysAreSharedAndDistinct() {
         XCTAssertEqual(AnnotationToolKind.allCases.map(\.shortcutKey).joined(), "VREALPMHXNUFZK")
         XCTAssertEqual(Set(AnnotationToolKind.allCases.map(\.shortcutKey)).count, AnnotationToolKind.allCases.count)

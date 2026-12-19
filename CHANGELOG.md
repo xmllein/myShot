@@ -17,8 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Text fonts and outline**: text can use the system, rounded, serif, or monospaced font, and *Outline* draws it with a contrasting edge so it reads over any background.
 - **Choose the toolbar's tools**: *Settings → Annotate → Toolbar* has a checkbox per tool. Unchecked tools move into a *More Tools* button at the end of the tools (which shows the tool in use when it is one of them); their keys still work. The ruler, spotlight, magnifier, and stamps start there.
 - **Toolbar appearance**: *Always Dark* (as before) or *Match System*, for the capture and pin toolbars.
+- **Open Image…** in the menu bar menu opens an image file in the editor, to annotate it and then copy, save, or pin it (T) as with a capture. myShot is also offered under *Open With* in Finder for images. A Retina capture saved at 144 dpi opens at its on-screen size.
+- **Per-tool defaults** in *Settings → Annotate*: pick a tool and give it its own default color and width, such as a blue arrow and a red rectangle; *Default* follows the color and width above. Highlights starting yellow and magnifiers white, which were rules you could not see, are shown there and can be changed. *Reset All Tools* puts them back.
+- **The scroll wheel says what it changed**: a note by the pointer shows the new width, text size, redaction size, stamp size, or dim while scrolling, and says so when a highlight or step number has a fixed size instead of seeming to do nothing.
 
 ### Changed
+- **Copying a color before selecting keeps the capture open.** H, ⇧H, R, and C copy the color under the pointer and say so by the pointer; Esc leaves as always. R and H are also the rectangle and highlight keys, and one pressed a moment before dragging a selection used to end the capture.
 - **Each tool keeps its own color and width.** Changing the color of the rectangle no longer changes the arrow's; highlights start yellow and magnifiers start with a white border. With *Remember the last style* on, each tool's style is kept for the next capture. Pins remember per tool while they are open.
 
 ## [1.0.8] - 2026-12-18

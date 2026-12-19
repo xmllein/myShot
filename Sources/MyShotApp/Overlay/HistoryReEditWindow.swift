@@ -10,6 +10,7 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         annotations: [AnnotationItem],
         scaleFactor: CGFloat,
         config: AppConfigModel,
+        title: String? = nil,
         onFinish: @escaping (CaptureOverlayResult) -> Void,
         onClose: @escaping () -> Void
     ) {
@@ -49,7 +50,8 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = L10n.t("二次编辑标注 — myShot", "Re-Edit Annotations — myShot")
+        // An image opened from a file is named by it; a capture from history is edited again.
+        win.title = title.map { "\($0) — myShot" } ?? L10n.t("二次编辑标注 — myShot", "Re-Edit Annotations — myShot")
         win.backgroundColor = NSColor(white: 0.11, alpha: 1.0)
         win.isReleasedWhenClosed = false
         self.window = win

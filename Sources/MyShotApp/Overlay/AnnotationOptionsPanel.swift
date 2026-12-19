@@ -58,23 +58,42 @@ extension AnnotationOptionsModel {
     }
 }
 
-/// The color and stroke width each tool was last given, so picking a tool again brings back its
-/// own instead of whatever the previous tool used. A tool not given one yet starts from the base
-/// style (the Settings defaults, or the remembered style), except the few with a natural color of
-/// their own (`startingColors`).
+/// The color and stroke width of each tool. Two uses: what each tool was last given, so picking a
+/// tool again brings back its own instead of whatever the previous tool used; and each tool's
+/// default in *Settings → Annotate* (`AppConfigModel.annotation_tool_defaults`). A tool with
+/// neither starts from the base style (the Settings defaults, or the remembered style).
 struct ToolStyleMemory: Codable, Equatable {
     var colors: [String: FfiRgbaColor] = [:]
     var strokeWidths: [String: Float] = [:]
 
-    /// Highlights start yellow, and a magnifier's rim white.
-    static let startingColors: [AnnotationToolKind: FfiRgbaColor] = [.highlight: .yellow, .magnifier: .white]
+    /// The tool defaults of a new install: highlights start yellow, and a magnifier's rim white.
+    static let builtInDefaults = ToolStyleMemory(colors: [
+        AnnotationToolKind.highlight.rawValue: .yellow,
+        AnnotationToolKind.magnifier.rawValue: .white,
+    ])
 
-    func color(for tool: AnnotationToolKind) -> FfiRgbaColor? {
-        colors[tool.rawValue] ?? Self.startingColors[tool]
+    /// The tools that have a color or a width to set, in toolbar order.
+    static var styledTools: [AnnotationToolKind] {
+        AnnotationToolKind.customizable.filter {
+            let layout = AnnotationOptionsLayout(tool: $0)
+            return layout.showsPalette || layout.showsStrokeWidth
+        }
     }
 
-    func strokeWidth(for tool: AnnotationToolKind) -> Float? {
-        strokeWidths[tool.rawValue]
+    /// The color given to `tool` here, or else its default in `defaults`.
+    func color(for tool: AnnotationToolKind, defaults: ToolStyleMemory = .builtInDefaults) -> FfiRgbaColor? {
+        colors[tool.rawValue] ?? defaults.colors[tool.rawValue]
+    }
+
+    /// The width given to `tool` here, or else its default in `defaults`.
+    func strokeWidth(for tool: AnnotationToolKind, defaults: ToolStyleMemory = .builtInDefaults) -> Float? {
+        strokeWidths[tool.rawValue] ?? defaults.strokeWidths[tool.rawValue]
+    }
+
+    /// Takes `tool` back to the base style.
+    mutating func clear(_ tool: AnnotationToolKind) {
+        colors[tool.rawValue] = nil
+        strokeWidths[tool.rawValue] = nil
     }
 
     mutating func record(color: FfiRgbaColor, for tool: AnnotationToolKind) {

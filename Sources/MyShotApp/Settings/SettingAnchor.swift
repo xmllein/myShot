@@ -8,7 +8,7 @@ enum SettingAnchor: String, CaseIterable, Hashable {
     // Capture
     case crosshair, magnifier, doubleClick, delay, barcodes, dim, captureCursor, desktopIcons, captureSound
     // Annotate
-    case annotationColor, strokeWidth, textSize, redaction, rememberStyle, annotationTools, barAppearance
+    case annotationColor, strokeWidth, textSize, redaction, toolDefaults, rememberStyle, annotationTools, barAppearance
     // Output
     case saveLocation, recordSaveLocation, imageFormat, quality, fileName, afterSaving, whenDone, history
     // Beautify
@@ -29,7 +29,7 @@ enum SettingAnchor: String, CaseIterable, Hashable {
             return .hotkeys
         case .crosshair, .magnifier, .doubleClick, .delay, .barcodes, .dim, .captureCursor, .desktopIcons, .captureSound:
             return .capture
-        case .annotationColor, .strokeWidth, .textSize, .redaction, .rememberStyle, .annotationTools, .barAppearance:
+        case .annotationColor, .strokeWidth, .textSize, .redaction, .toolDefaults, .rememberStyle, .annotationTools, .barAppearance:
             return .annotation
         case .saveLocation, .recordSaveLocation, .imageFormat, .quality, .fileName, .afterSaving, .whenDone, .history:
             return .output
@@ -70,6 +70,7 @@ enum SettingAnchor: String, CaseIterable, Hashable {
         case .strokeWidth: return ("线宽 粗细", "stroke width thickness")
         case .textSize: return ("文字字号 字号 文字", "text size font")
         case .redaction: return ("打码方式 打码强度 打码 马赛克 毛玻璃", "redaction style strength mosaic pixelate frosted blur")
+        case .toolDefaults: return ("各工具默认 每个工具 工具颜色 高亮颜色 箭头颜色", "per-tool defaults each tool color highlight arrow")
         case .rememberStyle: return ("记住上次使用的样式 记住 样式", "remember the last style")
         case .annotationTools:
             return ("工具栏上的工具 工具栏 工具 隐藏 直线 标尺 测距 聚光灯 表情 贴纸",
