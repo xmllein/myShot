@@ -90,6 +90,15 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(decoded.hide_menu_bar_icon)
     }
 
+    func testSettingsPickersKeepASavedValueThatIsNoPreset() {
+        // A preset in effect: the picker lists only the presets.
+        XCTAssertEqual(PickerChoices.presets([50, 100, 200, 500], including: 200), [50, 100, 200, 500])
+        // A value from a hand-edited or imported file is listed in order, so the picker isn't blank.
+        XCTAssertEqual(PickerChoices.presets([50, 100, 200, 500], including: 1000), [50, 100, 200, 500, 1000])
+        XCTAssertEqual(PickerChoices.presets([0, 3, 5], including: 2), [0, 2, 3, 5])
+        XCTAssertEqual(PickerChoices.presets([1, 3, 5, 10] as [UInt32], including: 7), [1, 3, 5, 7, 10])
+    }
+
     func testSettingsSearchFindsPagesInEitherLanguage() {
         XCTAssertEqual(PrefCategory.allCases.filter { $0.matches(search: "") }.count, PrefCategory.allCases.count)
         XCTAssertTrue(PrefCategory.beautify.matches(search: "Watermark"))

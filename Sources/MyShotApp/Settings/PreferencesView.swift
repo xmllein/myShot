@@ -83,7 +83,7 @@ enum PrefCategory: String, CaseIterable, Identifiable {
         case .beautify:
             return L10n.t("圆角、窗口阴影、设备外壳、背景和水印", "Rounded corners, window shadow, device frame, backdrop, and watermark", isEnglish: isEnglish)
         case .annotation:
-            return L10n.t("默认颜色、线宽、字号和打码方式", "Default color, stroke, text size, and redaction", isEnglish: isEnglish)
+            return L10n.t("默认样式、各工具的颜色和线宽，以及工具栏", "Default style, each tool’s color and width, and the toolbar", isEnglish: isEnglish)
         case .pin:
             return L10n.t("让图片置顶显示", "Keep images on top", isEnglish: isEnglish)
         case .general:
@@ -601,6 +601,8 @@ struct PreferencesView: View {
                     shortcutRow(title: L10n.t("矩形 / 椭圆 / 箭头", "Rectangle / Ellipse / Arrow", isEnglish: en), key: "R / E / A")
                     shortcutRow(title: L10n.t("画笔 / 马赛克 / 高亮", "Pen / Mosaic / Highlight", isEnglish: en), key: "P / M / H")
                     shortcutRow(title: L10n.t("文字 / 序号", "Text / Step Number", isEnglish: en), key: "X / N")
+                    shortcutRow(title: L10n.t("直线 / 标尺", "Line / Ruler", isEnglish: en), key: "L / U")
+                    shortcutRow(title: L10n.t("聚光灯 / 放大镜 / 表情", "Spotlight / Magnifier / Stamp", isEnglish: en), key: "F / Z / K")
                     shortcutRow(title: L10n.t("撤销 / 重做", "Undo / Redo", isEnglish: en), key: "⌘Z / ⌘⇧Z")
                     shortcutRow(title: L10n.t("复制 / 保存 / 另存为", "Copy / Save / Save As", isEnglish: en), key: "Enter / Space / ⌘⇧S")
                     shortcutRow(title: L10n.t("贴图 / 取消", "Pin / Cancel", isEnglish: en), key: "T / Esc")
@@ -608,7 +610,7 @@ struct PreferencesView: View {
                 } header: {
                     Text(L10n.t("框选后", "After Selecting", isEnglish: en))
                 } footer: {
-                    Text(L10n.t("标注时滚动滚轮，可调粗细、字号和马赛克大小。", "While annotating, scroll to adjust width, font size, or mosaic size.", isEnglish: en))
+                    Text(L10n.t("标注时滚动滚轮，可调粗细、字号、打码大小、表情大小和聚光灯的变暗程度。", "While annotating, scroll to adjust the width, font size, redaction size, stamp size, or spotlight dim.", isEnglish: en))
                 }
 
                 Section {
@@ -673,10 +675,9 @@ struct PreferencesView: View {
                 .settingAnchor(.doubleClick, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("延时截图等待", "Delayed capture waits", isEnglish: en), selection: $store.config.delay_seconds) {
-                    Text(L10n.t("1 秒", "1 sec", isEnglish: en)).tag(UInt32(1))
-                    Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(UInt32(3))
-                    Text(L10n.t("5 秒", "5 sec", isEnglish: en)).tag(UInt32(5))
-                    Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(UInt32(10))
+                    ForEach(PickerChoices.presets([1, 3, 5, 10] as [UInt32], including: store.config.delay_seconds), id: \.self) { seconds in
+                        Text(L10n.t("\(seconds) 秒", "\(seconds) sec", isEnglish: en)).tag(seconds)
+                    }
                 }
                 .settingAnchor(.delay, highlighted: highlightedAnchors)
 
@@ -924,10 +925,9 @@ struct PreferencesView: View {
                         }
                     }
                     Picker(L10n.t("缩略图停留", "Thumbnail stays for", isEnglish: en), selection: $store.config.thumbnail_duration_seconds) {
-                        Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
-                        Text(L10n.t("6 秒", "6 sec", isEnglish: en)).tag(6)
-                        Text(L10n.t("10 秒", "10 sec", isEnglish: en)).tag(10)
-                        Text(L10n.t("30 秒", "30 sec", isEnglish: en)).tag(30)
+                        ForEach(PickerChoices.presets([3, 6, 10, 30], including: store.config.thumbnail_duration_seconds), id: \.self) { seconds in
+                            Text(L10n.t("\(seconds) 秒", "\(seconds) sec", isEnglish: en)).tag(seconds)
+                        }
                     }
                 }
             } header: {
@@ -943,10 +943,9 @@ struct PreferencesView: View {
                     .settingAnchor(.history, highlighted: highlightedAnchors)
                 if store.config.history_enabled {
                     Picker(L10n.t("最多保留", "Keep up to", isEnglish: en), selection: $store.config.history_max_items) {
-                        Text("50").tag(50)
-                        Text("100").tag(100)
-                        Text("200").tag(200)
-                        Text("500").tag(500)
+                        ForEach(PickerChoices.presets([50, 100, 200, 500], including: store.config.history_max_items), id: \.self) { count in
+                            Text("\(count)").tag(count)
+                        }
                     }
                 }
                 HStack {
@@ -1313,18 +1312,20 @@ struct PreferencesView: View {
                 .settingAnchor(.resolution, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("GIF 最大宽度", "GIF maximum width", isEnglish: en), selection: $store.config.record_gif_max_width) {
-                    Text("480 px").tag(480)
-                    Text("640 px").tag(640)
-                    Text("960 px").tag(960)
-                    Text("1280 px").tag(1280)
+                    ForEach(PickerChoices.presets([480, 640, 960, 1280], including: store.config.record_gif_max_width), id: \.self) { width in
+                        Text("\(width) px").tag(width)
+                    }
                 }
                 .disabled(store.config.record_format != .gif)
                 .settingAnchor(.gifWidth, highlighted: highlightedAnchors)
 
                 Picker(L10n.t("开始前倒计时", "Countdown", isEnglish: en), selection: $store.config.record_countdown_seconds) {
-                    Text(L10n.t("不倒计时", "None", isEnglish: en)).tag(0)
-                    Text(L10n.t("3 秒", "3 sec", isEnglish: en)).tag(3)
-                    Text(L10n.t("5 秒", "5 sec", isEnglish: en)).tag(5)
+                    ForEach(PickerChoices.presets([0, 3, 5], including: store.config.record_countdown_seconds), id: \.self) { seconds in
+                        Text(seconds <= 0
+                             ? L10n.t("不倒计时", "None", isEnglish: en)
+                             : L10n.t("\(seconds) 秒", "\(seconds) sec", isEnglish: en))
+                            .tag(seconds)
+                    }
                 }
                 .settingAnchor(.countdown, highlighted: highlightedAnchors)
             } header: {
@@ -1678,7 +1679,7 @@ struct PreferencesView: View {
                 Text(L10n.t("默认样式", "Default Style", isEnglish: en))
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.t("标注时滚动滚轮，可调粗细、字号和马赛克大小。", "While annotating, scroll to adjust width, font size, or mosaic size.", isEnglish: en))
+                    Text(L10n.t("标注时滚动滚轮，可调粗细、字号、打码大小、表情大小和聚光灯的变暗程度。", "While annotating, scroll to adjust the width, font size, redaction size, stamp size, or spotlight dim.", isEnglish: en))
                     settingLink(L10n.t("标注按键…", "Annotation keys…", isEnglish: en), to: .fixedKeys)
                 }
             }
@@ -1697,7 +1698,12 @@ struct PreferencesView: View {
                     ))
                     if store.config.annotation_tool_defaults != .builtInDefaults {
                         Button(L10n.t("全部恢复初始设置", "Reset All Tools", isEnglish: en)) {
+                            // Every tool's own color and width go at once, so the change can be undone.
+                            let previous = store.config.annotation_tool_defaults
                             store.config.annotation_tool_defaults = .builtInDefaults
+                            showNotice(L10n.t("各工具已恢复初始设置", "Every tool is back to its initial style", isEnglish: en), undo: { [store] in
+                                store.config.annotation_tool_defaults = previous
+                            })
                         }
                         .buttonStyle(.link)
                         .font(.caption)
@@ -1946,7 +1952,8 @@ struct PreferencesView: View {
                     title: L10n.t("不透明度", "Opacity", isEnglish: en),
                     value: Binding(
                         get: { Double(store.config.pin_default_opacity) },
-                        set: { store.config.pin_default_opacity = Float($0) }
+                        // In steps of 5%, like the other percentages on these pages.
+                        set: { store.config.pin_default_opacity = Float(($0 * 20).rounded() / 20) }
                     ),
                     range: 0.2...1.0,
                     readout: "\(Int((store.config.pin_default_opacity * 100).rounded()))%"
