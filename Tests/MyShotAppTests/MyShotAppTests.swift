@@ -2516,10 +2516,10 @@ final class MyShotAppTests: XCTestCase {
     func testRememberedStyleFromAnEarlierVersionStillRestores() throws {
         let saved = UserDefaults.standard.data(forKey: AnnotationStyleMemory.storageKey)
         defer {
+            // Through `lastUsed`, so its cached copy is put back too.
+            AnnotationStyleMemory.lastUsed = saved.flatMap { try? JSONDecoder().decode(AnnotationStyleMemory.self, from: $0) }
             if let saved {
                 UserDefaults.standard.set(saved, forKey: AnnotationStyleMemory.storageKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: AnnotationStyleMemory.storageKey)
             }
         }
         var config = AppConfigModel.defaultConfig()
@@ -2544,8 +2544,10 @@ final class MyShotAppTests: XCTestCase {
         for key in ["filled", "textFont", "textOutline", "spotlightDim", "magnifierZoom", "stampSymbol", "stampSize", "toolStyles"] {
             stored.removeValue(forKey: key)
         }
-        UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: stored), forKey: AnnotationStyleMemory.storageKey)
-        XCTAssertNotNil(AnnotationStyleMemory.lastUsed)
+        // `lastUsed` caches what it read, so the older style is decoded here and handed to it.
+        let older = try JSONDecoder().decode(AnnotationStyleMemory.self, from: JSONSerialization.data(withJSONObject: stored))
+        XCTAssertNil(older.toolStyles)
+        AnnotationStyleMemory.lastUsed = older
         let third = OverlayToolbarState()
         third.restoreRemembered(config: config)
         XCTAssertEqual(third.stampSymbol, StampSymbols.defaultSymbol)
