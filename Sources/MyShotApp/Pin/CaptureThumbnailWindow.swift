@@ -69,6 +69,12 @@ private struct CaptureThumbnailView: View {
                 .onTapGesture { (onOpen ?? onEdit ?? onPin)?() }
                 .onDrag(dragItem)
                 .help(primaryHelp)
+                // A click target with no button of its own: VoiceOver reads it as one and can press it.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(message)
+                .accessibilityHint(primaryHelp)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { (onOpen ?? onEdit ?? onPin)?() }
                 .overlay(alignment: .topLeading) {
                     Button(action: onClose) {
                         Image(systemName: "xmark.circle.fill")
@@ -286,7 +292,13 @@ final class CaptureThumbnailController {
             ctx.duration = 0.18
             panel.animator().alphaValue = 1
         }
-        scheduleDismiss(after: max(1, visibleDuration))
+        // A thumbnail that appears under the pointer gets no "entered" event, so it would fade
+        // while being pointed at; it waits like one the pointer moved onto.
+        if panel.frame.contains(NSEvent.mouseLocation) {
+            model.isHovered = true
+        } else {
+            scheduleDismiss(after: max(1, visibleDuration))
+        }
     }
 
     func close() {

@@ -471,6 +471,22 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(state.text, "改过的文字")
     }
 
+    func testOCRResultStateTellsNoTextFoundFromTextDeleted() {
+        let state = OCRResultState()
+        state.finish(with: " \n ")
+        XCTAssertTrue(state.foundNoText)
+        XCTAssertFalse(state.hasText, "spaces and line breaks alone are nothing to copy")
+
+        state.finish(with: "Hello")
+        XCTAssertFalse(state.foundNoText)
+        XCTAssertTrue(state.hasText)
+
+        // Deleting all the text keeps the editor (not "No Text Detected"), with nothing to copy.
+        state.text = ""
+        XCTAssertFalse(state.foundNoText)
+        XCTAssertFalse(state.hasText)
+    }
+
     func testPreferencesTabFromAutomationURL() throws {
         XCTAssertEqual(
             AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://preferences?tab=record"))),
