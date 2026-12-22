@@ -255,7 +255,7 @@ final class CaptureThumbnailController {
             },
             onClose: { [weak self] in self?.close() },
             dragItem: {
-                if let url = savedURL ?? Self.temporaryPNG(for: image),
+                if let url = savedURL ?? Self.temporaryPNG(for: image, scaleFactor: sf),
                    let provider = NSItemProvider(contentsOf: url) {
                     return provider
                 }
@@ -326,18 +326,14 @@ final class CaptureThumbnailController {
     }
 
     /// A copied capture has no file yet; dragging it writes a PNG to a temporary folder, as pins do.
-    private static func temporaryPNG(for image: CGImage) -> URL? {
+    private static func temporaryPNG(for image: CGImage, scaleFactor: CGFloat) -> URL? {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("myShot-drag", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let url = dir.appendingPathComponent("myShot_\(formatter.string(from: Date())).png")
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        CGImageDestinationAddImage(dest, image, nil)
-        return CGImageDestinationFinalize(dest) ? url : nil
+        return ClipboardService.writeImage(image, to: url, format: .Png, lossyQuality: 1, scaleFactor: scaleFactor) ? url : nil
     }
 }
 

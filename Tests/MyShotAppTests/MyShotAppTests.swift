@@ -1147,6 +1147,12 @@ final class MyShotAppTests: XCTestCase {
             let plain = try XCTUnwrap(ClipboardService.saveImage(img, directory: tempDir.path, format: format, filenameTemplate: "plain"))
             XCTAssertEqual(try dpi(of: plain) ?? 72, 72, accuracy: 0.5)
         }
+
+        // History images too: they are the files dragged and exported from the history window.
+        let store = ScreenshotHistoryStore(directoryURL: tempDir.appendingPathComponent("history", isDirectory: true))
+        let entry = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .copy))
+        XCTAssertEqual(try XCTUnwrap(dpi(of: store.imageURL(for: entry))), 144, accuracy: 0.5)
+        XCTAssertEqual(store.loadImage(for: entry)?.width, img.width, "the pixels stay the same")
     }
 
     // MARK: - v0.3.0 Tests

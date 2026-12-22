@@ -279,7 +279,7 @@ final class ScreenshotHistoryStore: ObservableObject {
     ) -> (item: ScreenshotHistoryItem, bytes: UInt64)? {
         let id = UUID()
         let imgFile = "\(id.uuidString).png"
-        guard writePNG(image, to: dirURL.appendingPathComponent(imgFile), in: dirURL) else { return nil }
+        guard writePNG(image, to: dirURL.appendingPathComponent(imgFile), in: dirURL, scaleFactor: scaleFactor) else { return nil }
 
         // A mosaic (manual or smart redaction) hides content on purpose: keeping the un-redacted raw
         // image would leak it to disk. Store such captures flattened, without raw image or annotations.
@@ -289,7 +289,7 @@ final class ScreenshotHistoryStore: ObservableObject {
         var rawFile: String? = nil
         if !isRedacted, let raw = rawImage {
             let candidate = "\(id.uuidString)_raw.png"
-            if writePNG(raw, to: dirURL.appendingPathComponent(candidate), in: dirURL) {
+            if writePNG(raw, to: dirURL.appendingPathComponent(candidate), in: dirURL, scaleFactor: scaleFactor) {
                 rawFile = candidate
             }
         }
@@ -642,13 +642,10 @@ final class ScreenshotHistoryStore: ObservableObject {
         return bytes
     }
 
-    private static func writePNG(_ cgImage: CGImage, to url: URL, in dirURL: URL) -> Bool {
+    /// The file is what dragging and exporting from history hand out, so it carries its resolution.
+    private static func writePNG(_ cgImage: CGImage, to url: URL, in dirURL: URL, scaleFactor: CGFloat) -> Bool {
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            return false
-        }
-        CGImageDestinationAddImage(dest, cgImage, nil)
-        return CGImageDestinationFinalize(dest)
+        return ClipboardService.writeImage(cgImage, to: url, format: .Png, lossyQuality: 1, scaleFactor: scaleFactor)
     }
 
     private func loadCGImage(at url: URL) -> CGImage? {

@@ -73,8 +73,9 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     let onClose: () -> Void
     /// New window size; the Bool asks to keep the point under the cursor in place (wheel zoom).
     let onResize: (NSSize, Bool) -> Void
-    /// Saves the composited image to the configured folder; when nil, Save asks where to save.
-    var onSaveImage: ((CGImage) -> Void)?
+    /// Saves the composited image (and its pixels per point) to the configured folder; when nil,
+    /// Save asks where to save.
+    var onSaveImage: ((CGImage, CGFloat) -> Void)?
     /// Called after the composited image was copied, to confirm it on screen.
     var onCopied: (() -> Void)?
     /// Right-click actions handled by the app; each menu item shows only when its handler is set.
@@ -1165,7 +1166,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             saveImageAs()
             return
         }
-        onSaveImage(renderCompositedImage())
+        onSaveImage(renderCompositedImage(), 1.0 / baseScale)
     }
 
     @objc func saveImageAs() {
@@ -1179,11 +1180,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         savePanel.nameFieldStringValue = "myShot_Pin_\(formatter.string(from: Date())).png"
         savePanel.level = .floating
         guard savePanel.runModal() == .OK, let url = savePanel.url else { return }
-        var saved = false
-        if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
-            CGImageDestinationAddImage(dest, finalImg, nil)
-            saved = CGImageDestinationFinalize(dest)
-        }
+        let saved = ClipboardService.writeImage(finalImg, to: url, format: .Png, lossyQuality: 1, scaleFactor: 1.0 / baseScale)
         if !saved {
             // The pin is still open, so the user can pick another place and try again.
             let alert = NSAlert()
@@ -1212,9 +1209,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let url = dir.appendingPathComponent("myShot_Pin_\(formatter.string(from: Date())).png")
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
-        CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest) else { return }
+        guard ClipboardService.writeImage(image, to: url, format: .Png, lossyQuality: 1, scaleFactor: 1.0 / baseScale) else { return }
 
         let item = NSDraggingItem(pasteboardWriter: url as NSURL)
         let preview = NSImage(cgImage: image, size: bounds.size)
@@ -1228,6 +1223,16 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 }
 
 // MARK: - Pin Window Controller
+
+/// A closed pin, kept so it can be opened again.
+struct ClosedPin {
+    /// The pin's image with its annotations drawn in.
+    let image: CGImage
+    let displayID: CGDirectDisplayID?
+    /// Where it was, in that display's top-left coordinates.
+    let rectTopLeft: CGRect?
+    let pixelsPerPoint: CGFloat
+}
 
 final class PinWindowController: NSObject, NSWindowDelegate {
     let id: UUID = UUID()
@@ -1254,7 +1259,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         annotationDefaults: AnnotationDefaults? = nil,
         hiddenTools: Set<AnnotationToolKind> = [],
         barAppearance: FloatingBarAppearance = .dark,
-        onSave: ((CGImage) -> Void)? = nil,
+        onSave: ((CGImage, CGFloat) -> Void)? = nil,
         onCopied: (() -> Void)? = nil,
         onRecognizeText: ((CGImage) -> Void)? = nil,
         onEditInEditor: ((CGImage, [AnnotationItem], CGFloat) -> Void)? = nil,
@@ -1440,14 +1445,14 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         panel.orderOut(nil)
     }
 
-    /// What is needed to open this pin again after it closes: its image with the annotations
-    /// drawn in, and where it was (the display and the area in that display's top-left coordinates).
-    func reopenSnapshot() -> (image: CGImage, displayID: CGDirectDisplayID?, rectTopLeft: CGRect?) {
+    /// What is needed to open this pin again after it closes.
+    func reopenSnapshot() -> ClosedPin {
         let image = contentView.renderCompositedImage()
+        let pixelsPerPoint = 1.0 / contentView.baseScale
         let frame = panel.frame
         let center = NSPoint(x: frame.midX, y: frame.midY)
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) else {
-            return (image, nil, nil)
+            return ClosedPin(image: image, displayID: nil, rectTopLeft: nil, pixelsPerPoint: pixelsPerPoint)
         }
         let rect = CGRect(
             x: frame.minX - screen.frame.minX,
@@ -1455,6 +1460,11 @@ final class PinWindowController: NSObject, NSWindowDelegate {
             width: frame.width,
             height: frame.height
         )
-        return (image, ScreenCaptureService.displayID(for: screen), rect)
+        return ClosedPin(
+            image: image,
+            displayID: ScreenCaptureService.displayID(for: screen),
+            rectTopLeft: rect,
+            pixelsPerPoint: pixelsPerPoint
+        )
     }
 }

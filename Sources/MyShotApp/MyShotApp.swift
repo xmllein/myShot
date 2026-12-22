@@ -22,8 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var recordMenuItem: NSMenuItem?
     private var closePinsMenuItem: NSMenuItem?
     private var reopenPinMenuItem: NSMenuItem?
-    /// The pin closed last (image with annotations, and where it was), for *Reopen Closed Pin*.
-    private var lastClosedPin: (image: CGImage, displayID: CGDirectDisplayID?, rectTopLeft: CGRect?)?
+    /// The pin closed last, or all of them after *Close All Pins*, for *Reopen Closed Pin*.
+    private var lastClosedPins: [ClosedPin] = []
     private var recentMenuItem: NSMenuItem?
     private var hotkeyManager: HotkeyManager?
     private var preferencesWindow: NSWindow?
@@ -406,7 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add("给剪贴板图片加壳", "Frame Clipboard Image", #selector(menuBeautifyClipboard), hotkey: hotkeys.frame_clipboard)
         add("打开图片…", "Open Image…", #selector(menuOpenImage))
         closePinsMenuItem = add("关闭全部贴图", "Close All Pins", #selector(closeAllPins))
-        reopenPinMenuItem = add("重新打开关闭的贴图", "Reopen Closed Pin", #selector(reopenLastClosedPin))
+        reopenPinMenuItem = add("重新打开关闭的贴图", "Reopen Closed Pin", #selector(reopenLastClosedPins))
 
         menu.addItem(.separator())
 
@@ -446,7 +446,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             : L10n.t("开始录屏", "Start Recording")
         closePinsMenuItem?.isHidden = pins.isEmpty
         closePinsMenuItem?.title = L10n.t("关闭全部贴图（\(pins.count)）", "Close All Pins (\(pins.count))")
-        reopenPinMenuItem?.isHidden = lastClosedPin == nil
+        reopenPinMenuItem?.isHidden = lastClosedPins.isEmpty
+        reopenPinMenuItem?.title = lastClosedPins.count > 1
+            ? L10n.t("重新打开关闭的贴图（\(lastClosedPins.count)）", "Reopen Closed Pins (\(lastClosedPins.count))")
+            : L10n.t("重新打开关闭的贴图", "Reopen Closed Pin")
         refreshRecentCapturesMenu()
     }
 
@@ -811,8 +814,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// What follows a capture being saved (to the save folder, or with Save As): copy it if asked,
     /// keep it in history, and confirm. A failed save copies the capture instead, since the
     /// overlay is already closed and it would otherwise be lost.
-    /// - Parameter failedFolder: the folder named if the save failed; the save folder when nil.
-    private func finishSavedCapture(_ payload: CaptureExportPayload, savedURL url: URL?, failedFolder: URL?) {
+    /// - Parameters:
+    ///   - failedFolder: the folder named if the save failed; the save folder when nil.
+    ///   - pinAnchor: the area of the screen it was taken from, to pin it there; nil from the editor.
+    private func finishSavedCapture(
+        _ payload: CaptureExportPayload,
+        savedURL url: URL?,
+        failedFolder: URL?,
+        pinAnchor: (displayID: CGDirectDisplayID, rect: CGRect)?
+    ) {
         guard let url else {
             ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
             recordToHistoryIfEnabled(
@@ -844,7 +854,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             message: L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"),
             savedURL: url,
             editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
-            pinAnchor: (displayID: payload.displayID, rect: payload.selection),
+            pinAnchor: pinAnchor,
             sourceAppName: payload.sourceAppName
         )
         if configStore.config.reveal_after_save {
@@ -912,7 +922,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             },
             onPin: { [weak self] in
-                self?.spawnPin(cgImage: image, targetDisplayID: pinAnchor?.displayID, anchorRectTopLeft: pinAnchor?.rect)
+                self?.spawnPin(
+                    cgImage: image,
+                    targetDisplayID: pinAnchor?.displayID,
+                    anchorRectTopLeft: pinAnchor?.rect,
+                    pixelsPerPoint: scaleFactor
+                )
             },
             corner: configStore.config.thumbnail_corner,
             visibleDuration: TimeInterval(configStore.config.thumbnail_duration_seconds),
@@ -1014,7 +1029,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             config: configStore.config,
             title: title,
             onFinish: { [weak self] result in
-                self?.handleOverlayResult(result)
+                self?.handleOverlayResult(result, fromEditor: true)
             },
             onClose: { [weak self] in
                 self?.activeReEditWindow = nil
@@ -1336,8 +1351,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func handleOverlayResult(_ result: CaptureOverlayResult) {
+    /// - Parameter fromEditor: the result comes from the editor window, whose selection is in that
+    ///   window's coordinates: it is no area of the screen to capture again or to open a pin over.
+    private func handleOverlayResult(_ result: CaptureOverlayResult, fromEditor: Bool = false) {
         closeAllOverlays()
+        /// Where on screen the capture was taken, remembered for *Capture Last Area*.
+        func rememberArea(of payload: CaptureExportPayload) -> (displayID: CGDirectDisplayID, rect: CGRect)? {
+            guard !fromEditor else { return nil }
+            let area = (displayID: payload.displayID, rect: payload.selection)
+            lastSelection = area
+            return area
+        }
         switch result {
         case .copy, .pin, .save, .saveAs:
             playCaptureSoundIfEnabled()
@@ -1350,7 +1374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .cancel:
             break
         case let .copy(payload):
-            lastSelection = (payload.displayID, payload.selection)
+            let area = rememberArea(of: payload)
             // Copy only copies, in a Capture with Frame session too: the frame is already in the
             // image. "Framed clipboard images go to" is for Frame Clipboard Image, which has no
             // Copy or Save of its own.
@@ -1372,12 +1396,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 ),
                 savedURL: nil,
                 editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
-                pinAnchor: (displayID: payload.displayID, rect: payload.selection),
+                pinAnchor: area,
                 sourceAppName: payload.sourceAppName
             )
         case let .pin(payload):
-            lastSelection = (payload.displayID, payload.selection)
-            spawnPin(cgImage: payload.image, targetDisplayID: payload.displayID, anchorRectTopLeft: payload.selection)
+            let area = rememberArea(of: payload)
+            spawnPin(
+                cgImage: payload.image,
+                targetDisplayID: payload.displayID,
+                anchorRectTopLeft: area?.rect,
+                pixelsPerPoint: payload.scaleFactor
+            )
             recordToHistoryIfEnabled(
                 image: payload.image,
                 rawImage: payload.rawCroppedImage,
@@ -1387,12 +1416,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 sourceAppName: payload.sourceAppName
             )
         case let .save(payload):
-            lastSelection = (payload.displayID, payload.selection)
+            let area = rememberArea(of: payload)
             saveImageToConfiguredFolder(payload.image, appName: payload.sourceAppName, scaleFactor: payload.scaleFactor) { [weak self] url in
-                self?.finishSavedCapture(payload, savedURL: url, failedFolder: nil)
+                self?.finishSavedCapture(payload, savedURL: url, failedFolder: nil, pinAnchor: area)
             }
         case let .saveAs(payload, url):
-            lastSelection = (payload.displayID, payload.selection)
+            let area = rememberArea(of: payload)
             ClipboardService.writeImageInBackground(
                 payload.image,
                 to: url,
@@ -1400,7 +1429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 lossyQuality: configStore.config.lossy_quality,
                 scaleFactor: payload.scaleFactor
             ) { [weak self] ok in
-                self?.finishSavedCapture(payload, savedURL: ok ? url : nil, failedFolder: url.deletingLastPathComponent())
+                self?.finishSavedCapture(payload, savedURL: ok ? url : nil, failedFolder: url.deletingLastPathComponent(), pinAnchor: area)
             }
         case let .ocr(img):
             presentOCR(for: img)
@@ -1553,7 +1582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     sourceAppName: "ScrollCapture"
                 )
             case let .save(img, sf):
-                self.saveImageToConfiguredFolder(img, appName: "ScrollCapture") { [weak self] url in
+                self.saveImageToConfiguredFolder(img, appName: "ScrollCapture", scaleFactor: sf) { [weak self] url in
                     guard let self else { return }
                     guard let url else {
                         // Stitching cannot be repeated, so copy the result rather than lose it.
@@ -1583,7 +1612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     }
                 }
             case let .pin(img, sf):
-                self.spawnPin(cgImage: img, targetDisplayID: displayID, anchorRectTopLeft: selectionTopLeft)
+                self.spawnPin(cgImage: img, targetDisplayID: displayID, anchorRectTopLeft: selectionTopLeft, pixelsPerPoint: sf)
                 self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
             case let .ocr(img):
                 self.presentOCR(for: img)
@@ -1747,8 +1776,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             annotationDefaults: AnnotationDefaults(config: configStore.config),
             hiddenTools: configStore.config.hiddenAnnotationTools,
             barAppearance: configStore.config.floating_bar_appearance,
-            onSave: { [weak self] image in
-                self?.saveImageToConfiguredFolder(image, appName: "Pin") { [weak self] url in
+            onSave: { [weak self] image, scaleFactor in
+                self?.saveImageToConfiguredFolder(image, appName: "Pin", scaleFactor: scaleFactor) { [weak self] url in
                     guard let self else { return }
                     guard let url else {
                         // The pin stays open, so nothing is lost; say where saving failed.
@@ -1774,7 +1803,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ) { [weak self] closedID in
             guard let self, let closed = self.pins.removeValue(forKey: closedID) else { return }
             // A pin closed by a stray double-click or Esc can be brought back from the menu bar menu.
-            self.lastClosedPin = closed.reopenSnapshot()
+            self.lastClosedPins = [closed.reopenSnapshot()]
         }
         pins[controller.id] = controller
         showPinHintIfNeeded()
@@ -1797,19 +1826,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
     }
 
-    /// Opens the pin closed last again, where it was, with its annotations drawn into the image.
-    @objc private func reopenLastClosedPin() {
-        guard let closed = lastClosedPin else { return }
-        lastClosedPin = nil
-        spawnPin(cgImage: closed.image, targetDisplayID: closed.displayID, anchorRectTopLeft: closed.rectTopLeft)
+    /// Opens the pin closed last again (all of them after *Close All Pins*), where it was, with
+    /// its annotations drawn into the image.
+    @objc private func reopenLastClosedPins() {
+        let closed = lastClosedPins
+        lastClosedPins = []
+        for pin in closed {
+            spawnPin(
+                cgImage: pin.image,
+                targetDisplayID: pin.displayID,
+                anchorRectTopLeft: pin.rectTopLeft,
+                pixelsPerPoint: pin.pixelsPerPoint
+            )
+        }
     }
 
     @objc private func closeAllPins() {
-        let open = pins.values
+        let open = Array(pins.values)
+        guard !open.isEmpty else { return }
         pins.removeAll()
         for pin in open {
             pin.close()
         }
+        lastClosedPins = open.map { $0.reopenSnapshot() }
     }
 
     private func startDelayedCapture(
