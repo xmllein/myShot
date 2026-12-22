@@ -14,8 +14,10 @@ struct HistoryGalleryView: View {
     @State private var showClearConfirm: Bool = false
     /// Selected entries; click selects one, ⌘-click toggles, ⇧-click selects a range.
     @State private var selection: Set<UUID> = []
-    /// The entry arrow keys and ⇧-click ranges start from.
+    /// The entry a ⇧ range starts from; it stays put while ⇧-click or ⇧-arrows move the other end.
     @State private var anchorID: UUID?
+    /// The entry arrow keys move from: the last one clicked or moved to.
+    @State private var leadID: UUID?
     @State private var gridWidth: CGFloat = 0
     @State private var scrollTarget: UUID?
     /// Changes with every delete, restarting the countdown after which it can no longer be undone.
@@ -91,7 +93,7 @@ struct HistoryGalleryView: View {
                         .stroke(Color.primary.opacity(0.10), lineWidth: 1)
                 )
 
-                Picker("", selection: $selectedFilter) {
+                Picker(L10n.t("筛选", "Filter", isEnglish: isEnglish), selection: $selectedFilter) {
                     ForEach(HistoryFilter.allCases) { filter in
                         Text(filter.displayName(isEnglish: isEnglish)).tag(filter)
                     }
@@ -172,6 +174,7 @@ struct HistoryGalleryView: View {
                                             onOpen: {
                                                 selection = [item.id]
                                                 anchorID = item.id
+                                                leadID = item.id
                                                 onReEdit(item)
                                             },
                                             onCopy: { onCopy(item) },
@@ -246,7 +249,7 @@ struct HistoryGalleryView: View {
                         .foregroundStyle(.secondary)
                     Text(L10n.t(
                         "共 \(historyStore.items.count) 条记录 • 占用 \(historyStore.formattedDiskUsage)",
-                        "\(historyStore.items.count) items • \(historyStore.formattedDiskUsage) on disk",
+                        "\(historyStore.items.count) \(historyStore.items.count == 1 ? "item" : "items") • \(historyStore.formattedDiskUsage) on disk",
                         isEnglish: isEnglish
                     ))
                     .font(.system(size: 11.5))
@@ -369,13 +372,13 @@ struct HistoryGalleryView: View {
             anchorID = item.id
         } else if flags.contains(.shift),
                   let anchorID,
-                  let from = filtered.firstIndex(where: { $0.id == anchorID }),
-                  let to = filtered.firstIndex(where: { $0.id == item.id }) {
-            selection = Set(filtered[min(from, to)...max(from, to)].map(\.id))
+                  let range = HistoryGridNavigation.range(in: filtered.map(\.id), from: anchorID, to: item.id) {
+            selection = range
         } else {
             selection = [item.id]
             anchorID = item.id
         }
+        leadID = item.id
         HistoryQuickLook.shared.updateIfVisible(urls: [historyStore.imageURL(for: item)])
     }
 
@@ -392,6 +395,7 @@ struct HistoryGalleryView: View {
             if selection.isEmpty, let next = remaining {
                 selection = [next.id]
                 anchorID = next.id
+                leadID = next.id
             }
         }
         deleteToken = UUID()
@@ -443,7 +447,7 @@ struct HistoryGalleryView: View {
         switch event.keyCode {
         case 49: // Space
             let items = selectedVisible.isEmpty ? Array(filtered.prefix(1)) : selectedVisible
-            let start = items.firstIndex { $0.id == anchorID } ?? 0
+            let start = items.firstIndex { $0.id == leadID } ?? 0
             HistoryQuickLook.shared.toggle(urls: items.map { historyStore.imageURL(for: $0) }, startingAt: start)
             return true
         case 36, 76: // Return, Enter
@@ -471,7 +475,7 @@ struct HistoryGalleryView: View {
         let groups = sections
         let items = groups.flatMap(\.items)
         guard !items.isEmpty else { return }
-        let current = anchorID.flatMap { id in items.firstIndex { $0.id == id } }
+        let current = leadID.flatMap { id in items.firstIndex { $0.id == id } }
         let next: Int
         if let current {
             switch keyCode {
@@ -491,12 +495,16 @@ struct HistoryGalleryView: View {
         }
         let clamped = max(0, min(items.count - 1, next))
         let item = items[clamped]
-        if extend {
-            selection.insert(item.id)
+        let start = anchorID ?? item.id
+        if extend, let range = HistoryGridNavigation.range(in: items.map(\.id), from: start, to: item.id) {
+            // From the anchor to here, so moving back toward the anchor takes entries out again.
+            selection = range
+            anchorID = start
         } else {
             selection = [item.id]
+            anchorID = item.id
         }
-        anchorID = item.id
+        leadID = item.id
         scrollTarget = item.id
         HistoryQuickLook.shared.updateIfVisible(urls: [historyStore.imageURL(for: item)])
     }
@@ -526,7 +534,7 @@ struct HistoryGalleryView: View {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
         panel.prompt = L10n.t("导出到这里", "Export Here", isEnglish: isEnglish)
-        panel.message = L10n.t("选择导出 \(items.count) 张截图的文件夹", "Choose a folder for \(items.count) screenshot(s)", isEnglish: isEnglish)
+        panel.message = L10n.t("选择导出 \(items.count) 张截图的文件夹", items.count == 1 ? "Choose a folder for the screenshot" : "Choose a folder for \(items.count) screenshots", isEnglish: isEnglish)
         guard panel.runModal() == .OK, let folder = panel.url else { return }
 
         let fm = FileManager.default
@@ -548,32 +556,91 @@ struct HistoryGalleryView: View {
                 NSLog("[myShot] History export failed for \(source.lastPathComponent): \(error)")
             }
         }
-        if exported.isEmpty {
-            NSSound.beep()
-        } else {
+        if !exported.isEmpty {
             NSWorkspace.shared.activateFileViewerSelecting(exported)
+        }
+        let failed = items.count - exported.count
+        if failed > 0 {
+            reportExportFailure(failed: failed, total: items.count, folder: folder)
         }
     }
 
+    /// Says how many screenshots were not exported, which a Finder window with fewer files does not.
+    private func reportExportFailure(failed: Int, total: Int, folder: URL) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.t(
+            "\(total) 张截图中有 \(failed) 张没有导出",
+            "\(failed) of \(total) \(total == 1 ? "screenshot" : "screenshots") could not be exported",
+            isEnglish: isEnglish
+        )
+        alert.informativeText = L10n.t(
+            "请检查能否写入「\(folder.lastPathComponent)」、磁盘空间是否足够；图片文件也可能已被删除。",
+            "Check that “\(folder.lastPathComponent)” can be written to and has free space. The image files may also have been deleted.",
+            isEnglish: isEnglish
+        )
+        alert.runModal()
+    }
+
     private var emptyState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: searchText.isEmpty ? "photo.on.rectangle.angled" : "magnifyingglass")
+        let reason = HistoryEmptyReason(itemCount: historyStore.items.count, isHistoryEnabled: isHistoryEnabled)
+        return VStack(spacing: 10) {
+            Image(systemName: reason == .noMatch ? "magnifyingglass" : "photo.on.rectangle.angled")
                 .font(.system(size: 36))
                 .foregroundStyle(.secondary.opacity(0.65))
-            Text(searchText.isEmpty
-                 ? L10n.t("还没有截图历史", "No History Yet", isEnglish: isEnglish)
-                 : L10n.t("未找到匹配的截图", "No Matching Screenshots", isEnglish: isEnglish))
+            Text(emptyTitle(reason))
                 .font(.system(size: 14, weight: .semibold))
-            Text(searchText.isEmpty
-                 ? L10n.t("按 \(HotkeyDisplay.symbols(configStore.config.hotkeys.capture_area)) 截图后，复制、保存或贴图的截图会出现在这里。", "Captures you copy, save, or pin with \(HotkeyDisplay.symbols(configStore.config.hotkeys.capture_area)) show up here.", isEnglish: isEnglish)
-                 : L10n.t("换个关键词或筛选条件试试。", "Try another keyword or filter.", isEnglish: isEnglish))
+            Text(emptyMessage(reason))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
+            if reason == .noMatch {
+                Button(L10n.t("显示全部", "Show All", isEnglish: isEnglish)) {
+                    searchText = ""
+                    selectedFilter = .all
+                }
+                .controlSize(.small)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func emptyTitle(_ reason: HistoryEmptyReason) -> String {
+        switch reason {
+        case .noMatch: return L10n.t("未找到匹配的截图", "No Matching Screenshots", isEnglish: isEnglish)
+        case .noneYet, .turnedOff: return L10n.t("还没有截图历史", "No History Yet", isEnglish: isEnglish)
+        }
+    }
+
+    private func emptyMessage(_ reason: HistoryEmptyReason) -> String {
+        switch reason {
+        case .noMatch:
+            return L10n.t("换个关键词或筛选条件试试。", "Try another keyword or filter.", isEnglish: isEnglish)
+        case .noneYet:
+            let hotkey = HotkeyDisplay.symbols(configStore.config.hotkeys.capture_area)
+            return L10n.t("按 \(hotkey) 截图后，复制、保存或贴图的截图会出现在这里。", "Captures you copy, save, or pin with \(hotkey) show up here.", isEnglish: isEnglish)
+        case .turnedOff:
+            return L10n.t("开启截图历史后，复制、保存或贴图的截图会出现在这里。", "Turn history on, and captures you copy, save, or pin show up here.", isEnglish: isEnglish)
+        }
+    }
+}
+
+/// Why the history window has nothing to show.
+enum HistoryEmptyReason: Equatable {
+    /// There are entries, but none fits the search and filter.
+    case noMatch
+    case noneYet
+    /// No entries, and none will come until history is turned on.
+    case turnedOff
+
+    init(itemCount: Int, isHistoryEnabled: Bool) {
+        if itemCount > 0 {
+            self = .noMatch
+        } else {
+            self = isHistoryEnabled ? .noneYet : .turnedOff
+        }
     }
 }
 
@@ -605,6 +672,15 @@ private struct HistoryItemCard: View {
         return isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08)
     }
 
+    /// What VoiceOver reads when it enters the card, so one entry's buttons are told from the next's.
+    private var accessibilitySummary: String {
+        [
+            item.displaySourceName(isEnglish: isEnglish),
+            HistoryDateText.string(for: item.createdAt, isEnglish: isEnglish),
+            item.dimensionText,
+            item.note,
+        ].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -757,6 +833,7 @@ private struct HistoryItemCard: View {
             Button(L10n.t("删除", "Delete", isEnglish: isEnglish), role: .destructive, action: onDelete)
         }
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilitySummary)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -840,8 +917,15 @@ struct HistoryDateSection<Item: Identifiable>: Identifiable {
     }
 }
 
-/// Where ↑ and ↓ go in a grid whose sections each start on a new row.
+/// Where ↑ and ↓ go in a grid whose sections each start on a new row, and what a ⇧ range covers.
 enum HistoryGridNavigation {
+    /// Everything from `anchor` to `lead` in display order, whichever comes first; nil when either
+    /// is not shown (filtered out or deleted).
+    static func range(in ids: [UUID], from anchor: UUID, to lead: UUID) -> Set<UUID>? {
+        guard let from = ids.firstIndex(of: anchor), let to = ids.firstIndex(of: lead) else { return nil }
+        return Set(ids[min(from, to)...max(from, to)])
+    }
+
     /// The flat index one row down (or up) from `index`, keeping the column where it can.
     static func verticalTarget(from index: Int, down: Bool, sectionSizes: [Int], columns: Int) -> Int {
         let columns = max(1, columns)

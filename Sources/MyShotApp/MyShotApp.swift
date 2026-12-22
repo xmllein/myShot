@@ -782,6 +782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 showFeedback(saveFailedMessage(), isError: true)
                 return
             }
+            self.historyStore.markSaved(id: item.id, path: url.path)
             self.revealInFinder(url)
         }
     }
