@@ -532,7 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             button.contentTintColor = .systemRed
             button.imagePosition = .imageLeading
             button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-            button.title = String(format: " %d:%02d", seconds / 60, seconds % 60)
+            button.title = " " + RecordElapsedTime.string(seconds: seconds, padsMinutes: false)
             button.toolTip = L10n.t("正在录屏，可在此菜单中停止", "Recording — stop it from this menu")
         } else {
             item.length = NSStatusItem.squareLength

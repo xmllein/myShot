@@ -5,7 +5,9 @@ import SwiftUI
 // The recording setup bar and live recording pill, and the state they share with RecordSessionController.
 
 final class RecordSessionState: ObservableObject {
-    @Published var format: RecordFormat
+    @Published var format: RecordFormat {
+        didSet { formatChanged(from: oldValue) }
+    }
     @Published var fps: Int
     @Published var captureSystemAudio: Bool
     @Published var captureMicrophone: Bool
@@ -18,7 +20,22 @@ final class RecordSessionState: ObservableObject {
     @Published var showCursor: Bool
     @Published var isRecording: Bool = false
     @Published var isPaused: Bool = false
-    @Published var elapsedSeconds: Int = 0
+    /// Stop was pressed and the file is being finished; the live pill says so in place of its buttons.
+    @Published var isSaving: Bool = false {
+        didSet {
+            if oldValue != isSaving {
+                onLayoutChange?()
+            }
+        }
+    }
+    @Published var elapsedSeconds: Int = 0 {
+        didSet {
+            // The hours make the time wider, and the pill's panel is sized to fit it.
+            if (oldValue >= 3600) != (elapsedSeconds >= 3600) {
+                onLayoutChange?()
+            }
+        }
+    }
     /// The live pill asks "Discard this recording?" in place of its buttons; recording goes on meanwhile.
     @Published var confirmingDiscard: Bool = false {
         didSet {
@@ -37,6 +54,8 @@ final class RecordSessionState: ObservableObject {
         }
     }
     var onLayoutChange: (() -> Void)?
+    /// The frame rate in use before switching to GIF, put back when switching to a video format.
+    private var videoFPS: Int?
 
     init(config: AppConfigModel) {
         self.format = config.record_format
@@ -49,6 +68,18 @@ final class RecordSessionState: ObservableObject {
         self.showCursor = config.record_show_cursor
         self.recordHotkey = HotkeyDisplay.symbols(config.hotkeys.capture_record)
         refreshMicDevices()
+    }
+
+    /// GIF starts at 15 fps, which keeps files small. MP4 and MOV offer the same rates, so going
+    /// from one to the other keeps the rate, and coming back from GIF restores it.
+    private func formatChanged(from oldFormat: RecordFormat) {
+        guard oldFormat != format else { return }
+        if format == .gif {
+            videoFPS = fps
+            fps = 15
+        } else if oldFormat == .gif {
+            fps = videoFPS ?? (fps == 15 ? 30 : fps)
+        }
     }
 
     func refreshMicDevices() {
@@ -68,9 +99,20 @@ final class RecordSessionState: ObservableObject {
     }
 
     var formattedTime: String {
-        let m = elapsedSeconds / 60
-        let s = elapsedSeconds % 60
-        return String(format: "%02d:%02d", m, s)
+        RecordElapsedTime.string(seconds: elapsedSeconds, padsMinutes: true)
+    }
+}
+
+/// Elapsed recording time in the live pill and the menu bar: "07:05", and "1:07:05" from an hour on.
+enum RecordElapsedTime {
+    static func string(seconds: Int, padsMinutes: Bool) -> String {
+        let hours = seconds / 3600
+        let minutes = seconds / 60 % 60
+        let rest = seconds % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, rest)
+        }
+        return String(format: padsMinutes ? "%02d:%02d" : "%d:%02d", minutes, rest)
     }
 }
 
@@ -96,7 +138,7 @@ struct RecordControlBarView: View {
             if !state.isRecording {
                 // Pre-recording setup bar (iShot "先设置、后录制")
                 HStack(spacing: 10) {
-                    Picker("", selection: $state.format) {
+                    Picker(L10n.t("格式", "Format"), selection: $state.format) {
                         ForEach(RecordFormat.allCases) { fmt in
                             Text(fmt.displayName).tag(fmt)
                         }
@@ -104,15 +146,8 @@ struct RecordControlBarView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(width: 126)
-                    .onChange(of: state.format) { newFmt in
-                        if newFmt == .gif {
-                            state.fps = 15
-                        } else if state.fps == 15 {
-                            state.fps = 30
-                        }
-                    }
 
-                    Picker("", selection: $state.fps) {
+                    Picker(L10n.t("帧率", "Frame rate"), selection: $state.fps) {
                         ForEach(state.format.frameRates, id: \.self) { rate in
                             Text("\(rate) fps").tag(rate)
                         }
@@ -291,9 +326,11 @@ struct RecordControlBarView: View {
                     Circle()
                         .fill(state.isPaused ? Color.orange : Color.red)
                         .frame(width: 8, height: 8)
+                        .accessibilityElement()
+                        .iconHelp(state.isPaused ? L10n.t("录屏已暂停", "Recording paused") : L10n.t("正在录屏", "Recording"))
                     Text(state.formattedTime)
                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    Text("\(state.format.displayName) • \(state.fps)fps")
+                    Text("\(state.format.displayName) • \(state.fps) fps")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
 
@@ -331,7 +368,9 @@ struct RecordControlBarView: View {
 
                     Divider().frame(height: 16)
 
-                    if state.confirmingDiscard {
+                    if state.isSaving {
+                        savingIndicator
+                    } else if state.confirmingDiscard {
                         discardConfirmation
                     } else {
                         liveButtons
@@ -387,6 +426,16 @@ struct RecordControlBarView: View {
         }
         .buttonStyle(.plain)
         .help(stopHelp)
+    }
+
+    /// Finishing a long GIF can take a moment, during which Stop, Pause and Discard do nothing.
+    private var savingIndicator: some View {
+        HStack(spacing: 6) {
+            ProgressView()
+                .controlSize(.small)
+            Text(L10n.t("正在保存…", "Saving…"))
+                .font(.system(size: 12, weight: .medium))
+        }
     }
 
     /// Asked in the pill itself rather than in an alert, which the recording overlays could cover.

@@ -169,6 +169,8 @@ final class RecordSessionController {
             if self.state.isRecording {
                 // Esc while recording asks before discarding, and a second Esc keeps recording.
                 guard event.keyCode == 53 else { return event }
+                // Once Stop was pressed the recording is being saved and can no longer be discarded.
+                guard !self.state.isSaving else { return nil }
                 self.state.confirmingDiscard.toggle()
                 return nil
             }
@@ -422,6 +424,7 @@ final class RecordSessionController {
         // The GIF frame limit can trigger this while the user also clicks Stop; save only once.
         guard !stopRequested, !cancelRequested else { return }
         stopRequested = true
+        state.isSaving = true
         timer?.invalidate()
         timer = nil
         Task { @MainActor in
@@ -456,8 +459,11 @@ final class RecordSessionController {
         if state.isRecording {
             Task { @MainActor in
                 // A cancelled recording must not leave a file behind in the save folder.
+                // The recorder has let go of the folder by now, so a sandboxed build needs access again.
                 if let url = await recorder.stop() {
-                    try? FileManager.default.removeItem(at: url)
+                    SecurityScopedFolderAccess.shared.withAccess(toFile: url) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
                 }
                 teardown()
                 onFinished(.cancelled)

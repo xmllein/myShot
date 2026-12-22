@@ -2337,6 +2337,35 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(RecordFormat.mp4.supportedFrameRate(5), 15)
     }
 
+    func testRecordingBarKeepsTheFrameRateAcrossFormats() {
+        var config = AppConfigModel.defaultConfig()
+        config.record_format = .mp4
+        config.record_fps = 15
+        let state = RecordSessionState(config: config)
+        state.format = .mov
+        XCTAssertEqual(state.fps, 15, "MOV offers 15 fps too")
+
+        state.fps = 60
+        state.format = .gif
+        XCTAssertEqual(state.fps, 15)
+        state.format = .mp4
+        XCTAssertEqual(state.fps, 60, "back from GIF, the video rate returns")
+
+        // Starting out as a GIF there is no video rate to return to.
+        config.record_format = .gif
+        let gif = RecordSessionState(config: config)
+        gif.format = .mp4
+        XCTAssertEqual(gif.fps, 30)
+    }
+
+    func testRecordingTimeShowsHoursOnlyFromAnHourOn() {
+        XCTAssertEqual(RecordElapsedTime.string(seconds: 65, padsMinutes: true), "01:05")
+        XCTAssertEqual(RecordElapsedTime.string(seconds: 65, padsMinutes: false), "1:05")
+        XCTAssertEqual(RecordElapsedTime.string(seconds: 3599, padsMinutes: true), "59:59")
+        XCTAssertEqual(RecordElapsedTime.string(seconds: 3600, padsMinutes: true), "1:00:00")
+        XCTAssertEqual(RecordElapsedTime.string(seconds: 4025, padsMinutes: false), "1:07:05")
+    }
+
     func testBarcodeDetectionIsOnUnlessTurnedOff() throws {
         XCTAssertTrue(AppConfigModel.defaultConfig().detect_barcodes)
         let old = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"save_dir":"/tmp"}"#.utf8))
