@@ -467,6 +467,26 @@ struct WatermarkPreset: Codable, Equatable, Identifiable {
     }
 }
 
+// In an extension so the struct keeps its memberwise initializer. Only the text is required: a
+// preset with another field missing or unknown reads with a usual value there.
+extension WatermarkPreset {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, text, position, opacity, font_size, color, angle
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = try c.decode(String.self, forKey: .text)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? c.decode(String.self, forKey: .name)) ?? text
+        position = (try? c.decode(WatermarkPosition.self, forKey: .position)) ?? .bottomRight
+        opacity = (try? c.decode(Float.self, forKey: .opacity)) ?? 0.5
+        font_size = (try? c.decode(Float.self, forKey: .font_size)) ?? 15
+        color = (try? c.decode(FfiRgbaColor.self, forKey: .color)) ?? .white
+        angle = (try? c.decode(Float.self, forKey: .angle)) ?? -24
+    }
+}
+
 struct AppConfigModel: Codable, Equatable {
     var save_dir: String
     var default_format: ImageFormatModel = .Png
@@ -599,7 +619,13 @@ struct AppConfigModel: Codable, Equatable {
         watermark_font_size = (try? c.decode(Float.self, forKey: .watermark_font_size)) ?? def.watermark_font_size
         watermark_color = (try? c.decode(FfiRgbaColor.self, forKey: .watermark_color)) ?? def.watermark_color
         watermark_angle = (try? c.decode(Float.self, forKey: .watermark_angle)) ?? def.watermark_angle
-        watermark_presets = (try? c.decode([WatermarkPreset].self, forKey: .watermark_presets)) ?? def.watermark_presets
+        // One unreadable preset is left out; it does not take the others with it.
+        if let saved = try? c.decode([LossyElement<WatermarkPreset>].self, forKey: .watermark_presets) {
+            let readable = saved.compactMap(\.value)
+            watermark_presets = readable.isEmpty && !saved.isEmpty ? def.watermark_presets : readable
+        } else {
+            watermark_presets = def.watermark_presets
+        }
         history_enabled = (try? c.decode(Bool.self, forKey: .history_enabled)) ?? def.history_enabled
         history_max_items = (try? c.decode(Int.self, forKey: .history_max_items)) ?? def.history_max_items
         record_format = (try? c.decode(RecordFormat.self, forKey: .record_format)) ?? def.record_format
@@ -735,8 +761,8 @@ final class AppConfigStore: ObservableObject {
             .appendingPathComponent("config.json")
     }
 
-    /// Reads the config at `url`. A missing file means defaults and no problem. A file that is not
-    /// valid JSON is moved aside (so the next save does not overwrite the user's settings) and the
+    /// Reads the config at `url`. A missing file means defaults and no problem. A file that cannot
+    /// be read or is not valid JSON is moved aside (so the next save does not overwrite the user's settings) and the
     /// returned problem says where it went. Unknown or invalid single fields fall back to their
     /// defaults inside the decoder and are not a problem.
     static func load(from url: URL) -> (config: AppConfigModel, problem: String?) {
@@ -748,6 +774,12 @@ final class AppConfigStore: ObservableObject {
             data = try Data(contentsOf: url)
         } catch {
             NSLog("[myShot] Config could not be read: \(error)")
+            if let backupURL = DamagedFile.moveAside(url) {
+                return (AppConfigModel.defaultConfig(), L10n.t(
+                    "无法读取设置文件，已保留为 \(backupURL.lastPathComponent)，现在使用默认设置",
+                    "Could not read the settings file. It was kept as \(backupURL.lastPathComponent) and defaults are in use"
+                ))
+            }
             return (AppConfigModel.defaultConfig(), L10n.t(
                 "无法读取设置文件，本次使用默认设置",
                 "Could not read the settings file — using default settings for now"
