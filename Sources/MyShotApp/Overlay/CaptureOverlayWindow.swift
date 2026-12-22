@@ -1053,13 +1053,27 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// drawn (or, when re-editing, changed), the first Esc or ✕ says what would be lost, and a second
     /// one while that note shows discards it.
     private func requestCancel(viaButton: Bool) {
+        if confirmsDiscard(viaButton: viaButton) {
+            onFinish(.cancel)
+        }
+    }
+
+    /// Whether re-editing changed something that closing the window would lose, text still being
+    /// typed included.
+    var hasUnsavedEdits: Bool {
+        commitActiveTextField()
+        return !undoSnapshots.isEmpty
+    }
+
+    /// True when there is nothing to lose or the user has just asked twice; otherwise says what
+    /// would be lost and returns false.
+    func confirmsDiscard(viaButton: Bool) -> Bool {
         let wouldLoseWork = editOnlyMode ? !undoSnapshots.isEmpty : !annotations.isEmpty
         let now = ProcessInfo.processInfo.systemUptime
         let isConfirming = discardRequestedAt.map { now - $0 <= Self.discardConfirmInterval } ?? false
         guard wouldLoseWork, !isConfirming else {
             discardRequestedAt = nil
-            onFinish(.cancel)
-            return
+            return true
         }
         discardRequestedAt = now
         let message: String
@@ -1074,6 +1088,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 : L10n.t("再按一次 Esc 放弃 \(count) 处标注", count == 1 ? "Press Esc again to discard 1 annotation" : "Press Esc again to discard \(count) annotations")
         }
         showOverlayToast(message, kind: .warning)
+        return false
     }
 
     private func pushUndoSnapshot(_ snapshot: [AnnotationItem]? = nil) {

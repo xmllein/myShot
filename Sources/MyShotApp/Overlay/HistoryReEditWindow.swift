@@ -3,7 +3,7 @@ import CoreGraphics
 
 final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
     private let window: NSWindow
-    private let onClose: () -> Void
+    private let onClose: (HistoryReEditWindowController) -> Void
 
     init(
         rawImage: CGImage,
@@ -12,7 +12,7 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         config: AppConfigModel,
         title: String? = nil,
         onFinish: @escaping (CaptureOverlayResult) -> Void,
-        onClose: @escaping () -> Void
+        onClose: @escaping (HistoryReEditWindowController) -> Void
     ) {
         self.onClose = onClose
 
@@ -147,7 +147,7 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
             case let .saveAs(payload, url): onFinish(.saveAs(restore(payload), url))
             default: onFinish(result)
             }
-            self?.onClose()
+            if let self { self.onClose(self) }
         }
 
         // A ruler measures the saved image's own pixels, not the editing canvas's.
@@ -163,9 +163,27 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         window.orderOut(nil)
     }
 
+    /// Whether closing this window would lose changes.
+    var hasUnsavedEdits: Bool {
+        (window.contentView as? CaptureCanvasView)?.hasUnsavedEdits ?? false
+    }
+
+    /// Moves the window down and to the right, so it does not hide the ones still open behind it.
+    func cascade(by steps: Int) {
+        guard steps > 0 else { return }
+        let offset = CGFloat(min(steps, 6)) * 26
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + offset, y: window.frame.minY - offset))
+    }
+
+    /// The red button asks before discarding changes, as Esc and the toolbar's ✕ do.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let canvas = window.contentView as? CaptureCanvasView, canvas.hasUnsavedEdits else { return true }
+        return canvas.confirmsDiscard(viaButton: true)
+    }
+
     func windowWillClose(_ notification: Notification) {
         dismissColorPanel()
-        onClose()
+        onClose(self)
     }
 
     private func dismissColorPanel() {
