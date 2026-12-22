@@ -960,6 +960,52 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(messages.first?.contains("history.damaged-") == true)
     }
 
+    func testHistoryKeepsReadableEntriesWhenOneIsDamaged() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-partial-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fm = FileManager.default
+        let indexURL = tempDir.appendingPathComponent("history.json")
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let good = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .copy))
+        let bad = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .copy))
+        store.waitForPendingWrites()
+
+        // An entry this version cannot read, such as one written by a later version.
+        var entries = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: indexURL)) as? [[String: Any]])
+        let badIndex = try XCTUnwrap(entries.firstIndex { $0["id"] as? String == bad.id.uuidString })
+        entries[badIndex]["actionKind"] = "hologram"
+        try JSONSerialization.data(withJSONObject: entries).write(to: indexURL)
+
+        var messages: [String] = []
+        let reopened = ScreenshotHistoryStore(directoryURL: tempDir)
+        reopened.onProblem = { messages.append($0) }
+        reopened.waitForPendingWrites()
+        XCTAssertEqual(reopened.items.map(\.id), [good.id])
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertEqual(DamagedFile.backups(of: indexURL).count, 1)
+
+        // The index is whole again, so it is not reported again. The image only the kept copy
+        // lists survives the cleanup of unlisted images.
+        messages = []
+        let third = ScreenshotHistoryStore(directoryURL: tempDir)
+        third.onProblem = { messages.append($0) }
+        third.waitForPendingWrites()
+        XCTAssertEqual(third.items.map(\.id), [good.id])
+        XCTAssertTrue(messages.isEmpty)
+        XCTAssertEqual(DamagedFile.backups(of: indexURL).count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent(bad.imageFileName).path))
+
+        // Clearing history lets go of the copy, and its images go at the next launch.
+        third.clearAll()
+        third.waitForPendingWrites()
+        XCTAssertTrue(DamagedFile.backups(of: indexURL).isEmpty)
+        let fourth = ScreenshotHistoryStore(directoryURL: tempDir)
+        fourth.waitForPendingWrites()
+        XCTAssertFalse(fm.fileExists(atPath: tempDir.appendingPathComponent(bad.imageFileName).path))
+    }
+
     func testHistoryRemovesImagesNoEntryListsAtLaunch() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-orphans-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -1019,6 +1065,38 @@ final class MyShotAppTests: XCTestCase {
             .filter { $0.hasPrefix("config.damaged-") && $0.hasSuffix(".json") }
         XCTAssertEqual(backups.count, 1)
         XCTAssertTrue(damaged.problem?.contains(backups.first ?? "-") == true)
+    }
+
+    func testConfigThatCannotBeReadIsKeptAside() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-unreadable-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        // A folder in its place exists but cannot be read as a file.
+        let configURL = tempDir.appendingPathComponent("config.json")
+        try FileManager.default.createDirectory(at: configURL, withIntermediateDirectories: true)
+
+        let loaded = AppConfigStore.load(from: configURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: configURL.path), "The next save must not replace it")
+        let backup = try XCTUnwrap(DamagedFile.backups(of: configURL).first)
+        XCTAssertTrue(loaded.problem?.contains(backup.lastPathComponent) == true)
+    }
+
+    func testOneUnreadableWatermarkPresetKeepsTheOthers() throws {
+        func presets(_ json: String) throws -> [WatermarkPreset] {
+            try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"watermark_presets":\#(json)}"#.utf8)).watermark_presets
+        }
+        let builtIn = AppConfigModel.defaultConfig().watermark_presets
+
+        let mixed = try presets(#"[{"name":"Mine","text":"© me","position":"sideways","opacity":0.4},{"name":"No text"},7]"#)
+        XCTAssertEqual(mixed.map(\.name), ["Mine"])
+        XCTAssertEqual(mixed.first?.position, .bottomRight, "an unknown position reads as the usual one")
+        XCTAssertEqual(mixed.first?.opacity, 0.4)
+
+        XCTAssertEqual(try presets("[]"), [], "an empty list stays empty")
+        XCTAssertEqual(try presets(#"[{"name":"No text"}]"#), builtIn)
+        XCTAssertEqual(try presets("7"), builtIn)
+
+        let saved = try JSONEncoder().encode(builtIn)
+        XCTAssertEqual(try JSONDecoder().decode([WatermarkPreset].self, from: saved), builtIn)
     }
 
     func testHistoryNeverStoresUnredactedRawImage() throws {

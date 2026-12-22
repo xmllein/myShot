@@ -456,6 +456,11 @@ final class ScreenshotHistoryStore: ObservableObject {
         thumbnailCache.removeAllObjects()
         updateTotalBytes()
         removeFilesInBackground(for: removed)
+        // Clearing history covers what a damaged index still lists: without the copies, its images
+        // are removed as unlisted at the next launch.
+        for backup in DamagedFile.backups(of: indexURL) {
+            try? FileManager.default.removeItem(at: backup)
+        }
         persistIndex()
     }
 
@@ -480,15 +485,19 @@ final class ScreenshotHistoryStore: ObservableObject {
 
     private func loadFromDisk() {
         // No index yet (first launch, or history was never used) is not a problem.
-        guard let data = try? Data(contentsOf: indexURL) else {
+        guard FileManager.default.fileExists(atPath: indexURL.path) else {
             items = []
             fileSizes = [:]
             updateTotalBytes()
             return
         }
         let decoded: [ScreenshotHistoryItem]
+        let unreadableCount: Int
         do {
-            decoded = try JSONDecoder().decode([ScreenshotHistoryItem].self, from: data)
+            let data = try Data(contentsOf: indexURL)
+            let entries = try JSONDecoder().decode([LossyElement<ScreenshotHistoryItem>].self, from: data)
+            decoded = entries.compactMap(\.value)
+            unreadableCount = entries.count - decoded.count
         } catch {
             // Keep the damaged index instead of overwriting it with the next capture, so the
             // entries (whose images are still in the folder) can be recovered.
@@ -499,8 +508,8 @@ final class ScreenshotHistoryStore: ObservableObject {
             updateTotalBytes()
             if let backupURL {
                 reportProblem(L10n.t(
-                    "历史记录索引已损坏，已备份为 \(backupURL.lastPathComponent) 并重新开始记录",
-                    "The history index was damaged. It was kept as \(backupURL.lastPathComponent) and history starts over"
+                    "历史记录索引无法读取，已备份为 \(backupURL.lastPathComponent) 并重新开始记录",
+                    "The history index could not be read. It was kept as \(backupURL.lastPathComponent) and history starts over"
                 ))
             } else {
                 reportProblem(L10n.t("历史记录索引已损坏，无法读取", "The history index is damaged and could not be read"))
@@ -509,6 +518,22 @@ final class ScreenshotHistoryStore: ObservableObject {
         }
         let fm = FileManager.default
         var needsPersist = false
+        if unreadableCount > 0 {
+            // The next write leaves these entries out, so the index is kept as it was first.
+            NSLog("[myShot] \(unreadableCount) history entries could not be read")
+            if let backupURL = DamagedFile.copyAside(indexURL) {
+                needsPersist = true
+                reportProblem(L10n.t(
+                    "历史记录里有 \(unreadableCount) 条无法读取，原索引已备份为 \(backupURL.lastPathComponent)",
+                    "\(unreadableCount) history entries could not be read. The index was kept as \(backupURL.lastPathComponent)"
+                ))
+            } else {
+                reportProblem(L10n.t(
+                    "历史记录里有 \(unreadableCount) 条无法读取",
+                    "\(unreadableCount) history entries could not be read"
+                ))
+            }
+        }
         items = decoded
             .filter { item in
                 fm.fileExists(atPath: directoryURL.appendingPathComponent(item.imageFileName).path)
@@ -538,7 +563,10 @@ final class ScreenshotHistoryStore: ObservableObject {
         if needsPersist {
             persistIndex()
         }
-        removeUnlistedImageFiles(keeping: items)
+        // The images of a damaged index are listed nowhere else: while its copy is kept, they are too.
+        if unreadableCount == 0, DamagedFile.backups(of: indexURL).isEmpty {
+            removeUnlistedImageFiles(keeping: items)
+        }
         // One-time scan at launch; afterwards sizes are tracked per entry as they are added or removed.
         var sizes: [UUID: UInt64] = [:]
         for item in items {
