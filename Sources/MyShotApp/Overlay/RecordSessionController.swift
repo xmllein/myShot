@@ -79,6 +79,8 @@ final class RecordSessionController {
     /// Elapsed recording seconds while recording (for the menu bar), nil once it ends.
     var onElapsedChange: ((Int?) -> Void)?
     private var keyMonitor: Any?
+    /// Held while recording, so a Mac left alone does not turn its display off and end the recording.
+    private var sleepPrevention: NSObjectProtocol?
 
     var isCurrentlyRecording: Bool { state.isRecording }
 
@@ -249,10 +251,15 @@ final class RecordSessionController {
     private func startRecording() {
         guard countdownHUD == nil, !isStarting, !state.isRecording else { return }
         isStarting = true
+        // The microphone may have been plugged in or out since the bar opened.
+        state.refreshMicDevices()
 
         // Persist user's chosen recording preferences
         configStore.config.record_format = state.format
-        configStore.config.record_fps = state.fps
+        // A GIF at the highest rate it offers leaves a higher stored video rate alone.
+        if state.format.supportedFrameRate(configStore.config.record_fps) != state.fps {
+            configStore.config.record_fps = state.fps
+        }
         configStore.config.record_system_audio = state.captureSystemAudio
         configStore.config.record_microphone = state.captureMicrophone
         configStore.config.record_mic_device_uid = state.selectedMicDeviceUID
@@ -339,7 +346,7 @@ final class RecordSessionController {
                 fps: self.state.fps,
                 captureSystemAudio: self.state.captureSystemAudio,
                 captureMicrophone: self.state.captureMicrophone,
-                preferredMicDeviceUID: self.state.selectedMicDeviceUID,
+                preferredMicDeviceUID: self.state.activeMicDeviceUID,
                 showCursor: self.state.showCursor,
                 includedWindowIDs: includedIDs,
                 outputDirectory: self.configStore.config.effectiveRecordSaveDir,
@@ -361,6 +368,10 @@ final class RecordSessionController {
                 }
                 self.state.errorMessage = nil
                 self.state.isRecording = true
+                self.sleepPrevention = ProcessInfo.processInfo.beginActivity(
+                    options: [.userInitiated, .idleDisplaySleepDisabled],
+                    reason: "Recording the screen"
+                )
                 self.state.isPaused = false
                 self.state.elapsedSeconds = 0
                 self.recordingStartedAt = Date()
@@ -476,6 +487,10 @@ final class RecordSessionController {
 
     private func teardown() {
         recordingStartedAt = nil
+        if let sleepPrevention {
+            ProcessInfo.processInfo.endActivity(sleepPrevention)
+            self.sleepPrevention = nil
+        }
         onElapsedChange?(nil)
         countdownHUD?.cancel()
         countdownHUD = nil
