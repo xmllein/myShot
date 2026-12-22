@@ -1358,6 +1358,10 @@ enum ImageExportEngine {
         ctx.restoreGState()
     }
 
+    /// Text on an image shown smaller than its size may be drawn below the smallest size offered,
+    /// so that it covers the same part of the image as in the result.
+    static let minimumDrawnTextSize: CGFloat = 4
+
     /// Draw styled text annotation (supports bold weight, opacity, and optional contrast pill background).
     static func drawStyledText(
         ctx: CGContext,
@@ -1366,7 +1370,7 @@ enum ImageExportEngine {
         style: FfiAnnotationStyle,
         scale: CGFloat
     ) {
-        let fontSize = max(12.0, CGFloat(style.font_size) * scale)
+        let fontSize = max(minimumDrawnTextSize, CGFloat(style.font_size) * scale)
         let textColor = style.color.nsColor(opacity: style.opacity)
         let font = annotationFont(size: fontSize, style: style)
         let attrs: [NSAttributedString.Key: Any] = [

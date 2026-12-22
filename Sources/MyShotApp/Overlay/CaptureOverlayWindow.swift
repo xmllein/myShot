@@ -282,6 +282,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// Image pixels per canvas point for rulers, when they differ from the capture's (re-editing
     /// from history, where the canvas shows the saved image at another size).
     var rulerPixelsPerPoint: CGFloat?
+    /// The image behind the canvas when one is edited again, instead of a new capture.
+    var reEditedImage: ReEditedImage?
+    /// Canvas size of one point of the result, for what has a fixed size there: step numbers,
+    /// mosaic blocks, ruler ticks and labels, and the corners of spotlights.
+    private var fixedSizeScale: CGFloat { reEditedImage?.shownScale ?? 1 }
 
     private var selection: CGRect?
     private var selectedWindows: [DetectedWindow] = []
@@ -884,17 +889,28 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             // outline and shadow.
             let pickedWindow = windows.first { $0.rectTopLeft == sel }
             let isWindowCapture = pickedWindow != nil
-            exported = ImageExportEngine.renderExport(
-                source: capture.image,
-                cropPx: cropPx,
-                annotations: annotations,
-                scale: avgScale,
-                config: config,
-                beautifyOverride: beautify,
-                watermarkOverride: watermarkOverride,
-                isWindowCapture: isWindowCapture,
-                windowMask: pickedWindow.flatMap { windowMasks[$0.id] }
-            )
+            if let edited = reEditedImage {
+                rawCropped = edited.image
+                localAnnotations = edited.annotationsInImage(annotations, shownIn: sel)
+                exported = edited.render(
+                    annotations: localAnnotations,
+                    config: config,
+                    beautify: beautify,
+                    watermark: watermarkOverride
+                )
+            } else {
+                exported = ImageExportEngine.renderExport(
+                    source: capture.image,
+                    cropPx: cropPx,
+                    annotations: annotations,
+                    scale: avgScale,
+                    config: config,
+                    beautifyOverride: beautify,
+                    watermarkOverride: watermarkOverride,
+                    isWindowCapture: isWindowCapture,
+                    windowMask: pickedWindow.flatMap { windowMasks[$0.id] }
+                )
+            }
             outSel = sel
         } else {
             return
@@ -912,7 +928,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             annotationsLocal: localAnnotations,
             selection: outSel,
             displayID: capture.displayID,
-            scaleFactor: capture.scaleFactor,
+            scaleFactor: reEditedImage?.scaleFactor ?? capture.scaleFactor,
             sourceAppName: sourceApp
         )
 
@@ -2854,7 +2870,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 strokeWidth: CGFloat(style.stroke_width),
                 color: style.color.nsColor(opacity: style.opacity),
                 label: ImageExportEngine.rulerLabel(start: start, end: end, pxPerPt: pxPerPt),
-                scale: 1
+                scale: fixedSizeScale
             )
         case .spotlight:
             break  // Drawn once for all spotlights, under the other annotations (`drawSpotlights`).
@@ -2917,12 +2933,13 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             )
         case let .counter(pos, number, style):
             let c = CGPoint(x: CGFloat(pos.x), y: CGFloat(pos.y))
-            let cr = CGRect(x: c.x - 12, y: c.y - 12, width: 24, height: 24)
+            let radius = 12 * fixedSizeScale
+            let cr = CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2)
             ctx.setFillColor(style.color.nsColor(opacity: style.opacity).cgColor)
             ctx.fillEllipse(in: cr)
             let numStr = "\(number)"
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 13, weight: .bold),
+                .font: NSFont.systemFont(ofSize: 13 * fixedSizeScale, weight: .bold),
                 .foregroundColor: NSColor.white
             ]
             let sz = (numStr as NSString).size(withAttributes: attrs)
@@ -2942,7 +2959,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             area: sel,
             clearRects: layer.rects.map { cgRect(from: $0) },
             dim: layer.dim,
-            cornerRadius: ImageExportEngine.spotlightCornerRadius
+            cornerRadius: ImageExportEngine.spotlightCornerRadius * fixedSizeScale
         )
     }
 
@@ -3001,7 +3018,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func drawLiveMosaic(ctx: CGContext, rect: CGRect, blockSize: UInt32, mode: MosaicMode, opacity: Float) {
         let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
-        let avgScale = geometry.averageScale
+        let avgScale = geometry.averageScale * fixedSizeScale
         let cropPx = geometry.pixelRect(for: rect).integral
 
         let key = MosaicCacheKey(

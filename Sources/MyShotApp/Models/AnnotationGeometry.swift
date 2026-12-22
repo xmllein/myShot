@@ -88,7 +88,7 @@ extension AnnotationItem {
             }
             return CGRect(x: minX, y: minY, width: max(8, maxX - minX), height: max(8, maxY - minY))
         case let .text(pos, content, style):
-            let fontSize = max(12.0, CGFloat(style.font_size))
+            let fontSize = max(ImageExportEngine.minimumDrawnTextSize, CGFloat(style.font_size))
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: ImageExportEngine.annotationFont(size: fontSize, style: style)
             ]

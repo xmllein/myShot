@@ -435,6 +435,62 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(end.y, 25, accuracy: 0.01)
     }
 
+    func testReEditScalesLineWidthsAndSizesWithTheImage() {
+        let style = FfiAnnotationStyle(color: .red, stroke_width: 4, font_size: 20)
+        let origin = FfiPoint(x: 10, y: 10)
+
+        guard case let .rect(_, rectStyle, radius) = HistoryReEditWindowController.scaledAnnotation(
+            .rect(rect: FfiRect(min: origin, max: FfiPoint(x: 50, y: 50)), style: style, corner_radius: 10), by: 0.5
+        ) else { return XCTFail("still a rectangle") }
+        XCTAssertEqual(rectStyle.stroke_width, 2, accuracy: 0.001)
+        XCTAssertEqual(radius, 5, accuracy: 0.001)
+
+        // Down to the canvas and back: the size chosen is not rounded up on the way.
+        let text = AnnotationItem.text(position: origin, content: "Hi", style: style)
+        let shown = HistoryReEditWindowController.scaledAnnotation(text, by: 0.25)
+        guard case let .text(position, _, textStyle) = HistoryReEditWindowController.scaledAnnotation(shown, by: 4) else {
+            return XCTFail("still text")
+        }
+        XCTAssertEqual(textStyle.font_size, 20, accuracy: 0.001)
+        XCTAssertEqual(position.x, 10, accuracy: 0.001)
+
+        guard case let .stamp(_, _, size) = HistoryReEditWindowController.scaledAnnotation(
+            .stamp(position: origin, symbol: "✅", size: 40), by: 0.25
+        ) else { return XCTFail("still a stamp") }
+        XCTAssertEqual(size, 10, accuracy: 0.001)
+    }
+
+    func testReEditedImageKeepsItsPixelsAndTransparency() throws {
+        // A transparent 400×200 image at 2x, shown at a quarter of its size at (30, 40).
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let edited = ReEditedImage(image: try XCTUnwrap(ctx.makeImage()), scaleFactor: 2, shownScale: 0.25)
+        let shownIn = CGRect(x: 30, y: 40, width: 50, height: 25)
+
+        var style = FfiAnnotationStyle(color: .red, stroke_width: 1, font_size: 20)
+        style.filled = true
+        let drawn = AnnotationItem.rect(
+            rect: FfiRect(min: FfiPoint(x: 40, y: 45), max: FfiPoint(x: 60, y: 55)), style: style, corner_radius: 0
+        )
+        let local = edited.annotationsInImage([drawn], shownIn: shownIn)
+        XCTAssertEqual(try XCTUnwrap(local.first).boundingBox.minX, 40, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(local.first).boundingBox.width, 80, accuracy: 0.01)
+
+        var config = AppConfigModel.defaultConfig()
+        config.auto_round_corners = false
+        let result = try XCTUnwrap(edited.render(annotations: local, config: config, beautify: false, watermark: false))
+        XCTAssertEqual(result.width, 400)
+        XCTAssertEqual(result.height, 200)
+        let bitmap = NSBitmapImageRep(cgImage: result)
+        XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 5, y: 5)).alphaComponent, 0, accuracy: 0.01)
+        // The rectangle covers x 80–240 and y 40–120 of the image's pixels.
+        XCTAssertGreaterThan(try XCTUnwrap(bitmap.colorAt(x: 160, y: 80)).alphaComponent, 0.9)
+        XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 300, y: 80)).alphaComponent, 0, accuracy: 0.01)
+    }
+
     func testOCRMergeLinesJoinsChineseWithoutSpaces() {
         XCTAssertEqual(OCRTextMerger.merge("截图工具\n本机识别文字\n"), "截图工具本机识别文字")
         XCTAssertEqual(OCRTextMerger.merge("第一行，\n第二行。"), "第一行，第二行。")
