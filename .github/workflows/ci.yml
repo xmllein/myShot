@@ -13,7 +13,11 @@ concurrency:
 jobs:
   build-and-test:
     name: Build & Test (macOS)
-    runs-on: macos-15
+    # GitHub's arm64 macOS runners are often out of capacity: a job waits, then is cancelled after
+    # 15 minutes without a machine. Pull requests use the Intel runners instead, with the same
+    # macOS version; pushes to main still build and test on arm64.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
