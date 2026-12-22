@@ -1,6 +1,45 @@
 import AppKit
 import CoreGraphics
 
+/// The image being edited again and how it is shown. The result is made from the image itself
+/// rather than from the canvas it is shown on, so it keeps every pixel, and its transparency,
+/// however small the image is on screen.
+struct ReEditedImage {
+    let image: CGImage
+    /// Pixels per point of the image.
+    let scaleFactor: CGFloat
+    /// Canvas points per point of the image; 1 when it is shown at full size.
+    let shownScale: CGFloat
+
+    /// Annotations drawn on the canvas over the image, which fills `rect`, in the image's points.
+    func annotationsInImage(_ annotations: [AnnotationItem], shownIn rect: CGRect) -> [AnnotationItem] {
+        annotations.map {
+            HistoryReEditWindowController.scaledAnnotation(
+                $0.translated(dx: -rect.minX, dy: -rect.minY),
+                by: 1 / max(0.0001, shownScale)
+            )
+        }
+    }
+
+    /// The image with annotations given in its own points, finished as a new capture would be.
+    func render(
+        annotations: [AnnotationItem],
+        config: AppConfigModel,
+        beautify: Bool?,
+        watermark: Bool?
+    ) -> CGImage? {
+        ImageExportEngine.renderExport(
+            source: image,
+            cropPx: CGRect(x: 0, y: 0, width: image.width, height: image.height),
+            annotations: annotations,
+            scale: Float(scaleFactor),
+            config: config,
+            beautifyOverride: beautify,
+            watermarkOverride: watermark
+        )
+    }
+}
+
 final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let onClose: (HistoryReEditWindowController) -> Void
@@ -63,9 +102,9 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         let imgRect = CGRect(x: imgOriginX, y: imgOriginY, width: displayW, height: displayH)
 
         // Composite the raw image onto a dark canvas sized to the window so CaptureCanvasView works
-        // identically. The canvas is rendered densely enough to keep the image's own pixels when it
-        // is shown smaller than its size, so re-editing does not lower the resolution, within a
-        // pixel budget for very long captures.
+        // identically. The canvas is rendered densely enough to show the image's own pixels in the
+        // loupe and the lens, within a pixel budget for very long captures. The result does not
+        // come from it (see `ReEditedImage`).
         let canvasScale = HistoryReEditWindowController.canvasScale(
             imageScale: sf,
             fitScale: fitScale,
@@ -108,23 +147,6 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
                 .translated(dx: imgRect.minX, dy: imgRect.minY)
         }
 
-        // The editor works in display points; hand the result back in the coordinates of the
-        // exported image at the original scale factor, so history stays consistent across re-edits.
-        let outputAnnotationScale = backdropScale / sf
-        let restore: (CaptureExportPayload) -> CaptureExportPayload = { payload in
-            CaptureExportPayload(
-                image: payload.image,
-                rawCroppedImage: payload.rawCroppedImage,
-                annotationsLocal: payload.annotationsLocal.map {
-                    HistoryReEditWindowController.scaledAnnotation($0, by: outputAnnotationScale)
-                },
-                selection: payload.selection,
-                displayID: payload.displayID,
-                scaleFactor: sf,
-                sourceAppName: payload.sourceAppName
-            )
-        }
-
         let canvas = CaptureCanvasView(
             frame: NSRect(origin: .zero, size: winRect.size),
             capture: syntheticCapture,
@@ -140,16 +162,11 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         ) { [weak self] result in
             self?.dismissColorPanel()
             self?.window.orderOut(nil)
-            switch result {
-            case let .copy(payload): onFinish(.copy(restore(payload)))
-            case let .pin(payload): onFinish(.pin(restore(payload)))
-            case let .save(payload): onFinish(.save(restore(payload)))
-            case let .saveAs(payload, url): onFinish(.saveAs(restore(payload), url))
-            default: onFinish(result)
-            }
+            onFinish(result)
             if let self { self.onClose(self) }
         }
 
+        canvas.reEditedImage = ReEditedImage(image: rawImage, scaleFactor: sf, shownScale: fitScale)
         // A ruler measures the saved image's own pixels, not the editing canvas's.
         canvas.rulerPixelsPerPoint = sf / max(0.0001, fitScale)
         win.contentView = canvas
@@ -202,44 +219,49 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         return max(imageScale, min(native, budget))
     }
 
-    /// Scales an annotation's geometry about the origin; stroke widths and text sizes are kept.
+    /// Scales an annotation about the origin, with its line width, corners, and text or stamp size,
+    /// so it looks the same on an image shown at another size. Step numbers and mosaic blocks have
+    /// no size of their own here: they keep theirs in the image's points, and the canvas shows
+    /// them smaller (see `CaptureCanvasView.fixedSizeScale`).
     static func scaledAnnotation(_ item: AnnotationItem, by factor: CGFloat) -> AnnotationItem {
         guard abs(factor - 1.0) > 0.001 else { return item }
         let f = Float(factor)
+        func point(_ p: FfiPoint) -> FfiPoint { FfiPoint(x: p.x * f, y: p.y * f) }
+        func rect(_ r: FfiRect) -> FfiRect { FfiRect(min: point(r.min), max: point(r.max)) }
+        func scaled(_ style: FfiAnnotationStyle) -> FfiAnnotationStyle {
+            var result = style
+            result.stroke_width *= f
+            result.font_size *= f
+            return result
+        }
         switch item {
+        case let .rect(r, style, cornerRadius):
+            return .rect(rect: rect(r), style: scaled(style), corner_radius: cornerRadius * f)
+        case let .ellipse(r, style):
+            return .ellipse(rect: rect(r), style: scaled(style))
         case let .arrow(s, e, style):
-            return .arrow(
-                start: FfiPoint(x: s.x * f, y: s.y * f),
-                end: FfiPoint(x: e.x * f, y: e.y * f),
-                style: style
-            )
+            return .arrow(start: point(s), end: point(e), style: scaled(style))
+        case let .freehand(points, style):
+            return .freehand(points: points.map(point), style: scaled(style))
+        case let .mosaic(r, blockSize, mode, opacity):
+            return .mosaic(rect: rect(r), block_size: blockSize, mode: mode, opacity: opacity)
+        case let .highlight(r, color):
+            return .highlight(rect: rect(r), color: color)
+        case let .text(p, content, style):
+            return .text(position: point(p), content: content, style: scaled(style))
         case let .counter(p, n, style):
-            return .counter(position: FfiPoint(x: p.x * f, y: p.y * f), number: n, style: style)
+            return .counter(position: point(p), number: n, style: style)
         case let .line(s, e, style):
-            return .line(
-                start: FfiPoint(x: s.x * f, y: s.y * f),
-                end: FfiPoint(x: e.x * f, y: e.y * f),
-                style: style
-            )
+            return .line(start: point(s), end: point(e), style: scaled(style))
         case let .ruler(s, e, style, pxPerPt):
             // Longer coordinates over the same pixels: each unit now covers fewer of them.
-            return .ruler(
-                start: FfiPoint(x: s.x * f, y: s.y * f),
-                end: FfiPoint(x: e.x * f, y: e.y * f),
-                style: style,
-                px_per_pt: pxPerPt / f
-            )
+            return .ruler(start: point(s), end: point(e), style: scaled(style), px_per_pt: pxPerPt / f)
+        case let .spotlight(r, dim):
+            return .spotlight(rect: rect(r), dim: dim)
+        case let .magnifier(r, zoom, style):
+            return .magnifier(rect: rect(r), zoom: zoom, style: scaled(style))
         case let .stamp(p, symbol, size):
-            return .stamp(position: FfiPoint(x: p.x * f, y: p.y * f), symbol: symbol, size: size)
-        default:
-            let src = item.boundingBox
-            let dst = CGRect(
-                x: src.minX * factor,
-                y: src.minY * factor,
-                width: src.width * factor,
-                height: src.height * factor
-            )
-            return item.resized(from: src, to: dst)
+            return .stamp(position: point(p), symbol: symbol, size: size * f)
         }
     }
 
