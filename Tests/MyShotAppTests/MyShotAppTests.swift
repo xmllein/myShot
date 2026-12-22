@@ -1300,7 +1300,7 @@ final class MyShotAppTests: XCTestCase {
                 .appendingPathComponent("myShot-writer-\(UUID().uuidString).\(ext)")
             defer { try? FileManager.default.removeItem(at: url) }
             let writer = try ScreenRecorderService.makeWriter(url: url, fileType: fileType)
-            XCTAssertTrue(writer.movieFragmentInterval.isValid)
+            XCTAssertEqual(writer.movieFragmentInterval.isValid, fileType == .mov)
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
                 AVSampleRateKey: 48_000,

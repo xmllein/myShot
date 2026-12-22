@@ -1077,11 +1077,15 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         }
     }
 
-    /// A writer that adds what is needed to read the file every few seconds, not only at the end,
-    /// so a recording cut short by a crash or a power failure can still be opened.
+    /// For MOV, a writer that adds what is needed to read the file every few seconds, not only at
+    /// the end, so a recording cut short by a crash or a power failure can still be opened. A
+    /// finished MOV is an ordinary file again. A finished MP4 would stay fragmented, which some
+    /// players and editors cannot read, so MP4 is written as usual.
     static func makeWriter(url: URL, fileType: AVFileType) throws -> AVAssetWriter {
         let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
-        writer.movieFragmentInterval = CMTime(value: 10, timescale: 1)
+        if fileType == .mov {
+            writer.movieFragmentInterval = CMTime(value: 10, timescale: 1)
+        }
         return writer
     }
 
