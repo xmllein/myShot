@@ -32,9 +32,14 @@ final class OCRResultState: ObservableObject {
     /// The text as it was when lines were merged, including edits made before merging.
     private var textBeforeMerge = ""
     private var mergedText = ""
+    /// The text as the last recognition returned it, to tell whether it was edited since.
+    private var recognizedText: String
+    /// Edited text that reading the image again replaced, offered back until it is restored.
+    @Published private(set) var replacedEdits: String?
 
     init(initialText: String = "", isLoading: Bool = true) {
         self.text = initialText
+        self.recognizedText = initialText
         self.isLoading = isLoading
     }
 
@@ -62,10 +67,27 @@ final class OCRResultState: ObservableObject {
     @Published private(set) var foundNoText = false
 
     func finish(with recognized: String) {
+        // Merging lines alone is not an edit: it can be done again with one click.
+        let current = mergeLines ? textBeforeMerge : text
+        if current != recognizedText, hasText {
+            replacedEdits = current
+        }
+        if replacedEdits == recognized {
+            replacedEdits = nil
+        }
         mergeLines = false
         text = recognized
+        recognizedText = recognized
         foundNoText = recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         isLoading = false
+    }
+
+    func restoreEdits() {
+        guard let edits = replacedEdits else { return }
+        mergeLines = false
+        text = edits
+        foundNoText = false
+        replacedEdits = nil
     }
 
     func toggleMergeLines() {
@@ -152,6 +174,10 @@ struct OCRResultView: View {
                 resultArea
             }
 
+            if state.replacedEdits != nil, !state.isLoading {
+                replacedEditsBanner
+            }
+
             Divider()
 
             // Footer actions
@@ -196,6 +222,22 @@ struct OCRResultView: View {
             .background(.bar)
         }
         .frame(minWidth: 460, minHeight: 340)
+    }
+
+    /// Changing the language reads the image again, which replaces text that was corrected by hand.
+    private var replacedEditsBanner: some View {
+        HStack(spacing: 10) {
+            Text(L10n.t("重新识别替换了你修改过的文字", "Reading the image again replaced the text you edited"))
+                .font(.system(size: 11.5))
+            Spacer()
+            Button(L10n.t("恢复修改", "Restore Edits")) {
+                state.restoreEdits()
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(Color.accentColor.opacity(0.10))
     }
 
     @ViewBuilder

@@ -10,6 +10,7 @@ struct HistoryGalleryView: View {
     let onSaveOrReveal: (ScreenshotHistoryItem) -> Void
 
     @State private var searchText: String = ""
+    @FocusState private var searchFocused: Bool
     @State private var selectedFilter: HistoryFilter = .all
     @State private var showClearConfirm: Bool = false
     /// Selected entries; click selects one, ⌘-click toggles, ⇧-click selects a range.
@@ -73,6 +74,9 @@ struct HistoryGalleryView: View {
                     )
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
+                    .focused($searchFocused)
+                    .onSubmit { moveFromSearchToResults() }
+                    .help(L10n.t("搜索 (⌘F)，按回车选中第一个结果", "Search (⌘F); Return selects the first result", isEnglish: isEnglish))
                     if !searchText.isEmpty {
                         Button {
                             searchText = ""
@@ -410,7 +414,7 @@ struct HistoryGalleryView: View {
         deleteToken = UUID()
     }
 
-    /// Finder-style keys: Space previews, Return edits, ⌫ deletes (⌘Z undoes), arrows move, ⌘A / ⌘C.
+    /// Finder-style keys: Space previews, Return edits, ⌫ deletes (⌘Z undoes), arrows move, ⌘A / ⌘C / ⌘F.
     private func handleKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let command = flags.contains(.command)
@@ -424,6 +428,9 @@ struct HistoryGalleryView: View {
                 return true
             case "a":
                 selection = Set(filtered.map(\.id))
+                return true
+            case "f":
+                searchFocused = true
                 return true
             case "c":
                 guard selectedVisible.count == 1, let item = selectedVisible.first else { return false }
@@ -448,7 +455,11 @@ struct HistoryGalleryView: View {
         case 49: // Space
             let items = selectedVisible.isEmpty ? Array(filtered.prefix(1)) : selectedVisible
             let start = items.firstIndex { $0.id == leadID } ?? 0
-            HistoryQuickLook.shared.toggle(urls: items.map { historyStore.imageURL(for: $0) }, startingAt: start)
+            HistoryQuickLook.shared.toggle(
+                urls: items.map { historyStore.imageURL(for: $0) },
+                startingAt: start,
+                onArrowKey: { moveSelection(keyCode: $0, extend: false) }
+            )
             return true
         case 36, 76: // Return, Enter
             guard selectedVisible.count == 1, let item = selectedVisible.first else { return false }
@@ -468,6 +479,19 @@ struct HistoryGalleryView: View {
             return true
         default:
             return false
+        }
+    }
+
+    /// Return in the search box hands the keyboard to the results: arrows, Space, and Return work on
+    /// them without a click. With no results the box stays active, to change what was typed.
+    private func moveFromSearchToResults() {
+        guard let first = filtered.first else { return }
+        searchFocused = false
+        if selectedVisible.isEmpty {
+            selection = [first.id]
+            anchorID = first.id
+            leadID = first.id
+            scrollTarget = first.id
         }
     }
 
