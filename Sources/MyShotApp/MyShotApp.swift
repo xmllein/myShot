@@ -30,10 +30,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var historyWindow: NSWindow?
 
     private var activeOverlays: [CaptureOverlayController] = []
-    private var activeReEditWindow: HistoryReEditWindowController?
+    /// Open editor windows: the latest, and earlier ones that still hold unsaved changes.
+    private var editorWindows: [HistoryReEditWindowController] = []
     private var activeCountdown: CountdownHUDController?
     /// Between asking for a capture and its overlays opening (the screen is being read).
     private var isCaptureStarting = false
+    /// Counts captures started, so one still reading the screen gives way to a later one.
+    private var captureAttempt = 0
+    /// A window is being captured; pressing the hotkey again meanwhile would copy it twice.
+    private var isCapturingWindow = false
     private var activeScrollCapture: ScrollCaptureController?
     private var activeRecordSession: RecordSessionController?
     private var activeOCRWindow: OCRResultWindowController?
@@ -1019,10 +1024,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// - Parameter title: the window's title; the file's name for an image opened from a file.
     private func openEditor(rawImage: CGImage, annotations: [AnnotationItem], scaleFactor: CGFloat, title: String? = nil) {
-        activeReEditWindow?.close()
+        // The previous image makes room for this one, unless that would lose changes made to it.
+        let kept = editorWindows.filter(\.hasUnsavedEdits)
+        for editor in editorWindows where !kept.contains(where: { $0 === editor }) {
+            editor.close()
+        }
         historyWindow?.orderOut(nil)
         preferencesWindow?.orderOut(nil)
-        activeReEditWindow = HistoryReEditWindowController(
+        let editor = HistoryReEditWindowController(
             rawImage: rawImage,
             annotations: annotations,
             scaleFactor: scaleFactor,
@@ -1031,10 +1040,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             onFinish: { [weak self] result in
                 self?.handleOverlayResult(result, fromEditor: true)
             },
-            onClose: { [weak self] in
-                self?.activeReEditWindow = nil
+            onClose: { [weak self] closed in
+                self?.editorWindows.removeAll { $0 === closed }
             }
         )
+        editor.cascade(by: kept.count)
+        editorWindows = kept + [editor]
+        if !kept.isEmpty {
+            showFeedback(L10n.t(
+                "之前那张还有未保存的修改，它的窗口仍然开着",
+                "The previous image has unsaved changes, so its window is still open"
+            ))
+        }
     }
 
     // MARK: - Menu Actions
@@ -1279,15 +1296,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ?? CGMainDisplayID()
 
         isCaptureStarting = true
+        captureAttempt += 1
+        let attempt = captureAttempt
         let runCapture: () -> Void = { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                defer { self.isCaptureStarting = false }
+                // Started again meanwhile (the hotkey pressed twice): only the last one opens.
+                guard attempt == self.captureAttempt else { return }
+                defer {
+                    if attempt == self.captureAttempt { self.isCaptureStarting = false }
+                }
                 let showCursor = self.configStore.config.capture_cursor
                 let captures = await ScreenCaptureService.captureAllDisplays(
                     showCursor: showCursor,
                     hidesDesktopIcons: self.configStore.config.hide_desktop_icons
                 )
+                guard attempt == self.captureAttempt else { return }
                 guard !captures.isEmpty else {
                     self.showFeedback(L10n.t("截图失败，请检查屏幕录制权限", "Capture failed — check Screen Recording permission"), isError: true)
                     return
@@ -1621,11 +1645,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func captureWindowUnderCursor(confirmVisibly: Bool = false) {
+        guard !isCapturingWindow else { return }
         guard ensurePermissionOrPrompt() else { return }
         preferencesWindow?.orderOut(nil)
 
+        isCapturingWindow = true
         let cursor = ScreenCaptureService.currentCursorTopLeft()
         Task { @MainActor in
+            defer { self.isCapturingWindow = false }
             let showCursor = self.configStore.config.capture_cursor
             guard let capture = await ScreenCaptureService.captureDisplayUnderCursor(
                 showCursor: showCursor,
@@ -1860,6 +1887,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard ensurePermissionOrPrompt() else { return }
         preferencesWindow?.orderOut(nil)
         activeCountdown?.cancel()
+        // A capture still reading the screen would open during the countdown and be closed at 0.
+        captureAttempt += 1
+        isCaptureStarting = false
 
         let secs = max(1, overrideSeconds ?? Int(configStore.config.delay_seconds))
         activeCountdown = CountdownHUDController(
