@@ -2746,6 +2746,61 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(layer?.dim, 0.6)
     }
 
+    @MainActor
+    func testCopyWaitsForAutoRedact() throws {
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let capture = DisplayCaptureResult(
+            displayID: 1, screenFrame: bounds, cgBounds: bounds, logicalWidth: 400, logicalHeight: 300,
+            scaleFactor: 1, image: try XCTUnwrap(ctx.makeImage())
+        )
+        func press(_ characters: String, _ keyCode: UInt16, in canvas: CaptureCanvasView) throws {
+            canvas.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: keyCode
+            )))
+        }
+        var config = AppConfigModel.defaultConfig()
+        config.remember_annotation_style = false
+        var copies = 0
+        var cancels = 0
+        func makeCanvas() -> CaptureCanvasView {
+            CaptureCanvasView(
+                frame: bounds, capture: capture, windows: [], config: config,
+                initialSelection: CGRect(x: 50, y: 50, width: 200, height: 100),
+                ocrMode: false, recordMode: false, onSelectionStarted: { _ in }
+            ) { result in
+                switch result {
+                case .copy: copies += 1
+                case .cancel: cancels += 1
+                default: XCTFail("unexpected result")
+                }
+            }
+        }
+
+        // Return copies at once when nothing is being redacted.
+        try press("\r", 36, in: makeCanvas())
+        XCTAssertEqual(copies, 1)
+
+        // Right after I, the areas to cover are not known yet: copying must wait.
+        let canvas = makeCanvas()
+        try press("i", 34, in: canvas)
+        try press("\r", 36, in: canvas)
+        XCTAssertEqual(copies, 1, "the image would be copied without its redaction")
+        // Esc drops the waiting copy first, and only then the capture.
+        try press("\u{1b}", 53, in: canvas)
+        XCTAssertEqual(cancels, 0)
+        try press("\u{1b}", 53, in: canvas)
+        XCTAssertEqual(cancels, 1)
+    }
+
     func testEachToolKeepsItsOwnColorAndWidth() {
         var config = AppConfigModel.defaultConfig()
         config.remember_annotation_style = false

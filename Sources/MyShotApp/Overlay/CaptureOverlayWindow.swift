@@ -316,6 +316,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var windowMasks: [CGWindowID: CGImage] = [:]
     private var windowMaskTasks: [CGWindowID: Task<Void, Never>] = [:]
     private var isAwaitingWindowMasks = false
+    /// Tells apart the waits for window outlines, so a late timeout cannot end a newer one.
+    private var windowMaskWait = 0
     private var pointerPos: CGPoint?
     private var hoveredResizeHandlePoint: CGPoint?
     private var dragMode: OverlayDragMode = .none
@@ -357,6 +359,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var draftFreehand: [FfiPoint] = []
     private var barcodeTask: Task<Void, Never>?
     private var smartRedactTask: Task<Void, Never>?
+    /// The export asked for while Auto-Redact was still looking; it runs once the areas are covered.
+    private var exportAfterRedact: ExportKind?
     private var toastDismissWorkItem: DispatchWorkItem?
     /// A short note drawn by the pointer: a color just copied, or a size just changed with the
     /// scroll wheel, where the eye already is. Clears itself (`pointerBadgeWorkItem`).
@@ -475,6 +479,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         resetToolbarDragTracking()
         toolbarState.detectedBarcodes = []
         toolbarState.isSmartRedacting = false
+        exportAfterRedact = nil
         toolbarState.showsMoreActions = false
         toolbarState.showsSizeBar = false
         toolbarState.statusToast = nil
@@ -824,35 +829,35 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     ///   already; any still missing are drawn with a plain rounded corner instead.
     private func finishWithAction(_ kind: ExportKind, masksAwaited: Bool = false) {
         guard !isAwaitingWindowMasks else { return }
+        // Exporting now would give the image without the redaction that was asked for.
+        if toolbarState.isSmartRedacting {
+            exportAfterRedact = kind
+            showOverlayToast(L10n.t("正在查找敏感信息，打码后自动继续", "Still finding sensitive info; continues once it is redacted"))
+            return
+        }
         if !masksAwaited {
             let missing = windowsForExport(kind: kind).filter { windowMasks[$0.id] == nil }
             missing.forEach(prefetchWindowMask)
             let pending = missing.compactMap { windowMaskTasks[$0.id] }
             if !pending.isEmpty {
-                // An outline takes a few hundredths of a second; wait at most 0.8 s for it.
+                // An outline takes a few hundredths of a second; wait at most 0.8 s for it. Two
+                // separate tasks: a task group would wait for the outlines even after the timeout.
                 isAwaitingWindowMasks = true
+                windowMaskWait += 1
+                let wait = windowMaskWait
                 Task { @MainActor [weak self] in
-                    await withTaskGroup(of: Void.self) { group in
-                        group.addTask { for task in pending { await task.value } }
-                        group.addTask { try? await Task.sleep(nanoseconds: 800_000_000) }
-                        _ = await group.next()
-                        group.cancelAll()
-                    }
-                    guard let self else { return }
-                    self.isAwaitingWindowMasks = false
-                    // Escape may have closed the overlay meanwhile.
-                    guard self.window?.isVisible == true else { return }
-                    self.finishWithAction(kind, masksAwaited: true)
+                    for task in pending { await task.value }
+                    self?.finishAfterWindowMasks(kind, wait: wait)
+                }
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    self?.finishAfterWindowMasks(kind, wait: wait)
                 }
                 return
             }
         }
         toolbarState.remember(config: config)
         barcodeTask?.cancel()
-        smartRedactTask?.cancel()
-        // The cancelled task returns without clearing this; the overlay stays open when Save As
-        // is cancelled or the image cannot be made, and Auto-Redact must still work then.
-        toolbarState.isSmartRedacting = false
         commitActiveTextField()
         let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
         let avgScale = Float(geometry.averageScale)
@@ -946,6 +951,16 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onFinish(.saveAs(payload, url))
         case .ocr: onFinish(.ocr(finalImg))
         }
+    }
+
+    /// Goes on with an export when the window outlines are ready or have taken too long, whichever
+    /// comes first; the other call finds the wait over.
+    private func finishAfterWindowMasks(_ kind: ExportKind, wait: Int) {
+        guard isAwaitingWindowMasks, wait == windowMaskWait else { return }
+        isAwaitingWindowMasks = false
+        // Escape may have closed the overlay meanwhile.
+        guard window?.isVisible == true else { return }
+        finishWithAction(kind, masksAwaited: true)
     }
 
     /// Asks where to save. The file name follows the file name template, and the format is the
@@ -1069,6 +1084,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// drawn (or, when re-editing, changed), the first Esc or ✕ says what would be lost, and a second
     /// one while that note shows discards it.
     private func requestCancel(viaButton: Bool) {
+        // One step back: the export that waits for Auto-Redact, not the whole capture.
+        if exportAfterRedact != nil {
+            exportAfterRedact = nil
+            showOverlayToast(L10n.t("已取消，打码后不会自动导出", "Canceled: nothing is exported after redacting"))
+            return
+        }
         if confirmsDiscard(viaButton: viaButton) {
             onFinish(.cancel)
         }
@@ -2245,7 +2266,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             await MainActor.run {
                 guard let self else { return }
                 self.toolbarState.isSmartRedacting = false
-                guard self.selection == targetSel else { return }
+                let export = self.exportAfterRedact
+                self.exportAfterRedact = nil
+                guard self.selection == targetSel else {
+                    self.showOverlayToast(L10n.t(
+                        "选区变了，没有自动打码，请再按一次 I",
+                        "The selection changed, so nothing was redacted. Press I again"
+                    ), kind: .warning)
+                    return
+                }
 
                 // Filter out regions already covered by an existing mosaic annotation
                 let existingMosaics: [CGRect] = self.annotations.compactMap { item in
@@ -2288,6 +2317,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                         "已本地智能打码 \(newMosaics.count) 处敏感信息（⌘Z 可撤销）",
                         "Auto-redacted \(newMosaics.count) sensitive item(s) locally (⌘Z to undo)"
                     ), kind: .success)
+                }
+
+                // With nothing found the capture stays open: the message above would vanish with
+                // it, and the image would be taken for a redacted one.
+                if let export, !matches.isEmpty, self.window?.isVisible == true {
+                    self.finishWithAction(export)
                 }
             }
         }
