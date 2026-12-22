@@ -170,12 +170,23 @@ struct RecordOptions {
 // MARK: - AVAudioEngine + AVAudioConverter Microphone Capturer (Supports AirPods / Bluetooth HFP / USB / Built-in)
 
 final class MicrophoneAudioCapturer {
-    private let engine = AVAudioEngine()
+    /// The engine in use, replaced on every start: one whose device went away, or that failed to
+    /// start, keeps its old format and its tap, and a second tap on it would crash.
+    private var engine: AVAudioEngine?
     private var converter: AVAudioConverter?
     private let targetFormat: AVAudioFormat
-    private var isRunning = false
+    /// Serializes start, stop, and restarts after a device change; guards the state above and below.
+    private let control = DispatchQueue(label: "io.myshot.recorder.microphone")
+    /// Starts again as the last `start` did; nil while stopped.
+    private var restart: (() throws -> Void)?
+    private var configurationObserver: NSObjectProtocol?
+    /// Restarts in a row without the microphone having run steadily in between.
+    private var restartCount = 0
+    private var lastRestartUptime: TimeInterval = 0
 
     static let targetSampleRate: Double = 48_000
+    static let maxRestartsInARow = 5
+    static let restartDelay: TimeInterval = 0.3
 
     init() {
         self.targetFormat = AVAudioFormat(
@@ -191,8 +202,23 @@ final class MicrophoneAudioCapturer {
         onSamples: @escaping ([Float]) -> Void,
         onLevel: ((Float) -> Void)? = nil
     ) throws {
-        stop()
+        try control.sync {
+            tearDown()
+            restartCount = 0
+            try startEngine(preferredDeviceUID: preferredDeviceUID, onSamples: onSamples, onLevel: onLevel)
+            restart = { [weak self] in
+                try self?.startEngine(preferredDeviceUID: preferredDeviceUID, onSamples: onSamples, onLevel: onLevel)
+            }
+        }
+    }
 
+    /// Runs on `control`, after `tearDown`.
+    private func startEngine(
+        preferredDeviceUID: String?,
+        onSamples: @escaping ([Float]) -> Void,
+        onLevel: ((Float) -> Void)?
+    ) throws {
+        let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         if let preferredID = AudioInputDeviceManager.deviceID(forUID: preferredDeviceUID),
            let audioUnit = inputNode.audioUnit {
@@ -241,17 +267,77 @@ final class MicrophoneAudioCapturer {
         }
 
         engine.prepare()
-        try engine.start()
-        isRunning = true
+        do {
+            try engine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            converter = nil
+            throw error
+        }
+        self.engine = engine
+
+        // The engine stops itself when the input changes: a headset that disconnects, or one that
+        // switches to its call mode as the microphone opens. Without starting again, the rest of
+        // the recording would have no voice in it.
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: nil
+        ) { [weak self, weak engine] _ in
+            // Not here: the engine must not be released while it posts this.
+            self?.control.asyncAfter(deadline: .now() + Self.restartDelay) { [weak self] in
+                guard let self, let engine, self.engine === engine, !engine.isRunning else { return }
+                // The level meter would stay at the last loud moment otherwise.
+                onLevel?(0)
+                self.restartAfterDeviceChange()
+            }
+        }
+    }
+
+    /// Runs on `control`. The chosen microphone is used again if it is still there, and the
+    /// system's default input otherwise, as when a recording starts.
+    private func restartAfterDeviceChange() {
+        guard let restart else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastRestartUptime > 10 { restartCount = 0 }
+        guard restartCount < Self.maxRestartsInARow else {
+            NSLog("[myShot] The microphone keeps changing; recording goes on without it")
+            return
+        }
+        restartCount += 1
+        lastRestartUptime = now
+        tearDownEngine()
+        do {
+            try restart()
+        } catch {
+            NSLog("[myShot] Couldn’t restart the microphone after a device change: \(error.localizedDescription)")
+            // The new default input can take a moment to appear.
+            control.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.engine == nil else { return }
+                self.restartAfterDeviceChange()
+            }
+        }
     }
 
     func stop() {
-        if isRunning {
+        control.sync { tearDown() }
+    }
+
+    private func tearDown() {
+        restart = nil
+        tearDownEngine()
+    }
+
+    private func tearDownEngine() {
+        if let configurationObserver {
+            NotificationCenter.default.removeObserver(configurationObserver)
+        }
+        configurationObserver = nil
+        if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
-            isRunning = false
         }
-        engine.reset()
+        engine = nil
         converter = nil
     }
 
@@ -391,6 +477,20 @@ final class DualAudioMixer {
         return out
     }
 
+    /// Level above which a sample is compressed, and the level it then approaches.
+    static let softClipKnee: Float = 0.9
+    static let softClipCeiling: Float = 0.99
+
+    /// Samples up to the knee are untouched; louder ones bend smoothly toward the ceiling. The
+    /// curve meets the straight part with the same value and slope, so it adds no jump of its own.
+    static func softClip(_ sample: Float) -> Float {
+        let level = abs(sample)
+        guard level > softClipKnee else { return sample }
+        let room = softClipCeiling - softClipKnee
+        let clipped = softClipKnee + room * tanhf((level - softClipKnee) / room)
+        return sample < 0 ? -clipped : clipped
+    }
+
     /// Mix two interleaved stereo Float32 streams with gentle soft-clipping to avoid distortion.
     static func mixFloatSamples(
         system: [Float],
@@ -404,12 +504,7 @@ final class DualAudioMixer {
         for i in 0..<count {
             let s = i < system.count ? system[i] * systemGain : 0
             let m = i < mic.count ? mic[i] * micGain : 0
-            let sum = s + m
-            if abs(sum) > 0.92 {
-                output[i] = tanhf(sum)
-            } else {
-                output[i] = sum
-            }
+            output[i] = softClip(s + m)
         }
         return output
     }
@@ -904,7 +999,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             self.gifDestination = dest
         } else {
             let fileType: AVFileType = (options.format == .mov) ? .mov : .mp4
-            let writer = try AVAssetWriter(outputURL: fileURL, fileType: fileType)
+            let writer = try Self.makeWriter(url: fileURL, fileType: fileType)
 
             let bitrate = options.quality.bitrate(width: targetW, height: targetH)
             let videoSettings: [String: Any] = [
@@ -980,6 +1075,14 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             try? FileManager.default.removeItem(at: fileURL)
             throw error
         }
+    }
+
+    /// A writer that adds what is needed to read the file every few seconds, not only at the end,
+    /// so a recording cut short by a crash or a power failure can still be opened.
+    static func makeWriter(url: URL, fileType: AVFileType) throws -> AVAssetWriter {
+        let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
+        writer.movieFragmentInterval = CMTime(value: 10, timescale: 1)
+        return writer
     }
 
     private func startAudioPumpTimerIfNeeded() {

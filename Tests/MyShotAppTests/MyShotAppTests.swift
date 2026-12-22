@@ -1278,6 +1278,60 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertLessThan(micOnlyChunk[2], -0.4)
     }
 
+    func testSoftClippingHasNoJumpAndKeepsLouderSamplesLouder() {
+        XCTAssertEqual(DualAudioMixer.softClip(0.5), 0.5)
+        XCTAssertEqual(DualAudioMixer.softClip(-0.9), -0.9)
+        // A jump in the curve is heard as a crackle on loud sound.
+        var previous = DualAudioMixer.softClip(0)
+        for step in 1...400 {
+            let level = Float(step) * 0.005
+            let value = DualAudioMixer.softClip(level)
+            XCTAssertGreaterThanOrEqual(value, previous, "level \(level)")
+            XCTAssertLessThan(value - previous, 0.0051, "level \(level)")
+            XCTAssertLessThan(value, 1)
+            XCTAssertEqual(DualAudioMixer.softClip(-level), -value)
+            previous = value
+        }
+    }
+
+    func testRecordingWriterLeavesAnOrdinaryFileWhenFinished() async throws {
+        for (fileType, ext) in [(AVFileType.mp4, "mp4"), (AVFileType.mov, "mov")] {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("myShot-writer-\(UUID().uuidString).\(ext)")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let writer = try ScreenRecorderService.makeWriter(url: url, fileType: fileType)
+            XCTAssertTrue(writer.movieFragmentInterval.isValid)
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 192_000
+            ])
+            writer.add(input)
+            XCTAssertTrue(writer.startWriting(), "\(ext): \(String(describing: writer.error))")
+            writer.startSession(atSourceTime: .zero)
+            // 25 seconds, so that at least two fragments are written.
+            for second in 0..<25 {
+                while !input.isReadyForMoreMediaData {
+                    try await Task.sleep(nanoseconds: 2_000_000)
+                }
+                let sample = try XCTUnwrap(DualAudioMixer.makeInterleavedStereoSampleBuffer(
+                    samples: [Float](repeating: 0.1, count: 96_000),
+                    pts: CMTime(value: Int64(second), timescale: 1)
+                ))
+                XCTAssertTrue(input.append(sample))
+            }
+            input.markAsFinished()
+            await writer.finishWriting()
+            XCTAssertEqual(writer.status, .completed, "\(ext): \(String(describing: writer.error))")
+            let duration = try await AVURLAsset(url: url).load(.duration)
+            XCTAssertEqual(CMTimeGetSeconds(duration), 25, accuracy: 0.2)
+            // Some players and editors cannot read fragmented files; a finished one must not be.
+            let data = try Data(contentsOf: url)
+            XCTAssertNil(data.range(of: Data("moof".utf8)), "\(ext) is still fragmented")
+        }
+    }
+
     func testHeadsetMicrophone16kMonoResamplesTo48kStereo() throws {
         // Simulate a Bluetooth HFP headset mic (16kHz mono Float32)
         guard let inFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
