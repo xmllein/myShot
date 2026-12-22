@@ -1327,9 +1327,42 @@ final class MyShotAppTests: XCTestCase {
             let duration = try await AVURLAsset(url: url).load(.duration)
             XCTAssertEqual(CMTimeGetSeconds(duration), 25, accuracy: 0.2)
             // Some players and editors cannot read fragmented files; a finished one must not be.
+            // Look at the structure, not for the bytes "moof": the headers of fragments written on
+            // the way may be left inside the media data, where players do not look.
             let data = try Data(contentsOf: url)
-            XCTAssertNil(data.range(of: Data("moof".utf8)), "\(ext) is still fragmented")
+            let boxes = movieBoxes(in: data, range: 0..<data.count)
+            let layout = boxes.map(\.type).joined(separator: " ")
+            XCTAssertFalse(boxes.contains { $0.type == "moof" }, "\(ext) is still fragmented: \(layout)")
+            let movie = try XCTUnwrap(boxes.first { $0.type == "moov" }, "\(ext): \(layout)")
+            let movieParts = movieBoxes(in: data, range: movie.content).map(\.type)
+            XCTAssertTrue(movieParts.contains("trak"), "\(ext): \(movieParts)")
+            XCTAssertFalse(movieParts.contains("mvex"), "\(ext) still announces fragments: \(movieParts)")
         }
+    }
+
+    /// The boxes (atoms) directly inside `range` of an MP4 or MOV file.
+    private func movieBoxes(in data: Data, range: Range<Int>) -> [(type: String, content: Range<Int>)] {
+        func number(at offset: Int, bytes: Int) -> UInt64 {
+            data[offset..<(offset + bytes)].reduce(0) { $0 << 8 | UInt64($1) }
+        }
+        var boxes: [(type: String, content: Range<Int>)] = []
+        var offset = range.lowerBound
+        while offset + 8 <= range.upperBound {
+            var size = number(at: offset, bytes: 4)
+            var header = 8
+            let type = String(decoding: data[(offset + 4)..<(offset + 8)], as: UTF8.self)
+            if size == 1, offset + 16 <= range.upperBound {
+                size = number(at: offset + 8, bytes: 8)
+                header = 16
+            } else if size == 0 {
+                size = UInt64(range.upperBound - offset)
+            }
+            guard size >= UInt64(header), size <= UInt64(range.upperBound - offset) else { break }
+            let end = offset + Int(size)
+            boxes.append((type: type, content: (offset + header)..<end))
+            offset = end
+        }
+        return boxes
     }
 
     func testHeadsetMicrophone16kMonoResamplesTo48kStereo() throws {
