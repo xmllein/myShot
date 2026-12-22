@@ -1250,13 +1250,9 @@ struct PreferencesView: View {
                 }
                 .pickerStyle(.segmented)
                 .settingAnchor(.recordFormat, highlighted: highlightedAnchors)
-                .onChange(of: store.config.record_format) { format in
-                    let fps = format.supportedFrameRate(store.config.record_fps)
-                    if fps != store.config.record_fps {
-                        store.config.record_fps = fps
-                    }
-                }
 
+                // Shows the nearest rate the format offers without storing it, so trying GIF and
+                // going back to MP4 keeps 60 fps.
                 Picker(L10n.t("帧率", "Frame rate", isEnglish: en), selection: Binding(
                     get: { store.config.record_format.supportedFrameRate(store.config.record_fps) },
                     set: { store.config.record_fps = $0 }

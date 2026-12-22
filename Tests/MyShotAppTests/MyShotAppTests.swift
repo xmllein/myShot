@@ -2362,6 +2362,27 @@ final class MyShotAppTests: XCTestCase {
         let gif = RecordSessionState(config: config)
         gif.format = .mp4
         XCTAssertEqual(gif.fps, 30)
+
+        // Settings switched from MP4 at 60 fps to GIF keep the 60 for a video.
+        config.record_fps = 60
+        let gifWithVideoRate = RecordSessionState(config: config)
+        XCTAssertEqual(gifWithVideoRate.fps, 30, "the highest a GIF offers")
+        gifWithVideoRate.format = .mp4
+        XCTAssertEqual(gifWithVideoRate.fps, 60)
+    }
+
+    func testUnpluggedMicrophoneIsRememberedAndNotUsed() {
+        var config = AppConfigModel.defaultConfig()
+        config.record_mic_device_uid = "headset"
+        let state = RecordSessionState(config: config)
+        state.defaultMicName = "Built-in"
+        XCTAssertNil(state.activeMicDeviceUID)
+        XCTAssertEqual(state.activeMicDisplayName, "Built-in")
+        XCTAssertEqual(state.selectedMicDeviceUID, "headset", "saved again when recording starts")
+
+        state.availableMicDevices = [AudioInputDevice(deviceID: 1, uid: "headset", name: "Headset")]
+        XCTAssertEqual(state.activeMicDeviceUID, "headset")
+        XCTAssertEqual(state.activeMicDisplayName, "Headset")
     }
 
     func testRecordingTimeShowsHoursOnlyFromAnHourOn() {

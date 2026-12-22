@@ -11,6 +11,8 @@ final class RecordSessionState: ObservableObject {
     @Published var fps: Int
     @Published var captureSystemAudio: Bool
     @Published var captureMicrophone: Bool
+    /// The microphone the user chose, nil for the system default. Kept while it is unplugged, so it
+    /// is used again once it is back; `activeMicDeviceUID` is the one to use now.
     @Published var selectedMicDeviceUID: String?
     @Published var availableMicDevices: [AudioInputDevice] = []
     @Published var defaultMicName: String = ""
@@ -67,6 +69,10 @@ final class RecordSessionState: ObservableObject {
         self.showInputHighlights = config.record_input_highlights
         self.showCursor = config.record_show_cursor
         self.recordHotkey = HotkeyDisplay.symbols(config.hotkeys.capture_record)
+        // Settings on GIF still hold the video rate; it returns when switching to a video format.
+        if config.record_format == .gif, config.record_fps > fps {
+            videoFPS = RecordFormat.mp4.supportedFrameRate(config.record_fps)
+        }
         refreshMicDevices()
     }
 
@@ -85,13 +91,17 @@ final class RecordSessionState: ObservableObject {
     func refreshMicDevices() {
         self.availableMicDevices = AudioInputDeviceManager.listInputDevices()
         self.defaultMicName = AudioInputDeviceManager.defaultInputDeviceName() ?? L10n.t("默认麦克风", "Default Microphone")
-        if let uid = selectedMicDeviceUID, !availableMicDevices.contains(where: { $0.uid == uid }) {
-            selectedMicDeviceUID = nil
+    }
+
+    /// The chosen microphone if it is connected; nil records from the system default.
+    var activeMicDeviceUID: String? {
+        selectedMicDeviceUID.flatMap { uid in
+            availableMicDevices.contains(where: { $0.uid == uid }) ? uid : nil
         }
     }
 
     var activeMicDisplayName: String {
-        if let uid = selectedMicDeviceUID,
+        if let uid = activeMicDeviceUID,
            let dev = availableMicDevices.first(where: { $0.uid == uid }) {
             return dev.name
         }
@@ -202,7 +212,7 @@ struct RecordControlBarView: View {
                                     state.selectedMicDeviceUID = nil
                                     state.captureMicrophone = true
                                 } label: {
-                                    if state.selectedMicDeviceUID == nil {
+                                    if state.activeMicDeviceUID == nil {
                                         Label(L10n.t("跟随系统默认 (\(state.defaultMicName))", "System Default (\(state.defaultMicName))"), systemImage: "checkmark")
                                     } else {
                                         Text(L10n.t("跟随系统默认 (\(state.defaultMicName))", "System Default (\(state.defaultMicName))"))
@@ -215,7 +225,7 @@ struct RecordControlBarView: View {
                                             state.selectedMicDeviceUID = dev.uid
                                             state.captureMicrophone = true
                                         } label: {
-                                            if state.selectedMicDeviceUID == dev.uid {
+                                            if state.activeMicDeviceUID == dev.uid {
                                                 Label(dev.name, systemImage: "checkmark")
                                             } else {
                                                 Text(dev.name)
