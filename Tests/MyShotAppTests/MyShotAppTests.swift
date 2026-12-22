@@ -531,6 +531,26 @@ final class MyShotAppTests: XCTestCase {
         item.note = "三月报销单"
         XCTAssertTrue(item.matches(query: "报销", filter: .all))
         XCTAssertTrue(item.matches(query: "safari", filter: .all))
+        // The size is found as the card shows it and as people type it.
+        for size in [item.dimensionText, "120x80", "120 x 80", "120×80"] {
+            XCTAssertTrue(item.matches(query: size, filter: .all), size)
+        }
+    }
+
+    func testHistoryEmptyStateTellsNoMatchFromNoHistory() {
+        XCTAssertEqual(HistoryEmptyReason(itemCount: 3, isHistoryEnabled: true), .noMatch)
+        XCTAssertEqual(HistoryEmptyReason(itemCount: 3, isHistoryEnabled: false), .noMatch)
+        XCTAssertEqual(HistoryEmptyReason(itemCount: 0, isHistoryEnabled: true), .noneYet)
+        XCTAssertEqual(HistoryEmptyReason(itemCount: 0, isHistoryEnabled: false), .turnedOff)
+    }
+
+    func testHistoryShiftRangeRunsFromAnchorToLead() {
+        let ids = (0..<5).map { _ in UUID() }
+        XCTAssertEqual(HistoryGridNavigation.range(in: ids, from: ids[1], to: ids[3]), Set(ids[1...3]))
+        // Moving back toward the anchor shrinks the range, and past it goes the other way.
+        XCTAssertEqual(HistoryGridNavigation.range(in: ids, from: ids[1], to: ids[1]), [ids[1]])
+        XCTAssertEqual(HistoryGridNavigation.range(in: ids, from: ids[1], to: ids[0]), Set(ids[0...1]))
+        XCTAssertNil(HistoryGridNavigation.range(in: ids, from: UUID(), to: ids[2]))
     }
 
     func testFilenameTemplateFormattingAndSanitization() throws {
@@ -842,6 +862,16 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(store.filteredItems(query: "xcode", filter: .all).count, 1)
         XCTAssertEqual(store.filteredItems(query: "", filter: .annotated).count, 1)
         XCTAssertEqual(store.filteredItems(query: "", filter: .pinned).count, 1)
+
+        // Saving an entry from history later on is remembered, also after a relaunch.
+        XCTAssertEqual(store.filteredItems(query: "", filter: .saved).count, 1)
+        if let id = rec2?.id {
+            store.markSaved(id: id, path: "/tmp/Safari_shot.png")
+            XCTAssertEqual(store.filteredItems(query: "", filter: .saved).count, 2)
+            store.waitForPendingWrites()
+            let reopened = ScreenshotHistoryStore(directoryURL: tempDir)
+            XCTAssertEqual(reopened.items.first(where: { $0.id == id })?.savedFilePath, "/tmp/Safari_shot.png")
+        }
 
         if let id = rec2?.id {
             let bytesBefore = store.totalBytes

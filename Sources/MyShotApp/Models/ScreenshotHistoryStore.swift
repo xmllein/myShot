@@ -122,6 +122,9 @@ struct ScreenshotHistoryItem: Codable, Identifiable {
             displaySourceName(isEnglish: true).lowercased(),
             note.lowercased(),
             fileName,
+            // As the card shows it, and as people type it.
+            dimensionText,
+            "\(width) x \(height)",
             "\(width)x\(height)",
             "\(width)×\(height)",
             dateStr,
@@ -373,6 +376,14 @@ final class ScreenshotHistoryStore: ObservableObject {
     func updateNote(id: UUID, note: String) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].note = note
+        persistIndex()
+    }
+
+    /// Notes where an entry was saved after it was recorded, so its card shows the file in Finder
+    /// from then on instead of saving another copy, and the Saved filter lists it.
+    func markSaved(id: UUID, path: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].savedFilePath = path
         persistIndex()
     }
 
