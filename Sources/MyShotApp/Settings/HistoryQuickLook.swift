@@ -7,9 +7,12 @@ final class HistoryQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
     static let shared = HistoryQuickLook()
 
     private var urls: [URL] = []
+    private var onArrowKey: ((UInt16) -> Void)?
 
     /// Opens the panel on `urls`, or closes it when it is already open (Space toggles, as in Finder).
-    func toggle(urls: [URL], startingAt index: Int = 0) {
+    /// - Parameter onArrowKey: called with the key code of an arrow key pressed in the panel while
+    ///   it shows a single image, to move the selection in the gallery.
+    func toggle(urls: [URL], startingAt index: Int = 0, onArrowKey: ((UInt16) -> Void)? = nil) {
         guard let panel = QLPreviewPanel.shared() else { return }
         if QLPreviewPanel.sharedPreviewPanelExists(), panel.isVisible {
             panel.orderOut(nil)
@@ -17,6 +20,7 @@ final class HistoryQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         }
         guard !urls.isEmpty else { return }
         self.urls = urls
+        self.onArrowKey = onArrowKey
         // Showing the panel makes it find its controller (the key window) and adopt this data source.
         panel.makeKeyAndOrderFront(nil)
         panel.reloadData()
@@ -32,6 +36,16 @@ final class HistoryQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanel
         self.urls = urls
         panel.reloadData()
         panel.currentPreviewItemIndex = max(0, min(index, urls.count - 1))
+    }
+
+    /// The panel is the key window once it is open, so the gallery no longer sees the keys. With
+    /// several images the panel moves between them itself.
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard let event, event.type == .keyDown, urls.count == 1, let onArrowKey,
+              (123...126).contains(event.keyCode),
+              event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return false }
+        onArrowKey(event.keyCode)
+        return true
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {

@@ -543,6 +543,33 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(state.hasText)
     }
 
+    func testOCRResultStateOffersBackEditsReplacedByReadingAgain() {
+        let state = OCRResultState()
+        state.finish(with: "Helo\nworld")
+        XCTAssertNil(state.replacedEdits)
+
+        // Reading again without edits, or after only merging lines, has nothing to offer back.
+        state.toggleMergeLines()
+        state.finish(with: "Helo\nworld!")
+        XCTAssertNil(state.replacedEdits)
+
+        state.text = "Hello\nworld!"
+        state.finish(with: "")
+        XCTAssertTrue(state.foundNoText)
+        XCTAssertEqual(state.replacedEdits, "Hello\nworld!")
+        // Trying one more language keeps the offer.
+        state.finish(with: "He1o")
+        XCTAssertEqual(state.replacedEdits, "Hello\nworld!")
+
+        state.restoreEdits()
+        XCTAssertEqual(state.text, "Hello\nworld!")
+        XCTAssertFalse(state.foundNoText)
+        XCTAssertNil(state.replacedEdits)
+        // Restored text counts as edited, so the next reading offers it back again.
+        state.finish(with: "He1o")
+        XCTAssertEqual(state.replacedEdits, "Hello\nworld!")
+    }
+
     func testPreferencesTabFromAutomationURL() throws {
         XCTAssertEqual(
             AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://preferences?tab=record"))),
