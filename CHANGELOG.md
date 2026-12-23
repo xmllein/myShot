@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
+### Changed
+- **History window keyboard navigation & polish**: `⌘F` jumps to the search box and `Return` moves back to results; arrow keys in Quick Look step through history; `⇧`-arrows extend/shrink selection from the anchor; filters with no matches offer *Show All* instead of showing "No History Yet"; saving an entry records its file for Finder & the *Saved* filter; batch exports report failures instead of silently skipping them.
+- **Recognize Text & floating thumbnail polish**: manually edited text can be restored after re-reading with another language; deleting all text keeps the editor open instead of swapping to "No Text Detected"; copy/merge buttons disable on whitespace-only text; a thumbnail that appears under the pointer waits instead of fading out, and is accessible as a button to VoiceOver.
+- **Recording bar & session polish**: the display stays awake while recording; recordings of an hour or more show hours; after clicking Stop the bar shows *Saving…*; switching between MP4/MOV/GIF preserves your chosen frame rate (including 60 fps); unplugged microphones fall back to the system default without forgetting your choice.
+- **Settings polish**: custom imported/hand-edited values in Delay, Thumbnail time, History size, GIF width, and Countdown pickers are preserved instead of appearing blank; *Reset All Tools* supports *Undo*; *Hotkeys → After Selecting* lists `L U F Z K`; pin opacity moves in 5% steps.
+
+### Fixed
+- **Re-editing keeps full resolution, transparency, and annotation sizes**: exporting from the editor renders from the source image rather than the scaled preview canvas, preserving every pixel of long captures and alpha transparency, and keeping stroke widths, step numbers, mosaic blocks, text, stamps, and ruler labels at their true size.
+- **Exporting waits for Auto-Redact**: copying, saving, pinning, or recognizing text while Auto-Redact is still scanning now waits for it to finish instead of exporting unredacted.
+- **Recording audio & crash resilience**: fixed audio crackle on loud sound (continuous soft clipping); microphone capture recovers when an audio device disconnects or changes format without crashing on retry; MOV recordings write movie fragments so crash-interrupted recordings remain readable, while MP4 finishes unfragmented for broader player compatibility; discarding a recording works reliably in sandboxed builds.
+- **Capture & editor safety**: opening another image no longer closes an editor with unsaved changes; the editor's close button asks before discarding changes; pressing a capture hotkey twice quickly opens one capture instead of stacking two.
+- **Pins, last area & image DPI**: *Reopen Closed Pin* restores all pins closed by *Close All Pins*; exporting from the editor no longer overwrites *Capture Last Area* with editor window coordinates; scrolling captures, pins, dragged thumbnails, and history images preserve their DPI/scale.
+- **Data resilience**: a single damaged history entry or watermark preset no longer wipes out the entire history or all presets; unreadable index/settings files are moved aside rather than overwritten, and their images are preserved on disk.
+
 ## [1.0.9] - 2026-12-19
 
 ### Added
