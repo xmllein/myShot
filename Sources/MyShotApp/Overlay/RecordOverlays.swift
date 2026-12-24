@@ -146,6 +146,7 @@ private final class CameraPiPContentView: NSView {
 
 final class RecordCameraPiPController {
     private let panel: NSPanel
+    private let device: AVCaptureDevice
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "io.myshot.camera.pip")
     private var currentDiameter: CGFloat = 152
@@ -154,8 +155,12 @@ final class RecordCameraPiPController {
         CGWindowID(panel.windowNumber)
     }
 
-    private init(panel: NSPanel) {
+    /// False once the camera was unplugged or, for an iPhone, went out of reach.
+    var isCameraConnected: Bool { device.isConnected }
+
+    private init(panel: NSPanel, device: AVCaptureDevice) {
         self.panel = panel
+        self.device = device
     }
 
     static func create(in appKitSelection: NSRect) async throws -> RecordCameraPiPController {
@@ -200,16 +205,23 @@ final class RecordCameraPiPController {
             panel.hasShadow = true
             panel.sharingType = .readOnly
 
-            let controller = RecordCameraPiPController(panel: panel)
+            let controller = RecordCameraPiPController(panel: panel, device: device)
             controller.currentDiameter = diameter
 
             let input = try AVCaptureDeviceInput(device: device)
             controller.session.beginConfiguration()
             controller.session.sessionPreset = .medium
-            if controller.session.canAddInput(input) {
+            let canUseCamera = controller.session.canAddInput(input)
+            if canUseCamera {
                 controller.session.addInput(input)
             }
             controller.session.commitConfiguration()
+            // Without its input the camera would be an empty circle in the recording.
+            guard canUseCamera else {
+                throw NSError(domain: "myShot", code: 23, userInfo: [
+                    NSLocalizedDescriptionKey: L10n.t("无法使用这个摄像头", "This camera can’t be used")
+                ])
+            }
 
             let contentView = CameraPiPContentView(
                 frame: NSRect(origin: .zero, size: NSSize(width: diameter, height: diameter)),

@@ -2891,6 +2891,30 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(state.activeMicDisplayName, "Headset")
     }
 
+    func testRecordingLeavesKeysOfOtherWindowsAlone() {
+        func takes(_ key: UInt16, recording: Bool, other: Bool = false, typing: Bool = false) -> Bool {
+            RecordSessionController.takesKey(key, isRecording: recording, isInOtherWindow: other, isTyping: typing)
+        }
+        // Recording: Esc in a screenshot or another window is that window's.
+        XCTAssertTrue(takes(53, recording: true))
+        XCTAssertFalse(takes(53, recording: true, other: true))
+        XCTAssertFalse(takes(36, recording: true))
+        // Setting up: Esc cancels and Return starts, unless text is being typed.
+        XCTAssertTrue(takes(53, recording: false, other: true))
+        XCTAssertTrue(takes(36, recording: false))
+        XCTAssertTrue(takes(76, recording: false))
+        XCTAssertFalse(takes(36, recording: false, other: true, typing: true))
+        XCTAssertFalse(takes(53, recording: false, other: true, typing: true))
+        XCTAssertFalse(takes(0, recording: false))
+    }
+
+    func testQuittingWaitsLongerForAGIF() {
+        XCTAssertGreaterThan(
+            RecordSessionController.savingAllowance(for: .gif),
+            RecordSessionController.savingAllowance(for: .mp4)
+        )
+    }
+
     func testRecordingTimeShowsHoursOnlyFromAnHourOn() {
         XCTAssertEqual(RecordElapsedTime.string(seconds: 65, padsMinutes: true), "01:05")
         XCTAssertEqual(RecordElapsedTime.string(seconds: 65, padsMinutes: false), "1:05")

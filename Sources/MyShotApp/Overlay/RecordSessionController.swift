@@ -60,6 +60,8 @@ final class RecordSessionController {
     /// From Start until the recorder has started or failed. Starting takes a moment after the
     /// countdown, and a second Enter in that moment must not start the recorder again.
     private var isStarting = false
+    /// Starting the recorder, once the countdown is over; nil before and after.
+    private var startTask: Task<Void, Never>?
     private var cameraPipInitAttempt: UUID?
     private var cameraPipController: RecordCameraPiPController?
     private var cameraPipInitTask: Task<Void, Never>?
@@ -168,17 +170,33 @@ final class RecordSessionController {
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            let isInOtherWindow = event.window.map { $0 !== self.controlPanel && $0 !== self.borderPanel } ?? false
+            guard Self.takesKey(
+                event.keyCode,
+                isRecording: self.state.isRecording,
+                isInOtherWindow: isInOtherWindow,
+                isTyping: event.window?.firstResponder is NSText
+            ) else { return event }
             if self.state.isRecording {
                 // Esc while recording asks before discarding, and a second Esc keeps recording.
-                guard event.keyCode == 53 else { return event }
                 // Once Stop was pressed the recording is being saved and can no longer be discarded.
                 guard !self.state.isSaving else { return nil }
                 self.state.confirmingDiscard.toggle()
                 return nil
             }
-            if event.keyCode == 53 { self.cancel(); return nil }
-            if event.keyCode == 36 || event.keyCode == 76 { self.startRecording(); return nil }
-            return event
+            if event.keyCode == 53 { self.cancel() } else { self.startRecording() }
+            return nil
+        }
+    }
+
+    /// Whether a key pressed in myShot is meant for the recording. While recording, a screenshot can
+    /// be taken or another myShot window used, and Esc there belongs to that window. The setup bar
+    /// is what is being worked on while it shows, so only typing takes Esc and Return from it.
+    static func takesKey(_ keyCode: UInt16, isRecording: Bool, isInOtherWindow: Bool, isTyping: Bool) -> Bool {
+        switch keyCode {
+        case 53: return isRecording ? !isInOtherWindow : !isTyping
+        case 36, 76: return !isRecording && !isTyping
+        default: return false
         }
     }
 
@@ -251,6 +269,9 @@ final class RecordSessionController {
     private func startRecording() {
         guard countdownHUD == nil, !isStarting, !state.isRecording else { return }
         isStarting = true
+        // What went wrong before is settled by starting anyway. Not cleared later: a camera that
+        // fails while the recorder starts must still be reported.
+        state.errorMessage = nil
         // The microphone may have been plugged in or out since the bar opened.
         state.refreshMicDevices()
 
@@ -321,9 +342,12 @@ final class RecordSessionController {
             }
         }
 
-        Task { @MainActor [weak self] in
+        startTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isStarting = false }
+            defer {
+                self.isStarting = false
+                self.startTask = nil
+            }
             // Ensure any in-flight Camera PiP initialization completes so its windowID is captured in SCContentFilter.
             if self.state.cameraPipEnabled, let initTask = self.cameraPipInitTask {
                 await initTask.value
@@ -332,6 +356,10 @@ final class RecordSessionController {
             if createdNewOverlay || self.cameraPipController != nil {
                 try? await Task.sleep(nanoseconds: 60_000_000)
             }
+            // Cancelled meanwhile: starting the recorder only to discard it could still ask for
+            // the microphone.
+            guard !self.cancelRequested else { return }
+            self.closeCameraIfDisconnected()
 
             var includedIDs: [CGWindowID] = []
             if self.state.cameraPipEnabled, let pip = self.cameraPipController {
@@ -369,7 +397,6 @@ final class RecordSessionController {
                     }
                     return
                 }
-                self.state.errorMessage = nil
                 self.state.isRecording = true
                 self.sleepPrevention = ProcessInfo.processInfo.beginActivity(
                     options: [.userInitiated, .idleDisplaySleepDisabled],
@@ -398,6 +425,7 @@ final class RecordSessionController {
                 let owner = WeakTimerOwner(self)
                 self.timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
                     owner.controller?.updateElapsed()
+                    owner.controller?.closeCameraIfDisconnected()
                 }
             } catch {
                 self.inputHighlightController?.close()
@@ -427,6 +455,20 @@ final class RecordSessionController {
             state.captureMicrophone = false
         }
         state.errorMessage = message
+    }
+
+    /// A camera that is unplugged (or an iPhone that leaves) stops sending pictures, and its last
+    /// one would stay in the recording until the end.
+    private func closeCameraIfDisconnected() {
+        guard !stopRequested, !cancelRequested,
+              let pip = cameraPipController, !pip.isCameraConnected else { return }
+        pip.close()
+        cameraPipController = nil
+        state.cameraPipEnabled = false
+        state.errorMessage = L10n.t(
+            "摄像头已断开，录屏继续，但不再有摄像头画面",
+            "The camera was disconnected. Recording goes on without it."
+        )
     }
 
     private func togglePause() {
@@ -482,6 +524,22 @@ final class RecordSessionController {
         if state.isRecording {
             stopAndSave()
         }
+    }
+
+    /// How long quitting waits for a recording to be saved. A GIF is only put together at the end,
+    /// which can take most of a minute for a long one; a video is finished within seconds.
+    static func savingAllowance(for format: RecordFormat) -> TimeInterval {
+        format == .gif ? 60 : 10
+    }
+
+    var savingAllowance: TimeInterval { Self.savingAllowance(for: state.format) }
+
+    /// Cancels before recording has begun. Returns the start still in progress, if any: once it is
+    /// over, the file the recorder had begun is gone from the save folder.
+    func cancelSetup() -> Task<Void, Never>? {
+        let starting = startTask
+        cancel()
+        return starting
     }
 
     func cancel() {
