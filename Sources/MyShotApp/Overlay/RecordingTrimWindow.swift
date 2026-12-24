@@ -29,7 +29,7 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         ["mp4", "mov"].contains(url.pathExtension.lowercased())
     }
 
-    private let url: URL
+    let url: URL
     private let folderAccessToken: ScopedFolderAccessToken
     private let window: NSWindow
     private let playerView = AVPlayerView()
@@ -62,8 +62,13 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func show() {
+    /// - Parameter steps: how many other trimming windows are open; this one is set off from them.
+    func show(cascadedBy steps: Int) {
         window.center()
+        if steps > 0 {
+            let offset = CGFloat(min(steps, 6)) * 26
+            window.setFrameOrigin(NSPoint(x: window.frame.minX + offset, y: window.frame.minY - offset))
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         beginTrimmingWhenReady(attempt: 0)

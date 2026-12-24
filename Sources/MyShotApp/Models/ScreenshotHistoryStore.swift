@@ -681,3 +681,31 @@ final class ScreenshotHistoryStore: ObservableObject {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 }
+
+/// Connects a capture just added to history with a file it is saved to afterwards, from its
+/// thumbnail. The entry is written in the background, so either can come first. Main queue only.
+final class HistoryEntryLink {
+    private let store: ScreenshotHistoryStore
+    private var entryID: UUID?
+    private var savedPath: String?
+
+    init(store: ScreenshotHistoryStore) {
+        self.store = store
+    }
+
+    /// The entry is in history; nil when it could not be written.
+    func recorded(_ item: ScreenshotHistoryItem?) {
+        entryID = item?.id
+        markSavedWhenBothKnown()
+    }
+
+    func saved(to path: String) {
+        savedPath = path
+        markSavedWhenBothKnown()
+    }
+
+    private func markSavedWhenBothKnown() {
+        guard let entryID, let savedPath else { return }
+        store.markSaved(id: entryID, path: savedPath)
+    }
+}
