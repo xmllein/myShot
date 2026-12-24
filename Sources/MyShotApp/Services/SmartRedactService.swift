@@ -163,11 +163,26 @@ enum SensitiveTextMatcher {
 // MARK: - On-Device Apple Vision Smart Auto-Redaction Service
 
 enum SmartRedactService {
+    /// Space added around the text found, in points.
+    static let horizontalPadding: CGFloat = 4.0
+    static func verticalPadding(for horizontal: CGFloat) -> CGFloat { max(2.0, horizontal * 0.65) }
+
+    /// Whether one of `mosaics` already hides the text `region` was found for. A see-through mosaic
+    /// hides nothing, and one that leaves some characters out leaves them readable; only the
+    /// padding around the text may stick out.
+    static func isHidden(_ region: CGRect, by mosaics: [(rect: CGRect, opacity: Float)]) -> Bool {
+        let text = region.insetBy(
+            dx: min(horizontalPadding, region.width * 0.25),
+            dy: min(verticalPadding(for: horizontalPadding), region.height * 0.25)
+        )
+        return mosaics.contains { $0.opacity >= 0.99 && $0.rect.contains(text) }
+    }
+
     /// Run 100% offline Vision OCR on `cgImage` and return canvas-space rectangles for detected sensitive spans.
     static func detectSensitiveRegions(
         in cgImage: CGImage,
         selectionRectInCanvas: CGRect,
-        paddingPt: CGFloat = 4.0
+        paddingPt: CGFloat = SmartRedactService.horizontalPadding
     ) async -> [SmartRedactMatch] {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -223,7 +238,7 @@ enum SmartRedactService {
                     height: boxNorm.height * selectionRectInCanvas.height
                 )
                 let padded = rawRect
-                    .insetBy(dx: -paddingPt, dy: -max(2.0, paddingPt * 0.65))
+                    .insetBy(dx: -paddingPt, dy: -verticalPadding(for: paddingPt))
                     .intersection(selectionRectInCanvas)
                 guard !padded.isNull, padded.width >= 6, padded.height >= 6 else { continue }
                 results.append(SmartRedactMatch(

@@ -177,6 +177,8 @@ struct AnnotationOptionsLayout: Equatable {
             showsPalette = true
         case .text:
             showsFontSize = true
+            // Text is drawn with the opacity the other tools share, so it is shown and set here too.
+            showsOpacity = true
             showsPalette = true
             showsTextStyle = true
         case .counter:

@@ -154,7 +154,10 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
     @Published var fontSize: Float = 20.0 {
         didSet {
             onTextStyleChange?()
-            if !isSyncingSelection { onStyleChange?() }
+            if !isSyncingSelection {
+                baseFontSize = fontSize
+                onStyleChange?()
+            }
         }
     }
     @Published var mosaicBlockSize: UInt32 = 10 {
@@ -267,6 +270,9 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
     private var toolDefaults = ToolStyleMemory.builtInDefaults
     private var baseColor: FfiRgbaColor = .red
     private var baseStrokeWidth: Float = 4.0
+    /// The text size last chosen. `fontSize` also follows the selected text, whose size on an image
+    /// shown smaller than it is can be a few points; that must not become the size of new text.
+    private var baseFontSize: Float = 20.0
 
     /// A color picked by the user belongs to the tool it was picked for: the tool in use, or the
     /// selected annotation's. Picked with neither, it is the base color new tools start from.
@@ -432,7 +438,7 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
         AnnotationStyleMemory.lastUsed = AnnotationStyleMemory(
             color: baseColor,
             strokeWidth: baseStrokeWidth,
-            fontSize: fontSize,
+            fontSize: baseFontSize,
             mosaicBlockSize: mosaicBlockSize,
             mosaicMode: mosaicMode,
             textBold: textBold,
@@ -460,6 +466,7 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
         selectedColor = defaults.color
         strokeWidth = defaults.strokeWidth
         fontSize = defaults.fontSize
+        baseFontSize = defaults.fontSize
         mosaicMode = defaults.mosaicMode
         mosaicBlockSize = defaults.mosaicBlockSize
         baseColor = defaults.color
@@ -473,7 +480,9 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
         strokeWidth = memory.strokeWidth
         baseColor = memory.color
         baseStrokeWidth = memory.strokeWidth
-        fontSize = memory.fontSize
+        // Earlier versions could remember a size below what the slider offers.
+        fontSize = min(max(memory.fontSize, AnnotationStyleMemory.fontSizeRange.lowerBound), AnnotationStyleMemory.fontSizeRange.upperBound)
+        baseFontSize = fontSize
         mosaicBlockSize = memory.mosaicBlockSize
         mosaicMode = memory.mosaicMode
         textBold = memory.textBold
