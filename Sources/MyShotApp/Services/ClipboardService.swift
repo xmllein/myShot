@@ -149,7 +149,7 @@ enum ClipboardService {
         saveQueue.async {
             let format = self.format(forFileURL: fileURL) ?? fallbackFormat
             let ok = writeImage(cgImage, to: fileURL, format: format, lossyQuality: lossyQuality, scaleFactor: scaleFactor)
-            DispatchQueue.main.async {
+            handoff.send {
                 completion(ok)
             }
         }
@@ -177,15 +177,20 @@ enum ClipboardService {
                 lossyQuality: lossyQuality,
                 scaleFactor: scaleFactor
             )
-            DispatchQueue.main.async {
+            handoff.send {
                 completion(url)
             }
         }
     }
 
-    /// Blocks until queued exports are written; call before the process exits.
+    /// Brings finished exports back to the main queue.
+    private static let handoff = MainQueueHandoff()
+
+    /// Main queue only. Blocks until queued exports are written and what follows them (adding the
+    /// capture to history, say) is done; call before the process exits.
     static func waitForPendingSaves() {
         saveQueue.sync {}
+        handoff.runWaiting()
     }
 
     /// Returns an opaque copy of `image` composited over white, or `image` itself if it has no alpha.

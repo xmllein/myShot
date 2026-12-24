@@ -732,6 +732,9 @@ final class AppConfigStore: ObservableObject {
     private var unreportedProblem: String?
     /// Save queue only: whether the last write failed, so a failing disk is reported once, not on every change.
     private var writeFailing = false
+    /// Save queue only (after `init`): the settings file could be neither read nor moved aside, so
+    /// it still holds the user's settings and must not be overwritten.
+    private var hasUnkeptFile = false
 
     var isEnglish: Bool {
         config.language.resolvedIsEnglish
@@ -746,10 +749,11 @@ final class AppConfigStore: ObservableObject {
     private static let saveDebounce: DispatchTimeInterval = .milliseconds(400)
 
     init() {
-        let (loaded, problem) = AppConfigStore.load(from: AppConfigStore.configURL)
+        let (loaded, problem, isKept) = AppConfigStore.load(from: AppConfigStore.configURL)
         L10n.sync(language: loaded.language)
         self.config = loaded
         self.unreportedProblem = problem
+        self.hasUnkeptFile = !isKept
         self.hasScreenPermission = CGPreflightScreenCaptureAccess()
     }
 
@@ -763,11 +767,12 @@ final class AppConfigStore: ObservableObject {
 
     /// Reads the config at `url`. A missing file means defaults and no problem. A file that cannot
     /// be read or is not valid JSON is moved aside (so the next save does not overwrite the user's settings) and the
-    /// returned problem says where it went. Unknown or invalid single fields fall back to their
+    /// returned problem says where it went; `isKept` is false when it could not be moved and is
+    /// still in its place. Unknown or invalid single fields fall back to their
     /// defaults inside the decoder and are not a problem.
-    static func load(from url: URL) -> (config: AppConfigModel, problem: String?) {
+    static func load(from url: URL) -> (config: AppConfigModel, problem: String?, isKept: Bool) {
         guard FileManager.default.fileExists(atPath: url.path) else {
-            return (AppConfigModel.defaultConfig(), nil)
+            return (AppConfigModel.defaultConfig(), nil, true)
         }
         let data: Data
         do {
@@ -778,27 +783,27 @@ final class AppConfigStore: ObservableObject {
                 return (AppConfigModel.defaultConfig(), L10n.t(
                     "无法读取设置文件，已保留为 \(backupURL.lastPathComponent)，现在使用默认设置",
                     "Could not read the settings file. It was kept as \(backupURL.lastPathComponent) and defaults are in use"
-                ))
+                ), true)
             }
             return (AppConfigModel.defaultConfig(), L10n.t(
                 "无法读取设置文件，本次使用默认设置",
                 "Could not read the settings file — using default settings for now"
-            ))
+            ), false)
         }
         do {
-            return (try JSONDecoder().decode(AppConfigModel.self, from: data), nil)
+            return (try JSONDecoder().decode(AppConfigModel.self, from: data), nil, true)
         } catch {
             NSLog("[myShot] Config could not be decoded: \(error)")
             if let backupURL = DamagedFile.moveAside(url) {
                 return (AppConfigModel.defaultConfig(), L10n.t(
                     "设置文件已损坏，已备份为 \(backupURL.lastPathComponent) 并恢复默认设置",
                     "The settings file was damaged. It was kept as \(backupURL.lastPathComponent) and defaults are in use"
-                ))
+                ), true)
             }
             return (AppConfigModel.defaultConfig(), L10n.t(
                 "设置文件已损坏，本次使用默认设置",
                 "The settings file is damaged — using default settings for now"
-            ))
+            ), false)
         }
     }
 
@@ -836,7 +841,8 @@ final class AppConfigStore: ObservableObject {
         pendingSave?.cancel()
         pendingSave = nil
         isLoading = true
-        let (loaded, problem) = AppConfigStore.load(from: AppConfigStore.configURL)
+        let (loaded, problem, isKept) = AppConfigStore.load(from: AppConfigStore.configURL)
+        saveQueue.async { [weak self] in self?.hasUnkeptFile = !isKept }
         config = loaded
         isLoading = false
         if let problem {
@@ -847,6 +853,10 @@ final class AppConfigStore: ObservableObject {
     /// Save queue only.
     private func write(_ config: AppConfigModel) {
         do {
+            if hasUnkeptFile {
+                try DamagedFile.keepBeforeSaving(AppConfigStore.configURL)
+                hasUnkeptFile = false
+            }
             try AppConfigStore.write(config, to: AppConfigStore.configURL)
             writeFailing = false
         } catch {

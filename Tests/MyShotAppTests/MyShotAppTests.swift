@@ -1129,6 +1129,76 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: tempDir.appendingPathComponent(bad.imageFileName).path))
     }
 
+    func testCaptureTakenJustBeforeQuittingStaysInHistory() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-quit-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+
+        // As on quitting: the main queue runs nothing between the capture and the exit.
+        var completions = 0
+        store.record(image: img, actionKind: .copy) { _ in completions += 1 }
+        ClipboardService.saveImageInBackground(img, directory: tempDir.path, format: .Png, filenameTemplate: "saved") { url in
+            store.record(image: img, actionKind: .save, savedFilePath: url?.path)
+        }
+        ClipboardService.waitForPendingSaves()
+        store.waitForPendingWrites()
+        XCTAssertEqual(completions, 1)
+        XCTAssertEqual(store.items.map(\.actionKind), [.save, .copy])
+
+        let reopened = ScreenshotHistoryStore(directoryURL: tempDir)
+        reopened.waitForPendingWrites()
+        XCTAssertEqual(reopened.items.map(\.id), store.items.map(\.id))
+        XCTAssertNotNil(reopened.items.last.flatMap { reopened.loadImage(for: $0) })
+
+        // What was already done on quitting is not done again.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(completions, 1)
+        XCTAssertEqual(store.items.count, 2)
+    }
+
+    func testUnreadableIndexThatCannotBeMovedIsNotOverwritten() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-locked-\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        let indexURL = tempDir.appendingPathComponent("history.json")
+        defer {
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: indexURL.path)
+            try? fm.removeItem(at: tempDir)
+        }
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try Data("{ not json".utf8).write(to: indexURL)
+        // Locked in Finder: it can be neither moved nor replaced.
+        try fm.setAttributes([.immutable: true], ofItemAtPath: indexURL.path)
+
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        XCTAssertTrue(DamagedFile.backups(of: indexURL).isEmpty)
+        XCTAssertThrowsError(try DamagedFile.keepBeforeSaving(indexURL))
+        XCTAssertFalse(AppConfigStore.load(from: indexURL).isKept)
+
+        // Once it can be, the next save keeps it first.
+        try fm.setAttributes([.immutable: false], ofItemAtPath: indexURL.path)
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+        let kept = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .copy))
+        store.waitForPendingWrites()
+        let backup = try XCTUnwrap(DamagedFile.backups(of: indexURL).first)
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "{ not json")
+        XCTAssertEqual(ScreenshotHistoryStore(directoryURL: tempDir).items.map(\.id), [kept.id])
+    }
+
+    func testDamagedCopiesFromTheSameSecondAreAllKept() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-copies-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let url = tempDir.appendingPathComponent("config.json")
+        let now = Date()
+        for text in ["one", "two", "three"] {
+            try Data(text.utf8).write(to: url)
+            XCTAssertNotNil(DamagedFile.moveAside(url, date: now))
+        }
+        let kept = try DamagedFile.backups(of: url).map { try String(contentsOf: $0, encoding: .utf8) }
+        XCTAssertEqual(Set(kept), ["one", "two", "three"])
+    }
+
     func testHistoryRemovesImagesNoEntryListsAtLaunch() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-orphans-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }

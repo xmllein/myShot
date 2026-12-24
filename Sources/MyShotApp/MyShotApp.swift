@@ -151,9 +151,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        configStore.flushPendingSave()
+        // In this order: a finished save adds its capture to history.
         ClipboardService.waitForPendingSaves()
         historyStore.waitForPendingWrites()
+        configStore.flushPendingSave()
     }
 
     private func finishLaunching(reloadSharedState: Bool) {
