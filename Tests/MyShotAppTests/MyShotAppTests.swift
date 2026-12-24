@@ -6,6 +6,7 @@ import CoreImage
 import Foundation
 import ImageIO
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import MyShotApp
 
@@ -1765,6 +1766,86 @@ final class MyShotAppTests: XCTestCase {
         }
         XCTAssertEqual(longDelay, GIFFrameScheduler.maxFrameDelay, accuracy: 0.0001)
         XCTAssertEqual(GIFFrameScheduler.Decision.skip, scheduler.offer(frameTime: 2_000.001))
+    }
+
+    func testGIFFrameDelaysAddUpToTheRecordedTime() {
+        for fps in [15, 20, 24, 30] {
+            var scheduler = GIFFrameScheduler(frameBytes: 4, fps: fps)
+            XCTAssertNil(scheduler.earliestNextFrameTime)
+            XCTAssertEqual(scheduler.offer(frameTime: 100), .hold)
+            var total = 0.0
+            // Ten seconds of a screen that changes with every frame.
+            for frame in 1...(fps * 10) {
+                let time = 100 + Double(frame) / Double(fps)
+                guard case let .emitHeldAndHold(delay) = scheduler.offer(frameTime: time) else {
+                    return XCTFail("\(fps) fps: frame \(frame) was not added")
+                }
+                // What a GIF can store: whole hundredths of a second, two at least.
+                XCTAssertEqual(delay * 100, (delay * 100).rounded(), accuracy: 0.0001)
+                XCTAssertGreaterThanOrEqual(delay, GIFFrameScheduler.minFrameDelay)
+                total += delay
+                XCTAssertEqual(total, time - 100, accuracy: 0.0051, "\(fps) fps, frame \(frame)")
+            }
+        }
+    }
+
+    func testGIFFrameAtTheEarliestTimeIsNotSkipped() throws {
+        var scheduler = GIFFrameScheduler(frameBytes: 4, fps: 30)
+        XCTAssertEqual(scheduler.offer(frameTime: 12_345.678), .hold)
+        let next = try XCTUnwrap(scheduler.earliestNextFrameTime)
+        let asTime = CMTime(seconds: next, preferredTimescale: 1_000_000)
+        guard case .emitHeldAndHold = scheduler.offer(frameTime: CMTimeGetSeconds(asTime)) else {
+            return XCTFail("Expected the frame to be added")
+        }
+    }
+
+    func testGIFFileKeepsTheDelaysItIsGiven() throws {
+        let delays = [0.02, 0.03, 0.04, 0.07, 0.29, 0.57, 0.58, 1.13]
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data as CFMutableData, UTType.gif.identifier as CFString, delays.count, nil))
+        for index in delays.indices {
+            let ctx = try XCTUnwrap(CGContext(
+                data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.setFillColor(CGColor(red: CGFloat(index) / 8, green: 0.5, blue: 0.2, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+            let image = try XCTUnwrap(ctx.makeImage())
+            CGImageDestinationAddImage(destination, image, ScreenRecorderService.gifFrameProperties(delay: delays[index]) as CFDictionary)
+        }
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        XCTAssertEqual(CGImageSourceGetCount(source), delays.count)
+        for (index, delay) in delays.enumerated() {
+            let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])
+            let gif = try XCTUnwrap(properties[kCGImagePropertyGIFDictionary] as? [CFString: Any])
+            let stored = try XCTUnwrap(gif[kCGImagePropertyGIFUnclampedDelayTime] as? Double)
+            XCTAssertEqual(stored, delay, accuracy: 0.0001)
+        }
+    }
+
+    func testFrameSentDuringAPauseIsRecordedWhenResuming() {
+        func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
+        // Paused at 105 s, the screen changed at 110 s, resumed at 125 s: 20 s are left out.
+        let resumed = ScreenRecorderService.recordedTime(
+            ofFrameAt: time(110), heldFor: 15, pausedOffset: time(20), earliest: time(104)
+        )
+        XCTAssertEqual(CMTimeGetSeconds(resumed), 105, accuracy: 0.002)
+        // Never at or before the frame already written.
+        let tooEarly = ScreenRecorderService.recordedTime(
+            ofFrameAt: time(110), heldFor: 15, pausedOffset: time(20), earliest: time(105.01)
+        )
+        XCTAssertEqual(CMTimeGetSeconds(tooEarly), 105.01, accuracy: 0.002)
+        // Nothing written yet: at the moment of resuming.
+        let first = ScreenRecorderService.recordedTime(
+            ofFrameAt: time(110), heldFor: 15, pausedOffset: .zero, earliest: .invalid
+        )
+        XCTAssertEqual(CMTimeGetSeconds(first), 125, accuracy: 0.002)
+    }
+
+    func testMicrophoneChangeNamesTheMicrophoneInUse() {
+        XCTAssertTrue(MicrophoneChange.switched(to: "USB Mic").localizedMessage.contains("USB Mic"))
+        XCTAssertFalse(MicrophoneChange.lost.localizedMessage.isEmpty)
     }
 
     func testGIFFinalFrameLastsUntilStop() {
