@@ -326,7 +326,22 @@ enum ImageExportEngine {
             )
         }
 
-        for item in annotations {
+        // Rendered up front: a magnifier shows them too, whichever of the two was drawn first.
+        var mosaicCovers: [Int: MosaicCover] = [:]
+        for (index, item) in annotations.enumerated() {
+            guard case let .mosaic(r, blockSize, mode, opacity) = item else { continue }
+            let visible = toLocalRect(r).intersection(CGRect(x: 0, y: 0, width: w, height: h))
+            guard !visible.isNull, visible.width >= 2, visible.height >= 2 else { continue }
+            // Whole pixels, so the edge does not let half of the original through.
+            let rect = visible.integral
+            mosaicCovers[index] = MosaicCover(
+                rectPx: rect,
+                patch: renderMosaicPatch(source: cropped, cropRectPx: rect, blockSize: blockSize, mode: mode, scale: s),
+                opacity: CGFloat(opacity)
+            )
+        }
+
+        for (index, item) in annotations.enumerated() {
             switch item {
             case let .rect(r, style, cornerRadius):
                 let rect = toLocalRect(r)
@@ -376,6 +391,7 @@ enum ImageExportEngine {
                     lens: lens,
                     source: cropped,
                     sourceRectPx: lens,
+                    covers: mosaicCovers.sorted { $0.key < $1.key }.map { $0.value },
                     zoom: CGFloat(zoom),
                     borderColor: style.color.nsColor(opacity: style.opacity),
                     borderWidth: max(1.0, CGFloat(style.stroke_width) * s)
@@ -393,7 +409,8 @@ enum ImageExportEngine {
                     end: p1,
                     strokeWidth: max(1.0, CGFloat(style.stroke_width) * s),
                     color: style.color.nsColor(opacity: style.opacity),
-                    curved: style.curved_arrow
+                    curved: style.curved_arrow,
+                    scale: s
                 )
 
             case let .freehand(points, style):
@@ -408,22 +425,9 @@ enum ImageExportEngine {
                 }
                 ctx.strokePath()
 
-            case let .mosaic(r, blockSize, mode, opacity):
-                let rect = toLocalRect(r).intersection(CGRect(x: 0, y: 0, width: w, height: h))
-                guard !rect.isNull, rect.width >= 2, rect.height >= 2 else { continue }
-                if let patch = renderMosaicPatch(
-                    source: cropped,
-                    cropRectPx: rect,
-                    blockSize: blockSize,
-                    mode: mode,
-                    scale: s
-                ) {
-                    ctx.saveGState()
-                    ctx.setAlpha(CGFloat(max(0.05, min(1.0, opacity))))
-                    ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
-                    ctx.scaleBy(x: 1, y: -1)
-                    ctx.draw(patch, in: rect)
-                    ctx.restoreGState()
+            case .mosaic:
+                if let cover = mosaicCovers[index] {
+                    drawMosaicCover(cover, in: cover.rectPx, ctx: ctx)
                 }
 
             case let .highlight(r, color):
@@ -446,7 +450,7 @@ enum ImageExportEngine {
                 let numStr = "\(number)"
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: NSFont.systemFont(ofSize: 13.0 * s, weight: .bold),
-                    .foregroundColor: NSColor.white
+                    .foregroundColor: contrastingColor(for: style.color)
                 ]
                 let sz = (numStr as NSString).size(withAttributes: attrs)
                 (numStr as NSString).draw(
@@ -1154,6 +1158,29 @@ enum ImageExportEngine {
 
     // MARK: - Shared Mosaic / Frosted Glass & Arrow Hit-Test Helpers
 
+    /// A mosaic as it covers the image: `rectPx` in the image's pixels (top-left origin).
+    struct MosaicCover {
+        let rectPx: CGRect
+        /// Nil when it could not be rendered; the area is then covered with plain gray.
+        let patch: CGImage?
+        let opacity: CGFloat
+    }
+
+    /// Draws `cover` over `rect` in a flipped (top-left origin) context.
+    static func drawMosaicCover(_ cover: MosaicCover, in rect: CGRect, ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setAlpha(max(0.05, min(1.0, cover.opacity)))
+        if let patch = cover.patch {
+            ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(patch, in: rect)
+        } else {
+            ctx.setFillColor(NSColor(white: 0.5, alpha: 1).cgColor)
+            ctx.fill(rect)
+        }
+        ctx.restoreGState()
+    }
+
     /// Render a GPU-accelerated mosaic (CIPixellate) or frosted glass (CIGaussianBlur) patch
     /// for `cropRectPx` in `source` pixel coordinates.
     static func renderMosaicPatch(
@@ -1172,7 +1199,9 @@ enum ImageExportEngine {
             guard let sub = source.cropping(to: rect) else { return nil }
             let ciImg = CIImage(cgImage: sub)
             guard let filter = CIFilter(name: "CIPixellate") else { return nil }
-            filter.setValue(ciImg, forKey: kCIInputImageKey)
+            // Without the clamp, blocks at the edges would mix in the emptiness around the image and
+            // turn partly transparent, showing what they are meant to hide.
+            filter.setValue(ciImg.clampedToExtent(), forKey: kCIInputImageKey)
             filter.setValue(max(4.0, CGFloat(blockSize) * scale), forKey: kCIInputScaleKey)
             guard let output = filter.outputImage?.cropped(to: ciImg.extent) else { return nil }
             return ciContext.createCGImage(output, from: ciImg.extent)
@@ -1204,7 +1233,8 @@ enum ImageExportEngine {
         start p0: CGPoint,
         end p1: CGPoint,
         strokeWidth: CGFloat,
-        curved: Bool
+        curved: Bool,
+        scale: CGFloat = 1
     ) -> Bool {
         let dx = p1.x - p0.x
         let dy = p1.y - p0.y
@@ -1219,7 +1249,7 @@ enum ImageExportEngine {
         let mid = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
         let nx = -dy / len
         let ny = dx / len
-        let arcOffset = min(90.0, len * 0.22)
+        let arcOffset = min(maximumArrowArc * scale, len * 0.22)
         let ctrl = CGPoint(x: mid.x + nx * arcOffset, y: mid.y + ny * arcOffset)
 
         let steps = 16
@@ -1254,25 +1284,31 @@ enum ImageExportEngine {
 
     // MARK: - Shared Tapered / Curved Arrow & Styled Text Drawing
 
+    /// How far a curved arrow's control point may move off its middle, in points.
+    static let maximumArrowArc: CGFloat = 90
+
     /// Draw a sleek tapered solid-filled arrow (straight or smooth quadratic Bézier curve).
+    /// `scale` is the context's units per point: the smallest head and the widest curve grow with
+    /// it, so an arrow keeps its shape at every zoom and in the exported image.
     static func drawTaperedArrow(
         ctx: CGContext,
         start p0: CGPoint,
         end p1: CGPoint,
         strokeWidth: CGFloat,
         color: NSColor,
-        curved: Bool
+        curved: Bool,
+        scale: CGFloat
     ) {
         let dx = p1.x - p0.x
         let dy = p1.y - p0.y
         let len = hypot(dx, dy)
         guard len >= 3 else { return }
 
-        let lw = max(1.5, strokeWidth)
-        let headLen = min(len * 0.62, max(13.0, lw * 3.8))
-        let headHalfW = max(6.0, lw * 1.95)
-        let neckHalfW = max(1.6, lw * 0.62)
-        let tailHalfW = max(0.8, lw * 0.22)
+        let lw = max(1.5 * scale, strokeWidth)
+        let headLen = min(len * 0.62, max(13.0 * scale, lw * 3.8))
+        let headHalfW = max(6.0 * scale, lw * 1.95)
+        let neckHalfW = max(1.6 * scale, lw * 0.62)
+        let tailHalfW = max(0.8 * scale, lw * 0.22)
 
         ctx.saveGState()
         ctx.setFillColor(color.cgColor)
@@ -1307,7 +1343,7 @@ enum ImageExportEngine {
             let uy = dy / len
             let nx = -uy
             let ny = ux
-            let arcOffset = min(90.0, len * 0.22)
+            let arcOffset = min(maximumArrowArc * scale, len * 0.22)
             let ctrl = CGPoint(x: mid.x + nx * arcOffset, y: mid.y + ny * arcOffset)
 
             // Tangent at tip (p1) is along (p1 - ctrl)
@@ -1557,12 +1593,14 @@ enum ImageExportEngine {
     }
 
     /// A round lens over `lens` showing the middle of `sourceRectPx` (the same area, in `source`'s
-    /// pixels) enlarged `zoom` times. The context is flipped (top-left origin), as every canvas here is.
+    /// pixels) enlarged `zoom` times. `covers` are the mosaics on the image: the lens shows them in
+    /// place of what they hide. The context is flipped (top-left origin), as every canvas here is.
     static func drawMagnifier(
         ctx: CGContext,
         lens: CGRect,
         source: CGImage,
         sourceRectPx: CGRect,
+        covers: [MosaicCover],
         zoom: CGFloat,
         borderColor: NSColor,
         borderWidth: CGFloat
@@ -1594,9 +1632,22 @@ enum ImageExportEngine {
             ctx.addPath(ellipse)
             ctx.clip()
             ctx.interpolationQuality = .high
+            ctx.saveGState()
             ctx.translateBy(x: 0, y: box.minY + box.maxY)
             ctx.scaleBy(x: 1, y: -1)
             ctx.draw(sub, in: box)
+            ctx.restoreGState()
+            let zoomX = box.width / viewRect.width
+            let zoomY = box.height / viewRect.height
+            for cover in covers where cover.rectPx.intersects(viewRect) {
+                let shown = CGRect(
+                    x: box.minX + (cover.rectPx.minX - viewRect.minX) * zoomX,
+                    y: box.minY + (cover.rectPx.minY - viewRect.minY) * zoomY,
+                    width: cover.rectPx.width * zoomX,
+                    height: cover.rectPx.height * zoomY
+                )
+                drawMosaicCover(cover, in: shown, ctx: ctx)
+            }
             ctx.restoreGState()
         }
 

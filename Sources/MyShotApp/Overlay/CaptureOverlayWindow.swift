@@ -1803,7 +1803,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
            selection != nil,
            let textIdx = annotations.indices.reversed().first(where: { idx in
                if case .text = annotations[idx] {
-                   return annotations[idx].hitTest(at: pt, preferInterior: true)
+                   return annotations[idx].hitTest(at: pt, preferInterior: true, scale: fixedSizeScale)
                }
                return false
            }),
@@ -2935,6 +2935,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 lens: lens,
                 source: capture.image,
                 sourceRectPx: geometry.pixelRect(for: lens),
+                covers: annotations.compactMap { mosaicCover(for: $0) },
                 zoom: CGFloat(zoom),
                 borderColor: style.color.nsColor(opacity: style.opacity),
                 borderWidth: CGFloat(style.stroke_width)
@@ -2955,7 +2956,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 end: p1,
                 strokeWidth: CGFloat(style.stroke_width),
                 color: style.color.nsColor(opacity: style.opacity),
-                curved: style.curved_arrow
+                curved: style.curved_arrow,
+                scale: fixedSizeScale
             )
         case let .freehand(points, style):
             guard points.count >= 2 else { return }
@@ -2968,10 +2970,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 ctx.addLine(to: CGPoint(x: CGFloat(pt.x), y: CGFloat(pt.y)))
             }
             ctx.strokePath()
-        case let .mosaic(r, blockSize, mode, opacity):
-            let rect = cgRect(from: r).intersection(bounds)
-            guard !rect.isNull, rect.width >= 2, rect.height >= 2 else { return }
-            drawLiveMosaic(ctx: ctx, rect: rect, blockSize: blockSize, mode: mode, opacity: opacity)
+        case let .mosaic(r, _, _, _):
+            guard let cover = mosaicCover(for: item) else { return }
+            ImageExportEngine.drawMosaicCover(cover, in: cgRect(from: r).intersection(bounds), ctx: ctx)
         case let .highlight(r, color):
             let rect = CGRect(x: CGFloat(r.min.x), y: CGFloat(r.min.y), width: CGFloat(r.max.x - r.min.x), height: CGFloat(r.max.y - r.min.y))
             ctx.setFillColor(color.nsColor.withAlphaComponent(0.37).cgColor)
@@ -2993,7 +2994,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             let numStr = "\(number)"
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 13 * fixedSizeScale, weight: .bold),
-                .foregroundColor: NSColor.white
+                .foregroundColor: ImageExportEngine.contrastingColor(for: style.color)
             ]
             let sz = (numStr as NSString).size(withAttributes: attrs)
             (numStr as NSString).draw(at: CGPoint(x: c.x - sz.width * 0.5, y: c.y - sz.height * 0.5), withAttributes: attrs)
@@ -3069,10 +3070,17 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Live Mosaic Preview & Interactive Handle Rendering
 
-    private func drawLiveMosaic(ctx: CGContext, rect: CGRect, blockSize: UInt32, mode: MosaicMode, opacity: Float) {
+    /// How a mosaic covers the capture, on the canvas and inside magnifiers; nil for anything
+    /// else, or one too small to draw.
+    private func mosaicCover(for item: AnnotationItem) -> ImageExportEngine.MosaicCover? {
+        guard case let .mosaic(r, blockSize, mode, opacity) = item else { return nil }
+        let rect = cgRect(from: r).intersection(bounds)
+        guard !rect.isNull, rect.width >= 2, rect.height >= 2 else { return nil }
         let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
         let avgScale = geometry.averageScale * fixedSizeScale
         let cropPx = geometry.pixelRect(for: rect).integral
+            .intersection(CGRect(x: 0, y: 0, width: capture.image.width, height: capture.image.height))
+        guard !cropPx.isNull else { return nil }
 
         let key = MosaicCacheKey(
             x: Int(cropPx.minX),
@@ -3086,7 +3094,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         if let cached = mosaicPatchCache[key] {
             patch = cached
         } else {
-            if mosaicPatchCache.count >= 24 {
+            // Room for every mosaic at once: Auto-Redact can add dozens.
+            if mosaicPatchCache.count >= max(24, annotations.count * 2) {
                 mosaicPatchCache.removeAll()
             }
             patch = ImageExportEngine.renderMosaicPatch(
@@ -3101,17 +3110,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
         }
 
-        if let patch {
-            ctx.saveGState()
-            ctx.setAlpha(CGFloat(max(0.05, min(1.0, opacity))))
-            ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(patch, in: rect)
-            ctx.restoreGState()
-        } else {
-            ctx.setFillColor(NSColor(white: 0.5, alpha: CGFloat(0.65 * opacity)).cgColor)
-            ctx.fill(rect)
-        }
+        return ImageExportEngine.MosaicCover(rectPx: cropPx, patch: patch, opacity: CGFloat(opacity))
     }
 
     private func drawSelectedAnnotationHandles(ctx: CGContext, item: AnnotationItem) {
@@ -3368,7 +3367,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     return .draggingArrowEnd(idx)
                 }
             }
-            if item.hitTest(at: pt, preferInterior: isSelect) {
+            if item.hitTest(at: pt, preferInterior: isSelect, scale: fixedSizeScale) {
                 return .movingAnnotation(idx)
             }
         }
