@@ -1017,6 +1017,45 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(store.cachedThumbnail(for: item) === thumb)
     }
 
+    func testSavingFromTheThumbnailIsRememberedInHistory() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-link-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 20, height: 20, bitsPerComponent: 8, bytesPerRow: 80,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try XCTUnwrap(ctx.makeImage())
+        let first = try XCTUnwrap(recordAndWait(store, image: image, actionKind: .copy))
+        let second = try XCTUnwrap(recordAndWait(store, image: image, actionKind: .copy))
+
+        // Usually the entry is written long before Save is clicked, but it can be the other way round.
+        let entryFirst = HistoryEntryLink(store: store)
+        entryFirst.recorded(first)
+        XCTAssertNil(store.items.first { $0.id == first.id }?.savedFilePath)
+        entryFirst.saved(to: "/tmp/first.png")
+        XCTAssertEqual(store.items.first { $0.id == first.id }?.savedFilePath, "/tmp/first.png")
+
+        let saveFirst = HistoryEntryLink(store: store)
+        saveFirst.saved(to: "/tmp/second.png")
+        XCTAssertNil(store.items.first { $0.id == second.id }?.savedFilePath)
+        saveFirst.recorded(second)
+        XCTAssertEqual(store.items.first { $0.id == second.id }?.savedFilePath, "/tmp/second.png")
+
+        // History turned off, or the entry could not be written: nothing to mark.
+        let unrecorded = HistoryEntryLink(store: store)
+        unrecorded.recorded(nil)
+        unrecorded.saved(to: "/tmp/third.png")
+        XCTAssertEqual(store.items.count, 2)
+    }
+
+    func testCountdownSaysHowToCancelOnlyWhenItCanBe() throws {
+        let withHotkey = try XCTUnwrap(CountdownHUDController.cancelHint(hotkey: "Ctrl + Shift + D", hidesMenuBarIcon: true))
+        XCTAssertTrue(withHotkey.contains("⌃⇧D"), withHotkey)
+        XCTAssertNotNil(CountdownHUDController.cancelHint(hotkey: "", hidesMenuBarIcon: false))
+        XCTAssertNil(CountdownHUDController.cancelHint(hotkey: "", hidesMenuBarIcon: true))
+    }
+
     func testHistoryKeepsDamagedIndexAndReportsIt() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-index-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }

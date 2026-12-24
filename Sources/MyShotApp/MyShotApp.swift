@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let updateChecker = UpdateCheckerService()
     private var statusItem: NSStatusItem?
     private var recordMenuItem: NSMenuItem?
+    private var delayedCaptureMenuItem: NSMenuItem?
     private var closePinsMenuItem: NSMenuItem?
     private var reopenPinMenuItem: NSMenuItem?
     /// The pin closed last, or all of them after *Close All Pins*, for *Reopen Closed Pin*.
@@ -48,8 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var terminationPendingOnRecording = false
     private var activeToast: ToastHUDController?
     private var activeThumbnail: CaptureThumbnailController?
-    /// The window trimming a finished recording, while it is open.
-    private var activeTrimWindow: RecordingTrimWindowController?
+    /// The windows trimming finished recordings, one per recording.
+    private var trimWindows: [RecordingTrimWindowController] = []
     private var welcomeWindow: WelcomeWindowController?
 
     /// Distributed notification a newly launched instance posts to ask older instances to quit gracefully.
@@ -400,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add("截取上次区域", "Capture Last Area", #selector(menuCaptureLastArea), hotkey: hotkeys.capture_last_area)
         add("截取光标下窗口", "Capture Window Under Cursor", #selector(menuCaptureWindowUnderCursor), hotkey: hotkeys.capture_window_under_cursor)
         add("全屏截图", "Capture Full Screen", #selector(menuCaptureFullScreen), hotkey: hotkeys.capture_full_screen)
-        add("延时截图", "Delayed Capture", #selector(menuDelayedCapture), hotkey: hotkeys.capture_delayed)
+        delayedCaptureMenuItem = add("延时截图", "Delayed Capture", #selector(menuDelayedCapture), hotkey: hotkeys.capture_delayed)
         add("长截图", "Scrolling Capture", #selector(menuScrollCapture), hotkey: hotkeys.scroll_capture)
 
         menu.addItem(.separator())
@@ -449,6 +450,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         recordMenuItem?.title = recording
             ? L10n.t("停止录屏", "Stop Recording")
             : L10n.t("开始录屏", "Start Recording")
+        delayedCaptureMenuItem?.title = activeCountdown != nil
+            ? L10n.t("取消延时截图", "Cancel Delayed Capture")
+            : L10n.t("延时截图", "Delayed Capture")
         closePinsMenuItem?.isHidden = pins.isEmpty
         closePinsMenuItem?.title = L10n.t("关闭全部贴图（\(pins.count)）", "Close All Pins (\(pins.count))")
         reopenPinMenuItem?.isHidden = lastClosedPins.isEmpty
@@ -565,7 +569,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .pinFromClipboard:
                 self.pinFromClipboard()
             case .captureDelayed:
-                self.startDelayedCapture()
+                self.startOrCancelDelayedCapture()
             case .captureOCR:
                 self.startCapture(initialSelection: nil, delayMs: 0, ocrMode: true)
             case .captureRecord:
@@ -711,6 +715,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         self.historyWindow = win
     }
 
+    /// - Returns: the way to note later on that this capture was saved, from its thumbnail.
+    @discardableResult
     private func recordToHistoryIfEnabled(
         image: CGImage,
         rawImage: CGImage? = nil,
@@ -719,8 +725,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         actionKind: HistoryActionKind,
         sourceAppName: String? = nil,
         savedFilePath: String? = nil
-    ) {
-        guard configStore.config.history_enabled else { return }
+    ) -> HistoryEntryLink {
+        let link = HistoryEntryLink(store: historyStore)
+        guard configStore.config.history_enabled else { return link }
         historyStore.record(
             image: image,
             rawImage: rawImage,
@@ -729,8 +736,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             actionKind: actionKind,
             sourceAppName: sourceAppName,
             savedFilePath: savedFilePath,
-            maxItems: configStore.config.history_max_items
+            maxItems: configStore.config.history_max_items,
+            completion: { link.recorded($0) }
         )
+        return link
     }
 
     /// The history image, or nil after telling the user its file is gone (deleted or damaged
@@ -844,7 +853,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if configStore.config.copy_to_clipboard_after_save {
             ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
         }
-        recordToHistoryIfEnabled(
+        let historyEntry = recordToHistoryIfEnabled(
             image: payload.image,
             rawImage: payload.rawCroppedImage,
             annotations: payload.annotationsLocal,
@@ -860,7 +869,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             savedURL: url,
             editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
             pinAnchor: pinAnchor,
-            sourceAppName: payload.sourceAppName
+            sourceAppName: payload.sourceAppName,
+            historyEntry: historyEntry
         )
         if configStore.config.reveal_after_save {
             revealInFinder(url)
@@ -897,7 +907,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// another app, edited again, pinned, or shown in Finder. It replaces the plain confirmation,
     /// so it follows the same setting ("Show a confirmation when done"); with the thumbnail
     /// turned off, the plain confirmation shows instead.
-    /// - Parameter editable: the unannotated image and its annotations, when the capture can be edited again.
+    /// - Parameters:
+    ///   - editable: the unannotated image and its annotations, when the capture can be edited again.
+    ///   - historyEntry: the capture in history, which learns about a file saved from the thumbnail.
     private func showCaptureThumbnail(
         _ image: CGImage,
         scaleFactor: CGFloat,
@@ -905,7 +917,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         savedURL: URL?,
         editable: (rawImage: CGImage, annotations: [AnnotationItem])?,
         pinAnchor: (displayID: CGDirectDisplayID, rect: CGRect)?,
-        sourceAppName: String?
+        sourceAppName: String?,
+        historyEntry: HistoryEntryLink
     ) {
         activeThumbnail?.close()
         activeThumbnail = nil
@@ -953,6 +966,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         self.showFeedback(self.saveFailedMessage(), isError: true)
                         return
                     }
+                    historyEntry.saved(to: url.path)
                     self.revealInFinder(url)
                 }
             }
@@ -988,13 +1002,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// Opens the trimming window for a finished recording; a trimmed recording gets a new thumbnail.
     private func trimRecording(at url: URL) {
-        if let open = activeTrimWindow {
+        if let open = trimWindows.first(where: { $0.url == url }) {
             open.bringToFront()
             return
         }
         let controller = RecordingTrimWindowController(url: url) { [weak self] outcome in
             guard let self else { return }
-            self.activeTrimWindow = nil
+            self.trimWindows.removeAll { $0.url == url }
             switch outcome {
             case let .trimmed(trimmedURL, originalInTrash):
                 let message = originalInTrash
@@ -1018,8 +1032,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.showFeedback(reason, isError: true)
             }
         }
-        activeTrimWindow = controller
-        controller.show()
+        controller.show(cascadedBy: trimWindows.count)
+        trimWindows.append(controller)
     }
 
     /// - Parameter title: the window's title; the file's name for an image opened from a file.
@@ -1130,7 +1144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func menuDelayedCapture() {
-        startDelayedCapture()
+        startOrCancelDelayedCapture()
     }
 
     @objc private func menuScrollCapture() {
@@ -1403,7 +1417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // image. "Framed clipboard images go to" is for Frame Clipboard Image, which has no
             // Copy or Save of its own.
             ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
-            recordToHistoryIfEnabled(
+            let historyEntry = recordToHistoryIfEnabled(
                 image: payload.image,
                 rawImage: payload.rawCroppedImage,
                 annotations: payload.annotationsLocal,
@@ -1421,7 +1435,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 savedURL: nil,
                 editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
                 pinAnchor: area,
-                sourceAppName: payload.sourceAppName
+                sourceAppName: payload.sourceAppName,
+                historyEntry: historyEntry
             )
         case let .pin(payload):
             let area = rememberArea(of: payload)
@@ -1592,7 +1607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 break
             case let .copy(img, sf):
                 ClipboardService.copyImage(img, scaleFactor: sf)
-                self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
+                let historyEntry = self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
                 self.showCaptureThumbnail(
                     img,
                     scaleFactor: sf,
@@ -1603,7 +1618,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     savedURL: nil,
                     editable: (rawImage: img, annotations: []),
                     pinAnchor: nil,
-                    sourceAppName: "ScrollCapture"
+                    sourceAppName: "ScrollCapture",
+                    historyEntry: historyEntry
                 )
             case let .save(img, sf):
                 self.saveImageToConfiguredFolder(img, appName: "ScrollCapture", scaleFactor: sf) { [weak self] url in
@@ -1618,7 +1634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     if self.configStore.config.copy_to_clipboard_after_save {
                         ClipboardService.copyImage(img, scaleFactor: sf)
                     }
-                    self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture", savedFilePath: url.path)
+                    let historyEntry = self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture", savedFilePath: url.path)
                     self.showCaptureThumbnail(
                         img,
                         scaleFactor: sf,
@@ -1629,7 +1645,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         savedURL: url,
                         editable: (rawImage: img, annotations: []),
                         pinAnchor: nil,
-                        sourceAppName: "ScrollCapture"
+                        sourceAppName: "ScrollCapture",
+                        historyEntry: historyEntry
                     )
                     if self.configStore.config.reveal_after_save {
                         self.revealInFinder(url)
@@ -1647,12 +1664,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func captureWindowUnderCursor(confirmVisibly: Bool = false) {
         guard !isCapturingWindow else { return }
         guard ensurePermissionOrPrompt() else { return }
+        // An open capture covers the screen, so it would be what is captured. It makes room, as for
+        // any other capture, unless that would lose annotations.
+        if let annotated = activeOverlays.first(where: \.hasAnnotations) {
+            annotated.showAnnotationsKeepSelectionWarning()
+            return
+        }
+        let closesOverlays = !activeOverlays.isEmpty
+        closeAllOverlays()
+        activeBeautifySession = false
+        // One still reading the screen must not open over this either.
+        captureAttempt += 1
+        isCaptureStarting = false
         preferencesWindow?.orderOut(nil)
 
         isCapturingWindow = true
         let cursor = ScreenCaptureService.currentCursorTopLeft()
         Task { @MainActor in
             defer { self.isCapturingWindow = false }
+            if closesOverlays {
+                // The overlays leave the screen a moment after they are closed.
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
             let showCursor = self.configStore.config.capture_cursor
             guard let capture = await ScreenCaptureService.captureDisplayUnderCursor(
                 showCursor: showCursor,
@@ -1878,6 +1911,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         lastClosedPins = open.map { $0.reopenSnapshot() }
     }
 
+    /// The hotkey and the menu item start the countdown, and end it when pressed again.
+    private func startOrCancelDelayedCapture() {
+        guard let countdown = activeCountdown else {
+            startDelayedCapture()
+            return
+        }
+        countdown.cancel()
+        activeCountdown = nil
+        showFeedback(L10n.t("已取消延时截图", "Delayed capture canceled"))
+    }
+
     private func startDelayedCapture(
         overrideSeconds: Int? = nil,
         beautifyMode: Bool = false,
@@ -1894,7 +1938,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let secs = max(1, overrideSeconds ?? Int(configStore.config.delay_seconds))
         activeCountdown = CountdownHUDController(
             seconds: secs,
-            subtitle: L10n.t("即将截图", "About to capture")
+            subtitle: L10n.t("即将截图", "About to capture"),
+            hint: CountdownHUDController.cancelHint(
+                hotkey: configStore.config.hotkeys.capture_delayed,
+                hidesMenuBarIcon: configStore.config.hide_menu_bar_icon
+            )
         ) { [weak self] in
             self?.activeCountdown = nil
             self?.startCapture(initialSelection: nil, delayMs: 0, ocrMode: ocrMode, beautifyMode: beautifyMode)
