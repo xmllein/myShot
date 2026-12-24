@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-24
+
+### Fixed
+- **Annotation, Auto-Redact & Magnifier accuracy**: magnifiers now enlarge the redacted mosaic rather than revealing what it hides; Auto-Redact only treats opaque mosaics covering the text as already redacted; arrow heads and step numbers stay aligned; clicking `✕` while typing keeps the text and asks before closing; text displays at its drawn opacity, selecting small text no longer overrides the next size, undone styles stay undone in the toolbar, and editing windows no longer steal keyboard focus on hover.
+- **Recording resilience, GIF timing & controls**: paused recordings resume with the current screen immediately; GIF export excludes paused duration and preserves accurate 30 fps frame timing; failed recordings keep playable portions, displays larger than 4K record cleanly, and odd dimensions no longer blur; `Esc` stays scoped to the focused window, lost/unplugged cameras and microphone changes are reported clearly, and quitting waits for long GIF exports while cleaning up aborted startups.
+- **Capture, OCR & History safety**: delayed captures can be cancelled during countdown; saving from a floating thumbnail updates history status; multiple recordings can be trimmed without blocking each other; *Capture Window Under Cursor* ignores open overlays and captures full-screen windows instead of windows behind them; `⇧`-clicked multi-window selections explain unsupported actions; OCR keeps recognized text in history when closed early or changing language and preserves display scale; quitting keeps the last capture and never overwrites unreadable files.
+
 ## [1.1.0] - 2026-12-23
 
 ### Changed
