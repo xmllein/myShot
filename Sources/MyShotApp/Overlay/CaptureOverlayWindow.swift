@@ -20,7 +20,8 @@ enum CaptureOverlayResult {
     case save(CaptureExportPayload)
     /// Save to a file the user chose with ⌘⇧S.
     case saveAs(CaptureExportPayload, URL)
-    case ocr(CGImage)
+    /// The image to read, and its pixels per point.
+    case ocr(CGImage, CGFloat)
     case startScrollCapture(CGRect, CGDirectDisplayID, CGFloat)
     case startRecord(CGRect, CGDirectDisplayID, CGFloat)
     case copyBarcode(String)
@@ -951,7 +952,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 return
             }
             onFinish(.saveAs(payload, url))
-        case .ocr: onFinish(.ocr(finalImg))
+        case .ocr: onFinish(.ocr(finalImg, payload.scaleFactor))
         }
     }
 

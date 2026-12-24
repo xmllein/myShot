@@ -571,6 +571,47 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(state.replacedEdits, "Hello\nworld!")
     }
 
+    func testRecognizedTextIsHandedOnOnceWhicheverReadingFindsIt() {
+        var texts: [String] = []
+        let first = OCRFirstText { texts.append($0) }
+        // Nothing found in the first language, then found in the second.
+        first.finish(first.beginReading(), with: " \n")
+        XCTAssertEqual(texts, [])
+        first.finish(first.beginReading(), with: "Hello")
+        XCTAssertEqual(texts, ["Hello"])
+        // Reading again must not add the image a second time.
+        first.finish(first.beginReading(), with: "Hallo")
+        XCTAssertEqual(texts, ["Hello"])
+
+        // The language was changed before the first reading ended: only the later one counts.
+        texts = []
+        let changed = OCRFirstText { texts.append($0) }
+        let slow = changed.beginReading()
+        let latest = changed.beginReading()
+        changed.finish(slow, with: "He11o")
+        XCTAssertEqual(texts, [])
+        changed.finish(latest, with: "Hello")
+        XCTAssertEqual(texts, ["Hello"])
+    }
+
+    @MainActor
+    func testTextIsReadWithTheScaleOfItsCapture() throws {
+        var scale: CGFloat?
+        let canvas = try makeTestCanvas(selection: CGRect(x: 50, y: 50, width: 300, height: 200)) { result in
+            if case let .ocr(_, scaleFactor) = result { scale = scaleFactor }
+        }
+        canvas.keyDown(with: try keyEvent("o", 31))
+        XCTAssertEqual(scale, 1, "the test display's, whatever the main screen's is")
+    }
+
+    func testWindowFillingTheDisplayIsTold() {
+        let display = CGRect(x: 1512, y: 0, width: 1920, height: 1080)
+        XCTAssertTrue(ScreenCaptureService.fillsDisplay(display, displayBounds: display))
+        XCTAssertFalse(ScreenCaptureService.fillsDisplay(
+            CGRect(x: 1512, y: 25, width: 1920, height: 1000), displayBounds: display
+        ))
+    }
+
     func testPreferencesTabFromAutomationURL() throws {
         XCTAssertEqual(
             AutomationRouter.parse(url: try XCTUnwrap(URL(string: "myshot://preferences?tab=record"))),
