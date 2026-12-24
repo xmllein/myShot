@@ -8,7 +8,7 @@ enum ScrollCaptureResult {
     case copy(CGImage, CGFloat)
     case save(CGImage, CGFloat)
     case pin(CGImage, CGFloat)
-    case ocr(CGImage)
+    case ocr(CGImage, CGFloat)
 }
 
 final class ScrollCaptureState: ObservableObject {
@@ -461,7 +461,7 @@ final class ScrollCaptureController {
         case .copy: onFinish(.copy(stitched, scaleFactor))
         case .save: onFinish(.save(stitched, scaleFactor))
         case .pin: onFinish(.pin(stitched, scaleFactor))
-        case .ocr: onFinish(.ocr(stitched))
+        case .ocr: onFinish(.ocr(stitched, scaleFactor))
         }
     }
 

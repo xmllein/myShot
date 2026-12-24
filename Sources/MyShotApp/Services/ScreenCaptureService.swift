@@ -296,8 +296,14 @@ enum ScreenCaptureService {
         }
     }
 
+    static func fillsDisplay(_ window: CGRect, displayBounds: CGRect) -> Bool {
+        window.width >= displayBounds.width * 0.99 && window.height >= displayBounds.height * 0.99
+    }
+
     /// Enumerate visible on-screen windows intersecting `displayBounds`, returning display-local top-left rects.
-    static func listVisibleWindows(displayBounds: CGRect) -> [DetectedWindow] {
+    /// - Parameter includesFullScreen: whether windows that fill the display are listed. While an area
+    ///   is being selected they are not: the whole screen would light up wherever the pointer is.
+    static func listVisibleWindows(displayBounds: CGRect, includesFullScreen: Bool = false) -> [DetectedWindow] {
         guard let infoList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
@@ -334,10 +340,7 @@ enum ScreenCaptureService {
             let clippedGlobal = cgRect.intersection(displayBounds)
             guard !clippedGlobal.isNull, clippedGlobal.width >= 8, clippedGlobal.height >= 8 else { continue }
 
-            // Skip full-screen wallpaper/desktop backdrop windows
-            if clippedGlobal.width >= displayBounds.width * 0.99 && clippedGlobal.height >= displayBounds.height * 0.99 {
-                continue
-            }
+            if !includesFullScreen, fillsDisplay(clippedGlobal, displayBounds: displayBounds) { continue }
 
             let localRect = CGRect(
                 x: clippedGlobal.origin.x - displayBounds.origin.x,

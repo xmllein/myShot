@@ -1480,8 +1480,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ) { [weak self] ok in
                 self?.finishSavedCapture(payload, savedURL: ok ? url : nil, failedFolder: url.deletingLastPathComponent(), pinAnchor: area)
             }
-        case let .ocr(img):
-            presentOCR(for: img)
+        case let .ocr(img, scaleFactor):
+            presentOCR(for: img, historyScale: scaleFactor)
         case let .startScrollCapture(sel, displayID, scaleFactor):
             startScrollCapture(selectionTopLeft: sel, displayID: displayID, scaleFactor: scaleFactor)
         case let .startRecord(sel, displayID, scaleFactor):
@@ -1498,21 +1498,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// - Parameter recordsToHistory: false when the image is already in history (a pin's image).
-    private func presentOCR(for cgImage: CGImage, recordsToHistory: Bool = true) {
+    /// - Parameter historyScale: the image's pixels per point, to keep it in history with its text;
+    ///   nil when it is there already (a pin's image).
+    private func presentOCR(for cgImage: CGImage, historyScale: CGFloat?) {
         activeOCRWindow?.close()
-        activeOCRWindow = OCRResultWindowController(
-            cgImage: cgImage,
-            onRecognized: recordsToHistory ? { [weak self] text in
-                self?.recordOCRToHistory(image: cgImage, text: text)
-            } : nil
-        ) { [weak self] in
+        var onRecognized: ((String) -> Void)?
+        if let historyScale {
+            onRecognized = { [weak self] text in
+                self?.recordOCRToHistory(image: cgImage, scaleFactor: historyScale, text: text)
+            }
+        }
+        activeOCRWindow = OCRResultWindowController(cgImage: cgImage, onRecognized: onRecognized) { [weak self] in
             self?.activeOCRWindow = nil
         }
     }
 
     /// Keeps the image text was read from, with the text as its note so a search finds it.
-    private func recordOCRToHistory(image: CGImage, text: String) {
+    private func recordOCRToHistory(image: CGImage, scaleFactor: CGFloat, text: String) {
         let oneLine = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -1521,7 +1523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard !oneLine.isEmpty, configStore.config.history_enabled else { return }
         historyStore.record(
             image: image,
-            scaleFactor: NSScreen.main?.backingScaleFactor ?? 2,
+            scaleFactor: scaleFactor,
             actionKind: .ocr,
             note: String(oneLine.prefix(500)),
             maxItems: configStore.config.history_max_items
@@ -1665,8 +1667,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case let .pin(img, sf):
                 self.spawnPin(cgImage: img, targetDisplayID: displayID, anchorRectTopLeft: selectionTopLeft, pixelsPerPoint: sf)
                 self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
-            case let .ocr(img):
-                self.presentOCR(for: img)
+            case let .ocr(img, sf):
+                self.presentOCR(for: img, historyScale: sf)
             }
         }
     }
@@ -1706,7 +1708,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             let displayBounds = capture.cgBounds
             let localCursor = CGPoint(x: cursor.x - displayBounds.origin.x, y: cursor.y - displayBounds.origin.y)
-            let windows = ScreenCaptureService.listVisibleWindows(displayBounds: displayBounds)
+            // One that fills the screen counts here: skipping it would capture a window hidden behind it.
+            let windows = ScreenCaptureService.listVisibleWindows(displayBounds: displayBounds, includesFullScreen: true)
             guard let target = windows.first(where: { $0.rectTopLeft.contains(localCursor) }) else {
                 // Fall back to interactive overlay over empty desktop
                 self.startCapture(initialSelection: nil, delayMs: 0)
@@ -1861,7 +1864,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.showFeedback(L10n.t("已复制贴图", "Copied pin"))
             },
             onRecognizeText: { [weak self] image in
-                self?.presentOCR(for: image, recordsToHistory: false)
+                self?.presentOCR(for: image, historyScale: nil)
             },
             onEditInEditor: { [weak self] image, annotations, scaleFactor in
                 self?.openEditor(rawImage: image, annotations: annotations, scaleFactor: scaleFactor)

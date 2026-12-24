@@ -275,20 +275,48 @@ struct OCRResultView: View {
     }
 }
 
+/// Hands on the first text read from an image, once. It is kept by the reading itself rather than
+/// by the window, so text is still handed on when the window is closed before the reading ends, or
+/// when only a second language finds any.
+final class OCRFirstText {
+    private var report: ((String) -> Void)?
+    /// Counts readings; a slower earlier one counts for nothing once another has begun.
+    private var latest = 0
+
+    init(report: ((String) -> Void)?) {
+        self.report = report
+    }
+
+    func beginReading() -> Int {
+        latest += 1
+        return latest
+    }
+
+    func isLatest(_ reading: Int) -> Bool { reading == latest }
+
+    func finish(_ reading: Int, with text: String) {
+        guard isLatest(reading), let report,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        self.report = nil
+        report(text)
+    }
+}
+
 final class OCRResultWindowController: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let state: OCRResultState
     private let onClose: () -> Void
     private let cgImage: CGImage
-    /// Counts recognitions, so a slower earlier one cannot overwrite the latest.
-    private var generation = 0
+    private let firstText: OCRFirstText
 
-    /// - Parameter onRecognized: called once with the recognized text (empty when none was found).
+    /// - Parameter onRecognized: called once with the first text found, in whichever language it
+    ///   was read; not called when there is none. The window may be closed by then.
     init(cgImage: CGImage, onRecognized: ((String) -> Void)? = nil, onClose: @escaping () -> Void) {
         let state = OCRResultState(isLoading: true)
         self.state = state
         self.onClose = onClose
         self.cgImage = cgImage
+        self.firstText = OCRFirstText(report: onRecognized)
 
         let screen = ScreenCaptureService.screenUnderCursor()
         let sf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
@@ -320,7 +348,7 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-        state.onLanguageChange = { [weak self] _ in self?.recognize(onRecognized: nil) }
+        state.onLanguageChange = { [weak self] _ in self?.recognize() }
         state.onShowsSourceChange = { [weak win] shows in
             // Room for the image beside the text, grown around the window's center.
             guard shows, let win, win.frame.width < 780 else { return }
@@ -329,20 +357,20 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
             frame.size.width = 780
             win.setFrame(frame, display: true, animate: true)
         }
-        recognize(onRecognized: onRecognized)
+        recognize()
     }
 
-    private func recognize(onRecognized: ((String) -> Void)?) {
-        generation += 1
-        let current = generation
+    private func recognize() {
+        let firstText = self.firstText
+        let reading = firstText.beginReading()
         let image = cgImage
         let language = state.language
         state.isLoading = true
         Task { @MainActor [weak self] in
             let text = await OCRService.recognizeText(in: image, language: language)
-            guard let self, self.generation == current else { return }
+            firstText.finish(reading, with: text)
+            guard let self, firstText.isLatest(reading) else { return }
             self.state.finish(with: text)
-            onRecognized?(text)
         }
     }
 
