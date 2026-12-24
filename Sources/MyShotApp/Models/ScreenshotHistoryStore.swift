@@ -156,6 +156,11 @@ final class ScreenshotHistoryStore: ObservableObject {
     private var thumbnailWaiters: [UUID: [(NSImage?) -> Void]] = [:]
     /// IO queue only: whether the last index write failed, so a full disk is reported once, not on every capture.
     private var indexWriteFailing = false
+    /// IO queue only: the index on disk lists entries that were not read, and no copy of it could
+    /// be kept. Overwriting it would lose them, and their images at the next launch.
+    private var hasUnkeptIndex = false
+    /// Brings entries whose files are written back to the main queue, to be listed.
+    private let handoff = MainQueueHandoff()
     /// A problem found before `onProblem` was set (for example a damaged index at launch).
     private var unreportedProblem: String?
 
@@ -212,6 +217,7 @@ final class ScreenshotHistoryStore: ObservableObject {
         completion: ((ScreenshotHistoryItem?) -> Void)? = nil
     ) {
         let dirURL = directoryURL
+        let handoff = self.handoff
         ioQueue.async { [weak self] in
             let entry = Self.writeEntry(
                 in: dirURL,
@@ -224,7 +230,7 @@ final class ScreenshotHistoryStore: ObservableObject {
                 savedFilePath: savedFilePath,
                 note: note
             )
-            DispatchQueue.main.async {
+            handoff.send {
                 guard let self else {
                     completion?(nil)
                     return
@@ -461,6 +467,7 @@ final class ScreenshotHistoryStore: ObservableObject {
         for backup in DamagedFile.backups(of: indexURL) {
             try? FileManager.default.removeItem(at: backup)
         }
+        ioQueue.async { [weak self] in self?.hasUnkeptIndex = false }
         persistIndex()
     }
 
@@ -471,9 +478,13 @@ final class ScreenshotHistoryStore: ObservableObject {
         loadFromDisk()
     }
 
-    /// Blocks until queued file and index writes are done; call before the process exits.
+    /// Main queue only. Blocks until queued file and index writes are done; call before the process
+    /// exits. A capture whose files are written but which is not listed yet is listed first:
+    /// without that it would be missing from history, and its image removed at the next launch.
     func waitForPendingWrites() {
         finalizePendingDeletion()
+        ioQueue.sync {}
+        handoff.runWaiting()
         ioQueue.sync {}
     }
 
@@ -512,6 +523,7 @@ final class ScreenshotHistoryStore: ObservableObject {
                     "The history index could not be read. It was kept as \(backupURL.lastPathComponent) and history starts over"
                 ))
             } else {
+                ioQueue.async { [weak self] in self?.hasUnkeptIndex = true }
                 reportProblem(L10n.t("历史记录索引已损坏，无法读取", "The history index is damaged and could not be read"))
             }
             return
@@ -528,6 +540,7 @@ final class ScreenshotHistoryStore: ObservableObject {
                     "\(unreadableCount) history entries could not be read. The index was kept as \(backupURL.lastPathComponent)"
                 ))
             } else {
+                ioQueue.async { [weak self] in self?.hasUnkeptIndex = true }
                 reportProblem(L10n.t(
                     "历史记录里有 \(unreadableCount) 条无法读取",
                     "\(unreadableCount) history entries could not be read"
@@ -601,6 +614,10 @@ final class ScreenshotHistoryStore: ObservableObject {
                 try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted]
+                if let self, self.hasUnkeptIndex {
+                    try DamagedFile.keepBeforeSaving(targetURL)
+                    self.hasUnkeptIndex = false
+                }
                 try encoder.encode(snapshot).write(to: targetURL, options: .atomic)
                 self?.indexWriteFailing = false
             } catch {

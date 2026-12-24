@@ -11,7 +11,15 @@ enum DamagedFile {
         let dir = url.deletingLastPathComponent()
         let base = url.deletingPathExtension().lastPathComponent
         let ext = url.pathExtension.isEmpty ? "" : ".\(url.pathExtension)"
-        return dir.appendingPathComponent("\(base).damaged-\(formatter.string(from: date))\(ext)")
+        let name = "\(base).damaged-\(formatter.string(from: date))"
+        var backup = dir.appendingPathComponent("\(name)\(ext)")
+        // Another copy from the same second is kept too, not in the way.
+        var number = 2
+        while FileManager.default.fileExists(atPath: backup.path) {
+            backup = dir.appendingPathComponent("\(name)_\(number)\(ext)")
+            number += 1
+        }
+        return backup
     }
 
     /// Moves the file aside and returns where it went, or nil if it could not be moved.
@@ -23,6 +31,15 @@ enum DamagedFile {
         } catch {
             NSLog("[myShot] Could not keep the damaged file \(url.lastPathComponent): \(error)")
             return nil
+        }
+    }
+
+    /// Before saving over a file that could be neither read nor kept when it was opened: tries once
+    /// more to move it aside, and throws rather than let the save replace it.
+    static func keepBeforeSaving(_ url: URL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard moveAside(url) != nil else {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: url.path])
         }
     }
 
