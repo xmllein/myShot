@@ -75,6 +75,12 @@ enum AudioInputDeviceManager {
         return stringProperty(deviceID: defID, selector: kAudioObjectPropertyName)
     }
 
+    static func inputDevice(withID deviceID: AudioDeviceID) -> AudioInputDevice? {
+        guard let uid = stringProperty(deviceID: deviceID, selector: kAudioDevicePropertyDeviceUID),
+              let name = stringProperty(deviceID: deviceID, selector: kAudioObjectPropertyName) else { return nil }
+        return AudioInputDevice(deviceID: deviceID, uid: uid, name: name)
+    }
+
     static func deviceID(forUID uid: String?) -> AudioDeviceID? {
         guard let uid, !uid.isEmpty else { return nil }
         return listInputDevices().first(where: { $0.uid == uid })?.deviceID
@@ -169,6 +175,23 @@ struct RecordOptions {
 
 // MARK: - AVAudioEngine + AVAudioConverter Microphone Capturer (Supports AirPods / Bluetooth HFP / USB / Built-in)
 
+/// What became of the microphone while recording, when it is no longer the one recording began with.
+enum MicrophoneChange: Equatable {
+    /// Recording goes on with another microphone.
+    case switched(to: String)
+    /// No microphone could be started again; the rest of the recording has no voice.
+    case lost
+
+    var localizedMessage: String {
+        switch self {
+        case let .switched(name):
+            return L10n.t("麦克风已变化，现在用「\(name)」录音", "The microphone changed. Now recording from “\(name)”")
+        case .lost:
+            return L10n.t("麦克风已断开，之后的录屏没有人声", "The microphone was lost. The rest of the recording has no voice")
+        }
+    }
+}
+
 final class MicrophoneAudioCapturer {
     /// The engine in use, replaced on every start: one whose device went away, or that failed to
     /// start, keeps its old format and its tap, and a second tap on it would crash.
@@ -180,6 +203,10 @@ final class MicrophoneAudioCapturer {
     /// Starts again as the last `start` did; nil while stopped.
     private var restart: (() throws -> Void)?
     private var configurationObserver: NSObjectProtocol?
+    /// Told, on `control`, when a restart ends up on another microphone or on none.
+    private var onChange: ((MicrophoneChange) -> Void)?
+    /// The microphone last started, kept while a restart is tried to tell whether it is the same one.
+    private var deviceInUse: AudioInputDevice?
     /// Restarts in a row without the microphone having run steadily in between.
     private var restartCount = 0
     private var lastRestartUptime: TimeInterval = 0
@@ -200,11 +227,13 @@ final class MicrophoneAudioCapturer {
     func start(
         preferredDeviceUID: String?,
         onSamples: @escaping ([Float]) -> Void,
-        onLevel: ((Float) -> Void)? = nil
+        onLevel: ((Float) -> Void)? = nil,
+        onChange: ((MicrophoneChange) -> Void)? = nil
     ) throws {
         try control.sync {
             tearDown()
             restartCount = 0
+            self.onChange = onChange
             try startEngine(preferredDeviceUID: preferredDeviceUID, onSamples: onSamples, onLevel: onLevel)
             restart = { [weak self] in
                 try self?.startEngine(preferredDeviceUID: preferredDeviceUID, onSamples: onSamples, onLevel: onLevel)
@@ -220,6 +249,7 @@ final class MicrophoneAudioCapturer {
     ) throws {
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
+        var deviceID = AudioInputDeviceManager.defaultInputDeviceID()
         if let preferredID = AudioInputDeviceManager.deviceID(forUID: preferredDeviceUID),
            let audioUnit = inputNode.audioUnit {
             var devID = preferredID
@@ -233,6 +263,8 @@ final class MicrophoneAudioCapturer {
             )
             if err != noErr {
                 NSLog("[myShot] Warning: failed to bind preferred mic device (status=\(err)), falling back to system default input")
+            } else {
+                deviceID = preferredID
             }
         }
 
@@ -275,6 +307,7 @@ final class MicrophoneAudioCapturer {
             throw error
         }
         self.engine = engine
+        deviceInUse = deviceID.flatMap(AudioInputDeviceManager.inputDevice(withID:))
 
         // The engine stops itself when the input changes: a headset that disconnects, or one that
         // switches to its call mode as the microphone opens. Without starting again, the rest of
@@ -302,13 +335,19 @@ final class MicrophoneAudioCapturer {
         if now - lastRestartUptime > 10 { restartCount = 0 }
         guard restartCount < Self.maxRestartsInARow else {
             NSLog("[myShot] The microphone keeps changing; recording goes on without it")
+            onChange?(.lost)
             return
         }
         restartCount += 1
         lastRestartUptime = now
         tearDownEngine()
+        let previous = deviceInUse
         do {
             try restart()
+            // A headset switching to its call mode restarts too, but is still the same microphone.
+            if let deviceInUse, deviceInUse.uid != previous?.uid {
+                onChange?(.switched(to: deviceInUse.name))
+            }
         } catch {
             NSLog("[myShot] Couldn’t restart the microphone after a device change: \(error.localizedDescription)")
             // The new default input can take a moment to appear.
@@ -325,6 +364,8 @@ final class MicrophoneAudioCapturer {
 
     private func tearDown() {
         restart = nil
+        onChange = nil
+        deviceInUse = nil
         tearDownEngine()
     }
 
@@ -739,6 +780,8 @@ enum RecordStreamInterruption: Equatable {
 /// so the number of frames is capped by a byte budget of decoded frames. Each frame's delay comes
 /// from the time until the next accepted frame, so static stretches (where ScreenCaptureKit sends
 /// no new frames) keep their real duration instead of being collapsed into one frame interval.
+/// Delays are whole 1/100 s, and what rounding one leaves over goes into the next: at 30 fps each
+/// would otherwise be stored as 0.03 s instead of 0.0333 s, and the GIF would play 10% too fast.
 struct GIFFrameScheduler {
     static let defaultMemoryBudgetBytes = 1 << 30 // 1 GiB of decoded BGRA frames
     /// GIF delays are stored in 1/100 s and most viewers slow down anything shorter than 0.02 s,
@@ -764,6 +807,8 @@ struct GIFFrameScheduler {
     /// Frames added to the destination plus the one being held.
     private(set) var acceptedFrames = 0
     private var heldFrameTime: Double?
+    /// When the held frame appears in the GIF: the first frame's time plus all delays so far.
+    private var heldFrameStart: Double = 0
     private var hasWarned = false
 
     init(frameBytes: Int, fps: Int, memoryBudgetBytes: Int = GIFFrameScheduler.defaultMemoryBudgetBytes) {
@@ -773,22 +818,30 @@ struct GIFFrameScheduler {
 
     var hasHeldFrame: Bool { heldFrameTime != nil }
 
+    /// The earliest time of a frame that would not be skipped; nil before the first one.
+    var earliestNextFrameTime: Double? { heldFrameTime.map { $0 + Self.minFrameDelay } }
+
     /// `frameTime` is the frame's presentation time in seconds, with paused time already removed.
     mutating func offer(frameTime: Double) -> Decision {
         guard let held = heldFrameTime else {
             guard acceptedFrames < maxFrames else { return .limitReached }
             heldFrameTime = frameTime
+            heldFrameStart = frameTime
             acceptedFrames += 1
             return .hold
         }
-        let delta = frameTime - held
-        if delta < Self.minFrameDelay {
+        // The small allowance is for rounding in the timestamps.
+        if frameTime - held < Self.minFrameDelay - 0.0001 {
             return .skip
         }
         guard acceptedFrames < maxFrames else { return .limitReached }
+        let rounded = ((frameTime - heldFrameStart) * 100).rounded() / 100
+        let delay = min(max(rounded, Self.minFrameDelay), Self.maxFrameDelay)
+        // Time beyond the longest delay is lost; the frames after it do not make up for it.
+        heldFrameStart = delay < Self.maxFrameDelay ? heldFrameStart + delay : frameTime
         heldFrameTime = frameTime
         acceptedFrames += 1
-        return .emitHeldAndHold(delay: min(delta, Self.maxFrameDelay))
+        return .emitHeldAndHold(delay: delay)
     }
 
     /// The held frame's delay when the recording stops `seconds` after it was taken (paused time
@@ -837,6 +890,10 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var audioPumpStartUptime: TimeInterval = 0
     private var totalPausedAudioSeconds: TimeInterval = 0
     private var pauseStartUptime: TimeInterval?
+    /// The newest frame sent while paused, and `systemUptime` when it came. ScreenCaptureKit sends
+    /// a frame only when the screen changes, so without it a recording resumed on another slide
+    /// would go on showing the old one until something moved.
+    private var frameWhilePaused: (sample: CMSampleBuffer, uptime: TimeInterval)?
 
     private var gifDestination: CGImageDestination?
     private var gifScheduler: GIFFrameScheduler?
@@ -855,6 +912,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     private var writerFailureReported = false
 
     var onMicrophoneLevel: ((Float) -> Void)?
+    /// Called on the main queue when the recording goes on with another microphone, or without one.
+    var onMicrophoneChange: ((MicrophoneChange) -> Void)?
     /// Called on the main queue when the stream ends without `stop()` being called.
     /// Whatever was recorded until then can still be saved with `stop()`.
     var onStreamInterrupted: ((RecordStreamInterruption) -> Void)?
@@ -887,6 +946,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.audioPumpStartUptime = 0
         self.totalPausedAudioSeconds = 0
         self.pauseStartUptime = nil
+        self.frameWhilePaused = nil
         self.gifFrameCount = 0
         self.gifScheduler = nil
         self.gifHeldFrame = nil
@@ -1051,6 +1111,11 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                     },
                     onLevel: { [weak self] peak in
                         self?.onMicrophoneLevel?(peak)
+                    },
+                    onChange: { [weak self] change in
+                        DispatchQueue.main.async { [weak self] in
+                            self?.onMicrophoneChange?(change)
+                        }
                     }
                 )
             }
@@ -1142,11 +1207,15 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             guard let self, self.isPaused != paused else { return }
             self.isPaused = paused
             if paused {
-                if self.sessionStarted {
+                self.frameWhilePaused = nil
+                // A GIF has no writer session; its paused time is left out the same way.
+                if self.sessionStarted || self.gifDestination != nil {
                     self.pauseStartUptime = ProcessInfo.processInfo.systemUptime
                 }
                 self.audioMixer.reset()
-            } else if let start = self.pauseStartUptime {
+                return
+            }
+            if let start = self.pauseStartUptime {
                 let delta = max(0, ProcessInfo.processInfo.systemUptime - start)
                 self.totalPausedAudioSeconds += delta
                 self.totalPausedVideoOffset = CMTimeAdd(
@@ -1155,7 +1224,48 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 )
                 self.pauseStartUptime = nil
             }
+            self.recordFrameSentWhilePaused()
         }
+    }
+
+    /// Runs on `queue`, right after resuming: shows what the screen looks like now, as if it had
+    /// just changed.
+    private func recordFrameSentWhilePaused() {
+        guard let (sample, uptime) = frameWhilePaused else { return }
+        frameWhilePaused = nil
+        guard !isStopping else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+        guard pts.isValid else { return }
+        let earliest: CMTime
+        if let next = gifScheduler?.earliestNextFrameTime {
+            earliest = CMTime(seconds: next, preferredTimescale: 1_000_000)
+        } else if lastAppendedVideoPTS.isValid {
+            earliest = CMTimeAdd(lastAppendedVideoPTS, CMTime(value: 1, timescale: 600))
+        } else {
+            earliest = .invalid
+        }
+        let time = Self.recordedTime(
+            ofFrameAt: pts,
+            heldFor: max(0, ProcessInfo.processInfo.systemUptime - uptime),
+            pausedOffset: totalPausedVideoOffset,
+            earliest: earliest
+        )
+        // `handle` takes the paused time off again, as for any other frame.
+        let shift = CMTimeSubtract(pts, CMTimeAdd(time, totalPausedVideoOffset))
+        guard let resumed = Self.offsetSampleBufferTiming(sample, by: shift) else { return }
+        handle(resumed, of: .screen)
+    }
+
+    /// Where a frame that came during a pause goes in the recording: at the moment of resuming, and
+    /// no sooner than `earliest`, since frames must follow each other.
+    /// - Parameters:
+    ///   - pts: the frame's own timestamp.
+    ///   - seconds: the time from the frame's arrival until resuming.
+    ///   - pausedOffset: all paused time, this pause included.
+    static func recordedTime(ofFrameAt pts: CMTime, heldFor seconds: Double, pausedOffset: CMTime, earliest: CMTime) -> CMTime {
+        let resumedAt = CMTimeAdd(pts, CMTime(seconds: seconds, preferredTimescale: 600))
+        let time = CMTimeSubtract(resumedAt, pausedOffset)
+        return earliest.isValid ? CMTimeMaximum(time, earliest) : time
     }
 
     static func offsetSampleBufferTiming(_ sampleBuffer: CMSampleBuffer, by offset: CMTime) -> CMSampleBuffer? {
@@ -1212,6 +1322,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                     return
                 }
                 let savedURL = self.outputURL
+                self.frameWhilePaused = nil
                 self.audioMixer.reset()
 
                 if let dest = self.gifDestination {
@@ -1292,8 +1403,19 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     // MARK: - SCStreamOutput
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
-        guard !isStopping, !isPaused, CMSampleBufferIsValid(sampleBuffer) else { return }
+        guard !isStopping, CMSampleBufferIsValid(sampleBuffer) else { return }
+        if isPaused {
+            if outputType == .screen, CMSampleBufferGetImageBuffer(sampleBuffer) != nil,
+               (Self.frameStatus(of: sampleBuffer) ?? .complete) == .complete {
+                frameWhilePaused = (sampleBuffer, ProcessInfo.processInfo.systemUptime)
+            }
+            return
+        }
+        handle(sampleBuffer, of: outputType)
+    }
 
+    /// Adds a frame or a piece of system audio to the recording. Runs on `queue`.
+    private func handle(_ sampleBuffer: CMSampleBuffer, of outputType: SCStreamOutputType) {
         if let dest = gifDestination {
             handleGIFFrame(sampleBuffer, of: outputType, destination: dest)
             return
@@ -1388,14 +1510,20 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     private func addGIFFrame(_ image: CGImage, delay: Double, to dest: CGImageDestination) {
-        let frameProps: [CFString: Any] = [
+        CGImageDestinationAddImage(dest, image, Self.gifFrameProperties(delay: delay) as CFDictionary)
+        gifFrameCount += 1
+    }
+
+    static func gifFrameProperties(delay: Double) -> [CFString: Any] {
+        // Stored in whole 1/100 s. A tenth of a step more keeps 0.29 (28.999… steps) at 29 even
+        // if the fraction is cut off rather than rounded.
+        let stored = delay + 0.001
+        return [
             kCGImagePropertyGIFDictionary: [
-                kCGImagePropertyGIFDelayTime: delay,
-                kCGImagePropertyGIFUnclampedDelayTime: delay
+                kCGImagePropertyGIFDelayTime: stored,
+                kCGImagePropertyGIFUnclampedDelayTime: stored
             ]
         ]
-        CGImageDestinationAddImage(dest, image, frameProps as CFDictionary)
-        gifFrameCount += 1
     }
 
     private func notifyGIFFrameLimit(_ event: GIFFrameLimitEvent) {

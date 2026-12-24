@@ -300,6 +300,9 @@ final class RecordSessionController {
                 stateForLevel.micLevel = peak
             }
         }
+        recorder.onMicrophoneChange = { [weak self] change in
+            self?.showMicrophoneChange(change)
+        }
         // A failed earlier start may have left one behind; only this attempt's stream counts.
         interruption = nil
         recorder.onStreamInterrupted = { [weak self] reason in
@@ -405,6 +408,25 @@ final class RecordSessionController {
                 self.controlPanel.orderFrontRegardless()
             }
         }
+    }
+
+    /// The recording goes on by itself; the note is there because the voice in it may not.
+    private func showMicrophoneChange(_ change: MicrophoneChange) {
+        guard state.isRecording, !stopRequested, !cancelRequested else { return }
+        let message = change.localizedMessage
+        switch change {
+        case .switched:
+            // The microphone named in the bar.
+            state.refreshMicDevices()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self, self.state.errorMessage == message else { return }
+                self.state.errorMessage = nil
+            }
+        case .lost:
+            // Takes the level meter out of the bar. The saved choice is from the start of recording.
+            state.captureMicrophone = false
+        }
+        state.errorMessage = message
     }
 
     private func togglePause() {
