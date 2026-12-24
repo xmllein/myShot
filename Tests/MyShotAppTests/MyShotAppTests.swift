@@ -2972,6 +2972,7 @@ final class MyShotAppTests: XCTestCase {
 
         let text = AnnotationOptionsLayout(tool: .text)
         XCTAssertTrue(text.showsFontSize)
+        XCTAssertTrue(text.showsOpacity, "Text is drawn with the shared opacity, so it must be shown")
         XCTAssertTrue(text.showsTextStyle)
         XCTAssertFalse(text.showsStrokeWidth)
         XCTAssertEqual(AnnotationOptionsLayout.textSizePresets, [14, 20, 28, 40])
@@ -3180,6 +3181,60 @@ final class MyShotAppTests: XCTestCase {
             let exported = try inkedHeight(scale: 3, length: length, curved: curved)
             XCTAssertEqual(exported, onScreen, accuracy: 2.5, "curved: \(curved)")
         }
+    }
+
+    @MainActor
+    func testAutoRedactCountsOnlyMosaicsThatHideTheText() {
+        let region = CGRect(x: 100, y: 100, width: 200, height: 24)
+        let same: (rect: CGRect, opacity: Float) = (region, 1)
+        XCTAssertTrue(SmartRedactService.isHidden(region, by: [same]))
+        XCTAssertFalse(SmartRedactService.isHidden(region, by: []))
+        XCTAssertFalse(SmartRedactService.isHidden(region, by: [(region, 0.5)]), "the text shows through")
+        // Most of a phone number covered still leaves digits to read.
+        let most = CGRect(x: 100, y: 100, width: 160, height: 24)
+        XCTAssertFalse(SmartRedactService.isHidden(region, by: [(most, 1)]))
+        // One drawn by hand around the text itself, without the padding, is enough.
+        XCTAssertTrue(SmartRedactService.isHidden(region, by: [(region.insetBy(dx: 4, dy: 2), 1)]))
+    }
+
+    @MainActor
+    func testClosingWhileTypingAsksBeforeLosingTheText() throws {
+        let canvas = try makeTestCanvas(selection: CGRect(x: 50, y: 50, width: 300, height: 200)) { _ in }
+        XCTAssertTrue(canvas.confirmsDiscard(viaButton: true), "nothing to lose yet")
+        canvas.toolbarState.activeTool = .text
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown))
+        canvas.mouseUp(with: try mouseEvent(.leftMouseUp))
+        let field = try XCTUnwrap(canvas.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertFalse(canvas.hasAnnotations)
+        field.stringValue = "note"
+        XCTAssertTrue(canvas.hasAnnotations)
+        XCTAssertFalse(canvas.confirmsDiscard(viaButton: true), "the first click says what would be lost")
+        XCTAssertTrue(canvas.confirmsDiscard(viaButton: true))
+    }
+
+    func testSelectingSmallTextDoesNotChangeTheRememberedSize() {
+        let saved = AnnotationStyleMemory.lastUsed
+        defer { AnnotationStyleMemory.lastUsed = saved }
+        var config = AppConfigModel.defaultConfig()
+        config.remember_annotation_style = true
+        AnnotationStyleMemory.lastUsed = nil
+        let editing = OverlayToolbarState()
+        editing.restoreRemembered(config: config)
+        editing.fontSize = 28
+        // What selecting a text on an image shown at a fifth of its size does.
+        editing.isSyncingSelection = true
+        editing.fontSize = 4
+        editing.isSyncingSelection = false
+        editing.remember(config: config)
+
+        let next = OverlayToolbarState()
+        next.restoreRemembered(config: config)
+        XCTAssertEqual(next.fontSize, 28)
+
+        // A tiny size remembered by an earlier version comes back as the smallest one offered.
+        AnnotationStyleMemory.lastUsed?.fontSize = 4
+        next.restoreRemembered(config: config)
+        XCTAssertEqual(next.fontSize, AnnotationStyleMemory.fontSizeRange.lowerBound)
     }
 
     @MainActor

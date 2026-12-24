@@ -293,7 +293,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         didSet { toolbarState.hasSeveralWindows = !selectedWindows.isEmpty }
     }
     var hasSelection: Bool { selection != nil || !selectedWindows.isEmpty }
-    var hasAnnotations: Bool { !annotations.isEmpty }
+    /// Text still being typed counts: it would be lost like a finished annotation.
+    var hasAnnotations: Bool { !annotations.isEmpty || hasTypedText }
+    private var hasTypedText: Bool {
+        guard let field = activeTextField else { return false }
+        return !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     /// Set by the app when several displays are captured: the overlay on another display that
     /// holds a selection, if any.
     var selectionElsewhere: () -> CaptureOverlayController? = { nil }
@@ -1107,6 +1112,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// True when there is nothing to lose or the user has just asked twice; otherwise says what
     /// would be lost and returns false.
     func confirmsDiscard(viaButton: Bool) -> Bool {
+        // ✕ can be clicked while text is being typed; that text is work to lose, too.
+        commitActiveTextField()
         let wouldLoseWork = editOnlyMode ? !undoSnapshots.isEmpty : !annotations.isEmpty
         let now = ProcessInfo.processInfo.systemUptime
         let isConfirming = discardRequestedAt.map { now - $0 <= Self.discardConfirmInterval } ?? false
@@ -1483,14 +1490,16 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// ⌘-shortcuts would otherwise go to the app's Edit menu first (⌘Z to the window's undo
     /// manager, ⌘C to `copy:`); the canvas handles its own in `keyDown`. While an inline text
     /// field is editing, the field editor is first responder and the Edit menu serves it instead.
-    /// ⌘W and ⌘M are left to the menu so the re-edit window can still be closed or minimized.
+    /// ⌘W and ⌘M are left to the menu so the re-edit window can still be closed or minimized, and
+    /// ⌘, opens Settings from it as from any other window (not over a capture, which hides it).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let responder = window?.firstResponder
         guard mods.contains(.command),
               responder === self || responder === window,
-              !["w", "m"].contains(chars) else {
+              !["w", "m"].contains(chars),
+              !(editOnlyMode && chars == ",") else {
             return super.performKeyEquivalent(with: event)
         }
         keyDown(with: event)
@@ -1730,6 +1739,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         // Another display holds the selection: keys stay with it, so a tool key pressed with the
         // pointer here is not read as a color pick that ends the capture.
         if !hasSelection, selectionElsewhere() != nil { return }
+        // An editing window is an ordinary window: passing over it must not take the keyboard from
+        // the one being typed in, where the next Space would then save this image.
+        if editOnlyMode, window?.isKeyWindow != true { return }
         window?.makeKey()
         // Text being typed keeps the keyboard when the pointer leaves and comes back.
         if let field = activeTextField {
@@ -2292,10 +2304,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     return
                 }
 
-                // Filter out regions already covered by an existing mosaic annotation
-                let existingMosaics: [CGRect] = self.annotations.compactMap { item in
-                    if case let .mosaic(r, _, _, _) = item {
-                        return self.cgRect(from: r)
+                // Regions an existing mosaic already hides are left alone.
+                let existingMosaics: [(rect: CGRect, opacity: Float)] = self.annotations.compactMap { item in
+                    if case let .mosaic(r, _, _, opacity) = item {
+                        return (self.cgRect(from: r), opacity)
                     }
                     return nil
                 }
@@ -2303,13 +2315,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 var newMosaics: [AnnotationItem] = []
                 for match in matches {
                     let r = match.rectInCanvas
-                    let alreadyCovered = existingMosaics.contains { existing in
-                        let inter = existing.intersection(r)
-                        guard !inter.isNull else { return false }
-                        let areaRatio = (inter.width * inter.height) / max(1.0, r.width * r.height)
-                        return areaRatio >= 0.75
-                    }
-                    if !alreadyCovered {
+                    if !SmartRedactService.isHidden(r, by: existingMosaics) {
                         newMosaics.append(.mosaic(
                             rect: self.ffiRect(from: r),
                             block_size: max(10, self.toolbarState.mosaicBlockSize),
