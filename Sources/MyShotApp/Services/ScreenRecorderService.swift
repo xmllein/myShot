@@ -8,6 +8,7 @@ import Foundation
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
+import VideoToolbox
 
 // MARK: - macOS CoreAudio Input Device Discovery
 
@@ -1012,24 +1013,16 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         let exceptedWindows = content.windows.filter { includedSet.contains($0.windowID) }
         let filter = SCContentFilter(display: scDisplay, excludingApplications: ownApps, exceptingWindows: exceptedWindows)
 
-        // Compute clean even pixel dimensions
-        let pixelScale = options.retina ? options.scaleFactor : 1
-        let rawW = Int((options.selectionTopLeft.width * pixelScale).rounded())
-        let rawH = Int((options.selectionTopLeft.height * pixelScale).rounded())
-
-        let targetW: Int
-        let targetH: Int
-        if options.format == .gif && rawW > options.gifMaxWidth {
-            let ratio = Double(options.gifMaxWidth) / Double(rawW)
-            targetW = max(2, options.gifMaxWidth & ~1)
-            targetH = max(2, Int((Double(rawH) * ratio).rounded()) & ~1)
-        } else {
-            targetW = max(2, rawW & ~1)
-            targetH = max(2, rawH & ~1)
-        }
+        let area = Self.captureArea(
+            selection: options.selectionTopLeft,
+            pixelScale: options.retina ? options.scaleFactor : 1,
+            maxWidth: options.format == .gif ? options.gifMaxWidth : nil
+        )
+        let targetW = area.width
+        let targetH = area.height
 
         let scConfig = SCStreamConfiguration()
-        scConfig.sourceRect = options.selectionTopLeft
+        scConfig.sourceRect = area.source
         scConfig.width = targetW
         scConfig.height = targetH
         scConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(5, options.fps)))
@@ -1062,15 +1055,19 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             let writer = try Self.makeWriter(url: fileURL, fileType: fileType)
 
             let bitrate = options.quality.bitrate(width: targetW, height: targetH)
+            let codec = Self.videoCodec(width: targetW, height: targetH)
+            var compression: [String: Any] = [
+                AVVideoAverageBitRateKey: bitrate,
+                AVVideoExpectedSourceFrameRateKey: options.fps
+            ]
+            if codec == .h264 {
+                compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
+            }
             let videoSettings: [String: Any] = [
-                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoCodecKey: codec,
                 AVVideoWidthKey: targetW,
                 AVVideoHeightKey: targetH,
-                AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: bitrate,
-                    AVVideoExpectedSourceFrameRateKey: options.fps,
-                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
-                ]
+                AVVideoCompressionPropertiesKey: compression
             ]
             let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
             vInput.expectsMediaDataInRealTime = true
@@ -1094,7 +1091,15 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 }
             }
 
-            writer.startWriting()
+            // Without this check the bar would count on while every frame is dropped.
+            guard writer.startWriting() else {
+                videoInput = nil
+                audioInput = nil
+                try? FileManager.default.removeItem(at: fileURL)
+                throw writer.error ?? NSError(domain: "myShot", code: 15, userInfo: [
+                    NSLocalizedDescriptionKey: L10n.t("无法写入录屏文件", "The recording file could not be written")
+                ])
+            }
             self.assetWriter = writer
         }
 
@@ -1140,6 +1145,75 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             try? FileManager.default.removeItem(at: fileURL)
             throw error
         }
+    }
+
+    /// What to capture and the even pixel size video needs. A selection an odd number of pixels
+    /// wide or high loses its last column or row: squeezing it into the even size instead would
+    /// blur the whole picture. Wider than `maxWidth`, the picture is scaled down to it.
+    static func captureArea(selection: CGRect, pixelScale: CGFloat, maxWidth: Int?) -> (source: CGRect, width: Int, height: Int) {
+        let rawW = Int((selection.width * pixelScale).rounded())
+        let rawH = Int((selection.height * pixelScale).rounded())
+        if let maxWidth, rawW > maxWidth {
+            let ratio = Double(maxWidth) / Double(rawW)
+            return (selection, max(2, maxWidth & ~1), max(2, Int((Double(rawH) * ratio).rounded()) & ~1))
+        }
+        let width = max(2, rawW & ~1)
+        let height = max(2, rawH & ~1)
+        let source = CGRect(
+            x: selection.minX,
+            y: selection.minY,
+            width: min(selection.width, CGFloat(width) / pixelScale),
+            height: min(selection.height, CGFloat(height) / pixelScale)
+        )
+        return (source, width, height)
+    }
+
+    /// H.264, which plays everywhere, unless this Mac cannot encode it at this size: its encoders
+    /// stop at about 4K, less than a 5K or 6K display. HEVC goes further.
+    static func videoCodec(
+        width: Int,
+        height: Int,
+        canEncode: (CMVideoCodecType, Int, Int) -> Bool = ScreenRecorderService.canEncode
+    ) -> AVVideoCodecType {
+        if canEncode(kCMVideoCodecType_H264, width, height) { return .h264 }
+        return canEncode(kCMVideoCodecType_HEVC, width, height) ? .hevc : .h264
+    }
+
+    static func canEncode(_ codec: CMVideoCodecType, width: Int, height: Int) -> Bool {
+        var session: VTCompressionSession?
+        let status = VTCompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            width: Int32(width),
+            height: Int32(height),
+            codecType: codec,
+            encoderSpecification: nil,
+            imageBufferAttributes: nil,
+            compressedDataAllocator: nil,
+            outputCallback: nil,
+            refcon: nil,
+            compressionSessionOut: &session
+        )
+        guard status == noErr, let session else { return false }
+        defer { VTCompressionSessionInvalidate(session) }
+        return VTCompressionSessionPrepareToEncodeFrames(session) == noErr
+    }
+
+    /// What is left of a recording that could not be finished (a full disk, say): the file when it
+    /// can be played up to where it broke off, as a MOV usually can, otherwise nil. A video that does
+    /// not play goes to the Trash rather than away for good: repair tools can sometimes read it.
+    static func salvagedRecording(at url: URL) async -> URL? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        if url.pathExtension.lowercased() != "gif" {
+            let asset = AVURLAsset(url: url)
+            if let (isPlayable, duration) = try? await asset.load(.isPlayable, .duration),
+               isPlayable, CMTimeGetSeconds(duration) > 0 {
+                return url
+            }
+            try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            return nil
+        }
+        try? FileManager.default.removeItem(at: url)
+        return nil
     }
 
     /// For MOV, a writer that adds what is needed to read the file every few seconds, not only at
@@ -1315,13 +1389,29 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             stream = nil
         }
 
-        return await withCheckedContinuation { continuation in
+        let (fileURL, isFinished) = await finishFile()
+        var result = fileURL
+        if !isFinished, let fileURL {
+            result = await Self.salvagedRecording(at: fileURL)
+        }
+        // Held until here: a sandboxed build could not read or remove the file without it.
+        queue.sync {
+            outputFolderAccessToken?.release()
+            outputFolderAccessToken = nil
+        }
+        return result
+    }
+
+    /// Completes the file being written. Returns where it is, and whether it was completed.
+    private func finishFile() async -> (url: URL?, isFinished: Bool) {
+        await withCheckedContinuation { (continuation: CheckedContinuation<(url: URL?, isFinished: Bool), Never>) in
             queue.async { [weak self] in
                 guard let self else {
-                    continuation.resume(returning: nil)
+                    continuation.resume(returning: (nil, false))
                     return
                 }
                 let savedURL = self.outputURL
+                self.outputURL = nil
                 self.frameWhilePaused = nil
                 self.audioMixer.reset()
 
@@ -1334,16 +1424,12 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                     self.gifScheduler = nil
                     let ok = self.gifFrameCount > 0 && CGImageDestinationFinalize(dest)
                     self.gifDestination = nil
-                    self.outputFolderAccessToken?.release()
-                    self.outputFolderAccessToken = nil
-                    continuation.resume(returning: ok ? savedURL : nil)
+                    continuation.resume(returning: (savedURL, ok))
                     return
                 }
 
                 guard let writer = self.assetWriter else {
-                    self.outputFolderAccessToken?.release()
-                    self.outputFolderAccessToken = nil
-                    continuation.resume(returning: nil)
+                    continuation.resume(returning: (nil, false))
                     return
                 }
                 if self.sessionStarted && writer.status == .writing {
@@ -1359,18 +1445,15 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                         self.assetWriter = nil
                         self.videoInput = nil
                         self.audioInput = nil
-                        self.outputFolderAccessToken?.release()
-                        self.outputFolderAccessToken = nil
-                        continuation.resume(returning: ok ? savedURL : nil)
+                        continuation.resume(returning: (savedURL, ok))
                     }
                 } else {
+                    // Nothing was recorded: this removes the file. After a failure it does nothing.
                     writer.cancelWriting()
                     self.assetWriter = nil
                     self.videoInput = nil
                     self.audioInput = nil
-                    self.outputFolderAccessToken?.release()
-                    self.outputFolderAccessToken = nil
-                    continuation.resume(returning: nil)
+                    continuation.resume(returning: (savedURL, false))
                 }
             }
         }

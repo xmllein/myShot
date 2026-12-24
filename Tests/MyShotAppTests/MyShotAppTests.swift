@@ -1417,6 +1417,74 @@ final class MyShotAppTests: XCTestCase {
         }
     }
 
+    func testRecordingAreaIsCutToEvenPixelsNotSqueezed() {
+        func area(_ width: CGFloat, _ height: CGFloat, scale: CGFloat, maxWidth: Int? = nil) -> (source: CGRect, width: Int, height: Int) {
+            ScreenRecorderService.captureArea(
+                selection: CGRect(x: 10, y: 20, width: width, height: height), pixelScale: scale, maxWidth: maxWidth
+            )
+        }
+        // Odd on a 1× display: one pixel less, still one to one.
+        let odd = area(301, 201, scale: 1)
+        XCTAssertEqual(odd.source, CGRect(x: 10, y: 20, width: 300, height: 200))
+        XCTAssertEqual(odd.width, 300)
+        XCTAssertEqual(odd.height, 200)
+        // On Retina whole points are always even.
+        let retina = area(301, 201, scale: 2)
+        XCTAssertEqual(retina.source, CGRect(x: 10, y: 20, width: 301, height: 201))
+        XCTAssertEqual(retina.width, 602)
+        XCTAssertEqual(retina.height, 402)
+        // A GIF that is scaled down anyway keeps the whole selection.
+        let gif = area(1201, 601, scale: 1, maxWidth: 960)
+        XCTAssertEqual(gif.source, CGRect(x: 10, y: 20, width: 1201, height: 601))
+        XCTAssertEqual(gif.width, 960)
+        XCTAssertEqual(gif.height, 480)
+    }
+
+    func testRecordingUsesHEVCOnlyWhereH264CannotEncode() {
+        let upTo4K: (CMVideoCodecType, Int, Int) -> Bool = { codec, width, _ in
+            codec == kCMVideoCodecType_HEVC || width <= 4096
+        }
+        XCTAssertEqual(ScreenRecorderService.videoCodec(width: 1920, height: 1080, canEncode: upTo4K), .h264)
+        XCTAssertEqual(ScreenRecorderService.videoCodec(width: 5120, height: 2880, canEncode: upTo4K), .hevc)
+        // Neither: H.264, so that the writer reports what is wrong.
+        XCTAssertEqual(ScreenRecorderService.videoCodec(width: 90_000, height: 90_000, canEncode: { _, _, _ in false }), .h264)
+    }
+
+    func testUnfinishedRecordingIsKeptOnlyIfItPlays() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-salvage-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        for name in ["broken.mp4", "broken.mov", "broken.gif"] {
+            let url = tempDir.appendingPathComponent(name)
+            try Data(repeating: 7, count: 4096).write(to: url)
+            let salvaged = await ScreenRecorderService.salvagedRecording(at: url)
+            XCTAssertNil(salvaged, name)
+        }
+        let missing = await ScreenRecorderService.salvagedRecording(at: tempDir.appendingPathComponent("none.mov"))
+        XCTAssertNil(missing)
+
+        let good = tempDir.appendingPathComponent("good.mov")
+        let writer = try ScreenRecorderService.makeWriter(url: good, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 48_000,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 192_000
+        ])
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let sample = try XCTUnwrap(DualAudioMixer.makeInterleavedStereoSampleBuffer(
+            samples: [Float](repeating: 0.1, count: 96_000), pts: .zero
+        ))
+        XCTAssertTrue(input.append(sample))
+        input.markAsFinished()
+        await writer.finishWriting()
+        let kept = await ScreenRecorderService.salvagedRecording(at: good)
+        XCTAssertEqual(kept, good)
+    }
+
     func testRecordingWriterLeavesAnOrdinaryFileWhenFinished() async throws {
         for (fileType, ext) in [(AVFileType.mp4, "mp4"), (AVFileType.mov, "mov")] {
             let url = FileManager.default.temporaryDirectory
