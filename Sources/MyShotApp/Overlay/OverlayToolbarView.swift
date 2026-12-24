@@ -237,6 +237,17 @@ final class OverlayToolbarState: ObservableObject, AnnotationOptionsModel {
             if !isSyncingSelection { onStyleChange?() }
         }
     }
+    /// Windows were picked with ⇧-click. They are exported as they are, so what needs one area
+    /// (drawing, Beautify, the size row) is turned off instead of doing nothing.
+    @Published var hasSeveralWindows: Bool = false {
+        didSet {
+            if oldValue != hasSeveralWindows {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onLayoutChange?()
+                }
+            }
+        }
+    }
     /// Tools taken off the toolbar in Settings; they are listed in the More Tools row instead.
     @Published var hiddenTools: Set<AnnotationToolKind> = []
     /// The row of tools that are not on the toolbar, opened with the More Tools button.
@@ -556,11 +567,11 @@ struct OverlayToolbarView: View {
     private var visiblePanels: [Panel] {
         var panels: [Panel] = []
         if let toast = state.statusToast, !toast.isEmpty { panels.append(.toast) }
-        if state.showsMoreTools && !hiddenTools.isEmpty { panels.append(.moreTools) }
+        if state.showsMoreTools && !hiddenTools.isEmpty && !state.hasSeveralWindows { panels.append(.moreTools) }
         if state.showsMoreActions { panels.append(.moreActions) }
-        if state.showsSizeBar && !state.editOnlyMode { panels.append(.sizeBar) }
+        if state.showsSizeBar && !state.editOnlyMode && !state.hasSeveralWindows { panels.append(.sizeBar) }
         if !state.detectedBarcodes.isEmpty { panels.append(.barcode) }
-        if state.beautifyEnabled { panels.append(.beautify) }
+        if state.beautifyEnabled && !state.hasSeveralWindows { panels.append(.beautify) }
         if state.showsSubPanel { panels.append(.subPanel) }
         // Stacked upward, the nearest row is the last one in the column.
         return state.panelsAbove ? panels.reversed() : panels
@@ -687,7 +698,7 @@ struct OverlayToolbarView: View {
                     symbol: "aspectratio",
                     title: L10n.t("尺寸", "Size"),
                     key: "",
-                    disabled: false,
+                    disabled: state.hasSeveralWindows,
                     help: L10n.t("输入宽高，或选比例、常用尺寸（也可点击选区上方的尺寸）", "Enter a size, or pick a ratio or a common size (or click the size above the selection)"),
                     action: {
                         state.showsSizeBar.toggle()
@@ -896,7 +907,7 @@ struct OverlayToolbarView: View {
                         symbol: kind.symbolName,
                         isSelected: isSelected,
                         activeColor: Color.accentColor,
-                        disabled: false,
+                        disabled: state.hasSeveralWindows && kind != .select,
                         help: kind.tooltip,
                         keyHint: kind.shortcutKey
                     ) {
@@ -911,7 +922,7 @@ struct OverlayToolbarView: View {
                         symbol: activeHidden?.symbolName ?? "chevron.down",
                         isSelected: activeHidden != nil || state.showsMoreTools,
                         activeColor: Color.accentColor,
-                        disabled: false,
+                        disabled: state.hasSeveralWindows,
                         help: L10n.t("更多工具：", "More Tools: ") + hiddenTools.map(\.displayName).joined(separator: L10n.t("、", ", "))
                     ) {
                         state.showsMoreTools.toggle()
@@ -942,10 +953,12 @@ struct OverlayToolbarView: View {
                 )
                 ToolbarIconButton(
                     symbol: "sparkles",
-                    isSelected: state.beautifyEnabled,
+                    isSelected: state.beautifyEnabled && !state.hasSeveralWindows,
                     activeColor: Color.indigo,
-                    disabled: false,
-                    help: L10n.t("美化：加设备外壳和背景", "Beautify: Device Frame & Backdrop")
+                    disabled: state.hasSeveralWindows,
+                    help: state.hasSeveralWindows
+                        ? L10n.t("美化只用于一个区域或一个窗口", "Beautify works with one area or one window")
+                        : L10n.t("美化：加设备外壳和背景", "Beautify: Device Frame & Backdrop")
                 ) {
                     state.beautifyEnabled.toggle()
                 }

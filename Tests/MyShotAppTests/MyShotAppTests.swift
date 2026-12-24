@@ -2888,6 +2888,100 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(cancels, 1)
     }
 
+    @MainActor
+    private func makeTestCanvas(
+        windows: [DetectedWindow] = [],
+        selection: CGRect?,
+        annotations: [AnnotationItem] = [],
+        recordMode: Bool = false,
+        onFinish: @escaping (CaptureOverlayResult) -> Void
+    ) throws -> CaptureCanvasView {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 400, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let capture = DisplayCaptureResult(
+            displayID: 1, screenFrame: bounds, cgBounds: bounds, logicalWidth: 400, logicalHeight: 300,
+            scaleFactor: 1, image: try XCTUnwrap(ctx.makeImage())
+        )
+        var config = AppConfigModel.defaultConfig()
+        config.remember_annotation_style = false
+        return CaptureCanvasView(
+            frame: bounds, capture: capture, windows: windows, config: config,
+            initialSelection: selection, initialAnnotations: annotations,
+            ocrMode: false, recordMode: recordMode, onSelectionStarted: { _ in }, onFinish: onFinish
+        )
+    }
+
+    /// The middle of the test canvas, the same point whichever way up the view is.
+    @MainActor
+    private func mouseEvent(_ type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: 200, y: 150), modifierFlags: modifiers, timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+    }
+
+    @MainActor
+    private func keyEvent(_ characters: String, _ keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: false, keyCode: keyCode
+        ))
+    }
+
+    @MainActor
+    func testUndoneStyleDoesNotComeBackWithTheNextChange() throws {
+        let symbols = StampSymbols.all
+        var copied: [AnnotationItem]?
+        let canvas = try makeTestCanvas(
+            selection: CGRect(x: 50, y: 50, width: 300, height: 200),
+            annotations: [.stamp(position: FfiPoint(x: 200, y: 150), symbol: symbols[0], size: 40)]
+        ) { result in
+            if case let .copy(payload) = result { copied = payload.annotationsLocal }
+        }
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown))
+        canvas.mouseUp(with: try mouseEvent(.leftMouseUp))
+        XCTAssertEqual(canvas.toolbarState.selectedAnnotationTool, .stamp)
+
+        canvas.toolbarState.stampSize = 80
+        canvas.keyDown(with: try keyEvent("z", 6, modifiers: .command))
+        XCTAssertEqual(canvas.toolbarState.stampSize, 40, "the toolbar shows the size after undo")
+        canvas.toolbarState.stampSymbol = symbols[1]
+        canvas.keyDown(with: try keyEvent("\r", 36))
+        guard case let .stamp(_, symbol, size)? = copied?.first else {
+            return XCTFail("Expected the stamp to be copied")
+        }
+        XCTAssertEqual(symbol, symbols[1])
+        XCTAssertEqual(size, 40, "the undone size came back")
+    }
+
+    @MainActor
+    func testSeveralWindowsSayWhyTheyCannotBeAnnotated() throws {
+        let window = DetectedWindow(id: 7, appName: "App", title: "Window", rectTopLeft: CGRect(x: 100, y: 50, width: 200, height: 200))
+        // Record mode reads no window outlines, which would need screen access.
+        let canvas = try makeTestCanvas(windows: [window], selection: nil, recordMode: true) { _ in
+            XCTFail("nothing should finish the capture")
+        }
+        canvas.mouseMoved(with: try mouseEvent(.mouseMoved))
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown, modifiers: .shift))
+        XCTAssertTrue(canvas.toolbarState.hasSeveralWindows)
+        let keys: [(String, UInt16)] = [("r", 15), ("i", 34), ("s", 1), ("w", 13)]
+        for (key, code) in keys {
+            canvas.toolbarState.statusToast = nil
+            canvas.keyDown(with: try keyEvent(key, code))
+            XCTAssertNotNil(canvas.toolbarState.statusToast, key)
+            XCTAssertEqual(canvas.toolbarState.activeTool, .select, key)
+            XCTAssertFalse(canvas.toolbarState.isSmartRedacting, key)
+        }
+        // ⇧-clicking the window again takes it out.
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown, modifiers: .shift))
+        XCTAssertFalse(canvas.toolbarState.hasSeveralWindows)
+    }
+
     func testEachToolKeepsItsOwnColorAndWidth() {
         var config = AppConfigModel.defaultConfig()
         config.remember_annotation_style = false

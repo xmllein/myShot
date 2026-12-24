@@ -265,7 +265,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private let onSelectionStarted: (CGDirectDisplayID) -> Void
     private let onFinish: (CaptureOverlayResult) -> Void
 
-    private let toolbarState = OverlayToolbarState()
+    let toolbarState = OverlayToolbarState()
     private var toolbarHost: NSHostingView<OverlayToolbarView>?
     private var toolbarCustomOrigin: CGPoint?
     private var toolbarDragStartPoint: CGPoint?
@@ -289,7 +289,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var fixedSizeScale: CGFloat { reEditedImage?.shownScale ?? 1 }
 
     private var selection: CGRect?
-    private var selectedWindows: [DetectedWindow] = []
+    private var selectedWindows: [DetectedWindow] = [] {
+        didSet { toolbarState.hasSeveralWindows = !selectedWindows.isEmpty }
+    }
     var hasSelection: Bool { selection != nil || !selectedWindows.isEmpty }
     var hasAnnotations: Bool { !annotations.isEmpty }
     /// Set by the app when several displays are captured: the overlay on another display that
@@ -775,7 +777,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func triggerScrollCapture() {
         commitActiveTextField()
-        guard let sel = selectionForScrollOrRecord(
+        guard let sel = selectionForAreaAction(
             tooSmall: L10n.t("选区太小，长截图至少需要 20×20", "Selection too small: scrolling capture needs at least 20 × 20"),
             multiWindow: L10n.t("多窗口不能长截图，请框选一个区域", "Scrolling capture needs one area, not several windows")
         ) else { return }
@@ -784,16 +786,16 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func triggerRecord() {
         commitActiveTextField()
-        guard let sel = selectionForScrollOrRecord(
+        guard let sel = selectionForAreaAction(
             tooSmall: L10n.t("选区太小，录屏至少需要 20×20", "Selection too small: recording needs at least 20 × 20"),
             multiWindow: L10n.t("多窗口不能录屏，请框选一个区域", "Recording needs one area, not several windows")
         ) else { return }
         onFinish(.startRecord(sel, capture.displayID, capture.scaleFactor))
     }
 
-    /// The selection, if scrolling capture or recording can start from it; otherwise says why not
-    /// instead of ignoring the key or button press.
-    private func selectionForScrollOrRecord(tooSmall: String, multiWindow: String) -> CGRect? {
+    /// The selection, if an action that needs one area of some size (scrolling capture, recording,
+    /// Auto-Redact) can use it; otherwise says why not instead of ignoring the key or button press.
+    private func selectionForAreaAction(tooSmall: String, multiWindow: String) -> CGRect? {
         guard let sel = selection else {
             if !selectedWindows.isEmpty { showOverlayToast(multiWindow, kind: .warning) }
             return nil
@@ -1162,12 +1164,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         // An inline text field holds the index of the annotation it edits, which undo may move.
         if activeTextField != nil { cancelActiveTextField() }
         guard let previous = undoSnapshots.popLast() else { return }
+        let selectedTool = toolbarState.selectedAnnotationTool
         endUndoGrouping()
         redoSnapshots.append(annotations)
         annotations = previous
-        if let idx = selectedAnnotationIndex, idx >= annotations.count {
-            selectedAnnotationIndex = nil
-        }
+        reselectAfterHistoryStep(selectedTool: selectedTool)
         recomputeNextCounter()
         toolbarState.canUndo = !undoSnapshots.isEmpty
         toolbarState.canRedo = !redoSnapshots.isEmpty
@@ -1177,16 +1178,25 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private func performRedo() {
         if activeTextField != nil { cancelActiveTextField() }
         guard let next = redoSnapshots.popLast() else { return }
+        let selectedTool = toolbarState.selectedAnnotationTool
         endUndoGrouping()
         undoSnapshots.append(annotations)
         annotations = next
-        if let idx = selectedAnnotationIndex, idx >= annotations.count {
-            selectedAnnotationIndex = nil
-        }
+        reselectAfterHistoryStep(selectedTool: selectedTool)
         recomputeNextCounter()
         toolbarState.canUndo = !undoSnapshots.isEmpty
         toolbarState.canRedo = !redoSnapshots.isEmpty
         needsDisplay = true
+    }
+
+    /// After undo or redo, the toolbar shows the style the selected annotation has now. It used to
+    /// keep the undone one, and the next change to anything (the width, say) brought it back.
+    /// - Parameter selectedTool: the kind of annotation selected before; another kind at its
+    ///   index is another annotation, which nobody selected.
+    private func reselectAfterHistoryStep(selectedTool: AnnotationToolKind?) {
+        guard let idx = selectedAnnotationIndex else { return }
+        let isSameKind = annotations.indices.contains(idx) && annotations[idx].toolKind == selectedTool
+        selectAnnotation(at: isSameKind ? idx : nil)
     }
 
     private func selectAnnotation(at index: Int?) {
@@ -1565,12 +1575,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             switch chars {
             case "t" where !mods.contains(.command): finishWithAction(.pin)
             case "o" where !mods.contains(.command): finishWithAction(.ocr)
-            case "i" where !mods.contains(.command) && selection != nil: performSmartRedact()
-            case "s" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerScrollCapture()
-            case "w" where !mods.contains(.command) && selection != nil && !editOnlyMode: triggerRecord()
+            case "i" where !mods.contains(.command): performSmartRedact()
+            case "s" where !mods.contains(.command) && !editOnlyMode: triggerScrollCapture()
+            case "w" where !mods.contains(.command) && !editOnlyMode: triggerRecord()
             default:
                 // The tool keys (V R E A L P M H X N U F Z K) pick a tool, as they do in a pin.
-                if let tool = AnnotationToolKind(shortcutKey: chars) {
+                guard let tool = AnnotationToolKind(shortcutKey: chars) else { break }
+                if selection == nil, tool != .select {
+                    showOverlayToast(L10n.t("多窗口不能标注，请框选一个区域", "Annotating needs one area, not several windows"), kind: .warning)
+                } else {
                     toolbarState.activeTool = tool
                 }
             }
@@ -2248,7 +2261,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func performSmartRedact() {
         guard !toolbarState.isSmartRedacting,
-              let sel = selection, sel.width >= 20, sel.height >= 20,
+              let sel = selectionForAreaAction(
+                  tooSmall: L10n.t("选区太小，自动打码至少需要 20×20", "Selection too small: Auto-Redact needs at least 20 × 20"),
+                  multiWindow: L10n.t("多窗口不能自动打码，请框选一个区域", "Auto-Redact needs one area, not several windows")
+              ),
               let cropped = croppedSelectionCGImage(for: sel) else {
             return
         }
@@ -2311,7 +2327,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 } else {
                     self.pushUndoSnapshot()
                     self.annotations.append(contentsOf: newMosaics)
-                    self.selectedAnnotationIndex = self.annotations.count - 1
+                    // Selected with its style shown: the toolbar's own opacity could be lower, and
+                    // changing the size would then have made the redaction see-through.
+                    self.selectAnnotation(at: self.annotations.count - 1)
                     self.needsDisplay = true
                     self.showOverlayToast(L10n.t(
                         "已本地智能打码 \(newMosaics.count) 处敏感信息（⌘Z 可撤销）",
