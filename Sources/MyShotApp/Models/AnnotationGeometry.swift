@@ -112,7 +112,8 @@ extension AnnotationItem {
         }
     }
 
-    func hitTest(at pt: CGPoint, preferInterior: Bool = true) -> Bool {
+    /// `scale` is the size annotations are drawn at, below 1 while editing an image shown smaller.
+    func hitTest(at pt: CGPoint, preferInterior: Bool = true, scale: CGFloat = 1) -> Bool {
         switch self {
         case let .rect(r, style, _):
             let rect = CGRect(
@@ -159,7 +160,8 @@ extension AnnotationItem {
                 start: CGPoint(x: CGFloat(start.x), y: CGFloat(start.y)),
                 end: CGPoint(x: CGFloat(end.x), y: CGFloat(end.y)),
                 strokeWidth: CGFloat(style.stroke_width),
-                curved: style.curved_arrow
+                curved: style.curved_arrow,
+                scale: scale
             )
 
         case let .line(start, end, style), let .ruler(start, end, style, _):

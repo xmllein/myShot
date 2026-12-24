@@ -579,6 +579,7 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
                 lens: lens,
                 source: cgImage,
                 sourceRectPx: viewRectToImagePixels(lens),
+                covers: annotations.compactMap { mosaicCover(for: $0, zoom: z) },
                 zoom: CGFloat(zoom),
                 borderColor: style.color.nsColor(opacity: style.opacity),
                 borderWidth: max(1.0, CGFloat(style.stroke_width) * z)
@@ -592,7 +593,8 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
                 end: toViewPt(end),
                 strokeWidth: max(1.0, CGFloat(style.stroke_width) * z),
                 color: style.color.nsColor(opacity: style.opacity),
-                curved: style.curved_arrow
+                curved: style.curved_arrow,
+                scale: z
             )
         case let .freehand(points, style):
             guard points.count >= 2 else { return }
@@ -605,46 +607,9 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
                 ctx.addLine(to: toViewPt(p))
             }
             ctx.strokePath()
-        case let .mosaic(r, blockSize, mode, opacity):
-            let vr = toViewRect(r)
-            let cropPx = viewRectToImagePixels(vr)
-                .intersection(CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
-            if !cropPx.isNull, cropPx.width >= 2, cropPx.height >= 2 {
-                let cacheKey = PinMosaicCacheKey(
-                    x: Int(cropPx.origin.x.rounded()),
-                    y: Int(cropPx.origin.y.rounded()),
-                    w: Int(cropPx.width.rounded()),
-                    h: Int(cropPx.height.rounded()),
-                    blockSize: Int(blockSize),
-                    mode: mode == .pixelate ? 0 : 1
-                )
-                let patch: CGImage?
-                if let cached = mosaicPatchCache[cacheKey] {
-                    patch = cached
-                } else if let rendered = ImageExportEngine.renderMosaicPatch(
-                    source: cgImage,
-                    cropRectPx: cropPx,
-                    blockSize: blockSize,
-                    mode: mode,
-                    scale: 1.0 / baseScale
-                ) {
-                    if mosaicPatchCache.count > 64 {
-                        mosaicPatchCache.removeAll()
-                    }
-                    mosaicPatchCache[cacheKey] = rendered
-                    patch = rendered
-                } else {
-                    patch = nil
-                }
-                if let patch {
-                    ctx.saveGState()
-                    ctx.setAlpha(CGFloat(max(0.05, min(1.0, opacity))))
-                    ctx.translateBy(x: 0, y: vr.minY + vr.maxY)
-                    ctx.scaleBy(x: 1, y: -1)
-                    ctx.draw(patch, in: vr)
-                    ctx.restoreGState()
-                }
-            }
+        case let .mosaic(r, _, _, _):
+            guard let cover = mosaicCover(for: item, zoom: z) else { return }
+            ImageExportEngine.drawMosaicCover(cover, in: toViewRect(r), ctx: ctx)
         case let .highlight(r, color):
             ctx.setFillColor(color.nsColor.withAlphaComponent(0.37).cgColor)
             ctx.fill(toViewRect(r))
@@ -659,11 +624,53 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             let numStr = "\(number)" as NSString
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: max(6, 13 * z), weight: .bold),
-                .foregroundColor: NSColor.white
+                .foregroundColor: ImageExportEngine.contrastingColor(for: style.color)
             ]
             let sz = numStr.size(withAttributes: attrs)
             numStr.draw(at: CGPoint(x: c.x - sz.width * 0.5, y: c.y - sz.height * 0.5), withAttributes: attrs)
         }
+    }
+
+    /// How a mosaic covers the pin's image, on the pin and inside magnifiers; nil for anything
+    /// else, or one too small to draw.
+    private func mosaicCover(for item: AnnotationItem, zoom z: CGFloat) -> ImageExportEngine.MosaicCover? {
+        guard case let .mosaic(r, blockSize, mode, opacity) = item else { return nil }
+        let viewRect = CGRect(
+            x: CGFloat(min(r.min.x, r.max.x)) * z,
+            y: CGFloat(min(r.min.y, r.max.y)) * z,
+            width: CGFloat(abs(r.max.x - r.min.x)) * z,
+            height: CGFloat(abs(r.max.y - r.min.y)) * z
+        )
+        let cropPx = viewRectToImagePixels(viewRect)
+            .intersection(CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
+        guard !cropPx.isNull, cropPx.width >= 2, cropPx.height >= 2 else { return nil }
+        let cacheKey = PinMosaicCacheKey(
+            x: Int(cropPx.origin.x.rounded()),
+            y: Int(cropPx.origin.y.rounded()),
+            w: Int(cropPx.width.rounded()),
+            h: Int(cropPx.height.rounded()),
+            blockSize: Int(blockSize),
+            mode: mode == .pixelate ? 0 : 1
+        )
+        let patch: CGImage?
+        if let cached = mosaicPatchCache[cacheKey] {
+            patch = cached
+        } else {
+            patch = ImageExportEngine.renderMosaicPatch(
+                source: cgImage,
+                cropRectPx: cropPx,
+                blockSize: blockSize,
+                mode: mode,
+                scale: 1.0 / baseScale
+            )
+            if let patch {
+                if mosaicPatchCache.count > 64 {
+                    mosaicPatchCache.removeAll()
+                }
+                mosaicPatchCache[cacheKey] = patch
+            }
+        }
+        return ImageExportEngine.MosaicCover(rectPx: cropPx.integral, patch: patch, opacity: CGFloat(opacity))
     }
 
     /// The pin's pixels under `viewRect`, a rectangle in this view's coordinates.

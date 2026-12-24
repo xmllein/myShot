@@ -2953,6 +2953,97 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(layer?.dim, 0.6)
     }
 
+    /// `image` as RGBA bytes, top row first.
+    private func rgbaBytes(of image: CGImage) throws -> [UInt8] {
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let data = try XCTUnwrap(ctx.data)
+        return Array(UnsafeRawBufferPointer(start: data, count: image.width * image.height * 4))
+    }
+
+    /// Black and white vertical stripes, two pixels each.
+    private func makeStripes(width: Int, height: Int) throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        for x in stride(from: 0, to: width, by: 4) {
+            ctx.fill(CGRect(x: x, y: 0, width: 2, height: height))
+        }
+        return try XCTUnwrap(ctx.makeImage())
+    }
+
+    func testMagnifierShowsMosaicInsteadOfWhatItHides() throws {
+        let source = try makeStripes(width: 120, height: 120)
+        func rect(_ from: Float, _ to: Float) -> FfiRect {
+            FfiRect(min: FfiPoint(x: from, y: from), max: FfiPoint(x: to, y: to))
+        }
+        // The lens enlarges pixels 50–70, all of them under the mosaic.
+        let lens = AnnotationItem.magnifier(
+            rect: rect(20, 100), zoom: 4, style: FfiAnnotationStyle(color: .red, stroke_width: 2, font_size: 12)
+        )
+        let mosaic = AnnotationItem.mosaic(rect: rect(45, 75), block_size: 20, mode: .frostedGlass, opacity: 1)
+        /// The range of brightness in the lens, left of the mosaic itself.
+        func contrast(_ annotations: [AnnotationItem]) throws -> Int {
+            let image = try XCTUnwrap(ImageExportEngine.renderExport(
+                source: source, cropPx: CGRect(x: 0, y: 0, width: 120, height: 120), annotations: annotations,
+                scale: 1, config: AppConfigModel.defaultConfig(), beautifyOverride: false, watermarkOverride: false
+            ))
+            XCTAssertEqual(image.width, 120)
+            let bytes = try rgbaBytes(of: image)
+            let row = (28..<42).map { x in Int(bytes[(60 * 120 + x) * 4]) }
+            return (row.max() ?? 0) - (row.min() ?? 0)
+        }
+        XCTAssertGreaterThan(try contrast([lens]), 150, "the stripes show without a mosaic")
+        XCTAssertLessThan(try contrast([mosaic, lens]), 40)
+        XCTAssertLessThan(try contrast([lens, mosaic]), 40, "whichever was drawn first")
+    }
+
+    func testMosaicHasNoTransparentEdges() throws {
+        let source = try makeStripes(width: 90, height: 70)
+        for mode in [MosaicMode.pixelate, .frostedGlass] {
+            let patch = try XCTUnwrap(ImageExportEngine.renderMosaicPatch(
+                source: source, cropRectPx: CGRect(x: 7, y: 5, width: 61, height: 43), blockSize: 16, mode: mode, scale: 1
+            ))
+            let bytes = try rgbaBytes(of: patch)
+            let alphas = stride(from: 3, to: bytes.count, by: 4).map { bytes[$0] }
+            XCTAssertGreaterThanOrEqual(alphas.min() ?? 0, 254, "\(mode)")
+        }
+    }
+
+    func testArrowKeepsItsShapeAtEveryScale() throws {
+        func inkedHeight(scale: CGFloat, length: CGFloat, curved: Bool) throws -> CGFloat {
+            let width = Int((length + 40) * scale), height = Int(240 * scale)
+            let ctx = try XCTUnwrap(CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ))
+            ImageExportEngine.drawTaperedArrow(
+                ctx: ctx, start: CGPoint(x: 20 * scale, y: 120 * scale), end: CGPoint(x: (20 + length) * scale, y: 120 * scale),
+                strokeWidth: 1 * scale, color: .black, curved: curved, scale: scale
+            )
+            let bytes = try rgbaBytes(of: try XCTUnwrap(ctx.makeImage()))
+            let rows = (0..<height).filter { y in (0..<width).contains { x in bytes[(y * width + x) * 4 + 3] > 127 } }
+            let top = try XCTUnwrap(rows.first), bottom = try XCTUnwrap(rows.last)
+            return CGFloat(bottom - top + 1) / scale
+        }
+        // A thin arrow has the smallest head; a long curved one the widest curve.
+        for (length, curved) in [(CGFloat(100), false), (CGFloat(600), true)] {
+            let onScreen = try inkedHeight(scale: 1, length: length, curved: curved)
+            let exported = try inkedHeight(scale: 3, length: length, curved: curved)
+            XCTAssertEqual(exported, onScreen, accuracy: 2.5, "curved: \(curved)")
+        }
+    }
+
     @MainActor
     func testCopyWaitsForAutoRedact() throws {
         let ctx = try XCTUnwrap(CGContext(
