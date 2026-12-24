@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private static let quitRequestPIDKey = "pid"
     /// Longer than the recording-save grace period in `applicationShouldTerminate`, so an older
     /// instance that is finishing a recording gets to exit before this one gives up.
-    private static let olderInstanceQuitTimeout: TimeInterval = 15
+    private static let olderInstanceQuitTimeout: TimeInterval = RecordSessionController.savingAllowance(for: .gif) + 5
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -132,13 +132,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let rec = activeRecordSession, rec.isCurrentlyRecording else {
-            return .terminateNow
+        guard let rec = activeRecordSession else { return .terminateNow }
+        let allowance = rec.savingAllowance
+        if rec.isCurrentlyRecording {
+            // Save the recording before quitting instead of leaving a truncated file behind.
+            terminationPendingOnRecording = true
+            rec.stopAndSave()
+        } else {
+            // One that is just starting may have begun its file already: let it be removed.
+            guard let starting = rec.cancelSetup() else { return .terminateNow }
+            terminationPendingOnRecording = true
+            Task { @MainActor [weak self] in
+                await starting.value
+                self?.completePendingTermination()
+            }
         }
-        // Save the recording before quitting instead of leaving a truncated file behind.
-        terminationPendingOnRecording = true
-        rec.stopAndSave()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + allowance) { [weak self] in
             self?.completePendingTermination()
         }
         return .terminateLater
