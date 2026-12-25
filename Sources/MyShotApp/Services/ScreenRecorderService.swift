@@ -182,6 +182,10 @@ enum MicrophoneChange: Equatable {
     case switched(to: String)
     /// No microphone could be started again; the rest of the recording has no voice.
     case lost
+    /// A microphone works again after `lost`.
+    case restored(to: String)
+    /// The microphone chosen in Settings or the bar was not connected when recording began.
+    case chosenMissing(using: String)
 
     var localizedMessage: String {
         switch self {
@@ -189,6 +193,37 @@ enum MicrophoneChange: Equatable {
             return L10n.t("麦克风已变化，现在用「\(name)」录音", "The microphone changed. Now recording from “\(name)”")
         case .lost:
             return L10n.t("麦克风已断开，之后的录屏没有人声", "The microphone was lost. The rest of the recording has no voice")
+        case let .restored(name):
+            return L10n.t("麦克风已恢复，现在用「\(name)」录音", "The microphone is back. Now recording from “\(name)”")
+        case let .chosenMissing(name):
+            return L10n.t("所选的麦克风没有连接，正在用「\(name)」录音", "The chosen microphone isn’t connected. Recording from “\(name)”")
+        }
+    }
+}
+
+/// Puts a microphone that sits on one side only on both. An audio interface with two inputs gives
+/// two channels, and with a microphone in the first the voice would be heard on the left alone.
+/// Used from one thread at a time.
+final class OneSidedInput {
+    /// The loudest sample on each side so far.
+    private var peaks: (left: Float, right: Float) = (0, 0)
+    /// Loud enough to be a voice rather than noise.
+    static let voiceLevel: Float = 0.02
+    /// An unused input is at least 40 dB below the one in use; the two sides of a stereo
+    /// microphone are never that far apart.
+    static let silentRatio: Float = 0.01
+
+    func fillSilentSide(of interleavedStereo: inout [Float]) {
+        let frames = interleavedStereo.count / 2
+        for frame in 0..<frames {
+            peaks.left = max(peaks.left, abs(interleavedStereo[frame * 2]))
+            peaks.right = max(peaks.right, abs(interleavedStereo[frame * 2 + 1]))
+        }
+        let louder = max(peaks.left, peaks.right)
+        guard louder >= Self.voiceLevel, min(peaks.left, peaks.right) < louder * Self.silentRatio else { return }
+        let source = peaks.left > peaks.right ? 0 : 1
+        for frame in 0..<frames {
+            interleavedStereo[frame * 2 + 1 - source] = interleavedStereo[frame * 2 + source]
         }
     }
 }
@@ -211,10 +246,18 @@ final class MicrophoneAudioCapturer {
     /// Restarts in a row without the microphone having run steadily in between.
     private var restartCount = 0
     private var lastRestartUptime: TimeInterval = 0
+    /// `lost` was reported. Starting is still tried now and then: the microphone may be plugged in
+    /// again, and on a Mac without a built-in one there is no other to go on with.
+    private var isLost = false
+    /// Counts starts and stops, so what was scheduled for an earlier one does nothing.
+    private var session = 0
 
     static let targetSampleRate: Double = 48_000
     static let maxRestartsInARow = 5
     static let restartDelay: TimeInterval = 0.3
+    static let retryDelayWhenLost: TimeInterval = 5
+    /// How long a microphone that came back must run before it counts as back.
+    static let steadyTime: TimeInterval = 2
 
     init() {
         self.targetFormat = AVAudioFormat(
@@ -286,6 +329,7 @@ final class MicrophoneAudioCapturer {
         // ~20ms tap buffer at hardware sample rate
         let tapFrames = AVAudioFrameCount(max(256, min(4096, Int(hwFormat.sampleRate * 0.02))))
         let targetFmt = self.targetFormat
+        let oneSided = OneSidedInput()
 
         inputNode.installTap(onBus: 0, bufferSize: tapFrames, format: hwFormat) { [weak conv] buffer, _ in
             guard let conv else { return }
@@ -293,8 +337,9 @@ final class MicrophoneAudioCapturer {
                 let peak = Self.computePeakLevel(buffer: buffer)
                 levelCallback(peak)
             }
-            if let converted = Self.convertToInterleavedStereoFloat48k(buffer: buffer, converter: conv, targetFormat: targetFmt),
+            if var converted = Self.convertToInterleavedStereoFloat48k(buffer: buffer, converter: conv, targetFormat: targetFmt),
                !converted.isEmpty {
+                oneSided.fillSilentSide(of: &converted)
                 onSamples(converted)
             }
         }
@@ -330,14 +375,21 @@ final class MicrophoneAudioCapturer {
 
     /// Runs on `control`. The chosen microphone is used again if it is still there, and the
     /// system's default input otherwise, as when a recording starts.
-    private func restartAfterDeviceChange() {
+    /// - Parameter isRetry: called by `retry(after:)` rather than for a change of the devices.
+    private func restartAfterDeviceChange(isRetry: Bool = false) {
         guard let restart else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if now - lastRestartUptime > 10 { restartCount = 0 }
-        guard restartCount < Self.maxRestartsInARow else {
-            NSLog("[myShot] The microphone keeps changing; recording goes on without it")
-            onChange?(.lost)
-            return
+        if isLost {
+            // One that comes back only to stop again must not be restarted without a break.
+            guard isRetry else { return retry(after: Self.retryDelayWhenLost) }
+        } else {
+            if now - lastRestartUptime > 10 { restartCount = 0 }
+            guard restartCount < Self.maxRestartsInARow else {
+                NSLog("[myShot] The microphone keeps changing; recording goes on without it")
+                isLost = true
+                onChange?(.lost)
+                return retry(after: Self.retryDelayWhenLost)
+            }
         }
         restartCount += 1
         lastRestartUptime = now
@@ -345,6 +397,10 @@ final class MicrophoneAudioCapturer {
         let previous = deviceInUse
         do {
             try restart()
+            if isLost {
+                reportRestoredWhenSteady()
+                return
+            }
             // A headset switching to its call mode restarts too, but is still the same microphone.
             if let deviceInUse, deviceInUse.uid != previous?.uid {
                 onChange?(.switched(to: deviceInUse.name))
@@ -352,10 +408,29 @@ final class MicrophoneAudioCapturer {
         } catch {
             NSLog("[myShot] Couldn’t restart the microphone after a device change: \(error.localizedDescription)")
             // The new default input can take a moment to appear.
-            control.asyncAfter(deadline: .now() + 1) { [weak self] in
-                guard let self, self.engine == nil else { return }
-                self.restartAfterDeviceChange()
-            }
+            retry(after: isLost ? Self.retryDelayWhenLost : 1)
+        }
+    }
+
+    /// Runs on `control`: tries again later unless a microphone runs by then.
+    private func retry(after delay: TimeInterval) {
+        let session = self.session
+        control.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.session == session, self.engine?.isRunning != true else { return }
+            self.restartAfterDeviceChange(isRetry: true)
+        }
+    }
+
+    /// Runs on `control`, after a start while the microphone counts as lost.
+    private func reportRestoredWhenSteady() {
+        let session = self.session
+        guard let started = engine else { return }
+        control.asyncAfter(deadline: .now() + Self.steadyTime) { [weak self, weak started] in
+            guard let self, let started, self.session == session, self.isLost,
+                  self.engine === started, started.isRunning else { return }
+            self.isLost = false
+            self.restartCount = 0
+            self.onChange?(.restored(to: self.deviceInUse?.name ?? L10n.t("默认麦克风", "Default Microphone")))
         }
     }
 
@@ -364,9 +439,11 @@ final class MicrophoneAudioCapturer {
     }
 
     private func tearDown() {
+        session += 1
         restart = nil
         onChange = nil
         deviceInUse = nil
+        isLost = false
         tearDownEngine()
     }
 
@@ -424,18 +501,21 @@ final class MicrophoneAudioCapturer {
         return Array(UnsafeBufferPointer(start: floatPtr, count: count))
     }
 
-    private static func computePeakLevel(buffer: AVAudioPCMBuffer) -> Float {
+    /// The loudest channel counts: a microphone can be in the second input of an audio interface.
+    static func computePeakLevel(buffer: AVAudioPCMBuffer) -> Float {
         guard let channelData = buffer.floatChannelData else { return 0 }
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return 0 }
-        let ptr = channelData[0]
         var peak: Float = 0
-        let stride = max(1, frames / 64)
-        var i = 0
-        while i < frames {
-            let v = abs(ptr[i])
-            if v > peak { peak = v }
-            i += stride
+        let step = max(1, frames / 64)
+        for channel in 0..<Int(buffer.format.channelCount) {
+            // For interleaved audio each channel's pointer is offset, and `stride` skips the others.
+            let samples = channelData[channel]
+            var i = 0
+            while i < frames {
+                peak = max(peak, abs(samples[i * buffer.stride]))
+                i += step
+            }
         }
         return min(1.0, peak)
     }
@@ -448,12 +528,65 @@ final class DualAudioMixer {
     private var systemBuffer: [Float] = []
     private var micBuffer: [Float] = []
     private let maxBufferedSamples = 48_000 * 2 * 2 // 2 seconds stereo @ 48kHz
+    /// The least each buffer held in the current window, and how many ticks it has lasted.
+    private var lowestSystemBacklog = Int.max
+    private var lowestMicBacklog = Int.max
+    private var backlogTicks = 0
+
+    /// One second of 20 ms ticks.
+    static let backlogWindowTicks = 50
+    /// Samples that may wait all the time (60 ms) before the excess is cut, and what is left (20 ms).
+    static let steadyBacklogLimit = 48_000 * 2 * 60 / 1000
+    static let backlogAfterCut = 48_000 * 2 * 20 / 1000
 
     func reset() {
         lock.lock()
         systemBuffer.removeAll(keepingCapacity: false)
         micBuffer.removeAll(keepingCapacity: false)
+        beginBacklogWindow()
         lock.unlock()
+    }
+
+    /// Call after each 20 ms tick. Sound that arrives late (a busy Mac, a microphone whose clock
+    /// runs fast) is written after silence took its place, and everything behind it stays late: up
+    /// to two seconds behind the picture. What was never needed during a whole second is such a
+    /// delay, and is cut.
+    /// - Parameter isCaughtUp: false while the file is still behind and will take more at once.
+    func settleBacklog(isCaughtUp: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isCaughtUp else {
+            beginBacklogWindow()
+            return
+        }
+        lowestSystemBacklog = min(lowestSystemBacklog, systemBuffer.count)
+        lowestMicBacklog = min(lowestMicBacklog, micBuffer.count)
+        backlogTicks += 1
+        guard backlogTicks >= Self.backlogWindowTicks else { return }
+        Self.cutBacklog(of: &systemBuffer, lowest: lowestSystemBacklog)
+        Self.cutBacklog(of: &micBuffer, lowest: lowestMicBacklog)
+        beginBacklogWindow()
+    }
+
+    private func beginBacklogWindow() {
+        lowestSystemBacklog = .max
+        lowestMicBacklog = .max
+        backlogTicks = 0
+    }
+
+    private static func cutBacklog(of buffer: inout [Float], lowest: Int) {
+        guard lowest > steadyBacklogLimit, lowest <= buffer.count else { return }
+        // Whole frames, so left and right stay in place.
+        let excess = (lowest - backlogAfterCut) / 2 * 2
+        // 5 ms from one to the other, so the cut is not heard as a click.
+        let fadeFrames = 240
+        for frame in 0..<fadeFrames {
+            let weight = Float(frame) / Float(fadeFrames)
+            for index in [frame * 2, frame * 2 + 1] {
+                buffer[excess + index] = buffer[index] * (1 - weight) + buffer[excess + index] * weight
+            }
+        }
+        buffer.removeFirst(excess)
     }
 
     func enqueueSystemSamples(_ interleavedStereo: [Float]) {
@@ -1274,6 +1407,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             totalAudioFramesWritten += Int64(chunkFrames)
             chunksToWrite += 1
         }
+        audioMixer.settleBacklog(isCaughtUp: totalAudioFramesWritten + Int64(chunkFrames) > targetFrames)
     }
 
     func setPaused(_ paused: Bool) {

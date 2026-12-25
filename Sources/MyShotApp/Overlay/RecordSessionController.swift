@@ -418,6 +418,10 @@ final class RecordSessionController {
                 // Show compact active recording pill after SwiftUI updates fittingSize
                 self.repositionControlPanelAsync()
                 self.controlPanel.orderFrontRegardless()
+                if opts.captureMicrophone, opts.format != .gif, opts.preferredMicDeviceUID == nil,
+                   self.state.selectedMicDeviceUID != nil, self.state.errorMessage == nil {
+                    self.showMicrophoneChange(.chosenMissing(using: self.state.activeMicDisplayName))
+                }
 
                 // Scheduled from the main actor, so the timer fires on the main run loop and can
                 // update state directly. Timer's block is @Sendable, so the controller is reached
@@ -443,7 +447,9 @@ final class RecordSessionController {
         guard state.isRecording, !stopRequested, !cancelRequested else { return }
         let message = change.localizedMessage
         switch change {
-        case .switched:
+        case .switched, .restored, .chosenMissing:
+            // Brings the level meter back after `lost`.
+            state.captureMicrophone = true
             // The microphone named in the bar.
             state.refreshMicDevices()
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in

@@ -1619,6 +1619,37 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertLessThan(micOnlyChunk[2], -0.4)
     }
 
+    func testSoundThatCameLateDoesNotStayBehindThePicture() {
+        let mixer = DualAudioMixer()
+        let tick = 960 * 2 // 20 ms
+        func run(ticks: Int, isCaughtUp: Bool = true) {
+            for _ in 0..<ticks {
+                mixer.enqueueMicrophoneSamples([Float](repeating: 0.2, count: tick))
+                _ = mixer.dequeueMixedChunk(frameCount: 960, includeSystem: false, includeMic: true)
+                mixer.settleBacklog(isCaughtUp: isCaughtUp)
+            }
+        }
+        /// Takes out what is still waiting (silence fills up the rest) and counts it.
+        func drain() -> Int {
+            mixer.dequeueMicrophoneSamples(count: tick * 100).filter { $0 != 0 }.count
+        }
+
+        // Half a second too much is cut within a second or so.
+        mixer.enqueueMicrophoneSamples([Float](repeating: 0.2, count: tick * 25))
+        run(ticks: DualAudioMixer.backlogWindowTicks)
+        XCTAssertEqual(drain(), DualAudioMixer.backlogAfterCut)
+
+        // While the file itself is behind, what waits is still needed.
+        mixer.enqueueMicrophoneSamples([Float](repeating: 0.2, count: tick * 25))
+        run(ticks: DualAudioMixer.backlogWindowTicks * 2, isCaughtUp: false)
+        XCTAssertEqual(drain(), tick * 25)
+
+        // A short wait, normal for sound that comes in pieces, is left alone.
+        mixer.enqueueMicrophoneSamples([Float](repeating: 0.2, count: tick * 2))
+        run(ticks: DualAudioMixer.backlogWindowTicks * 2)
+        XCTAssertEqual(drain(), tick * 2)
+    }
+
     func testSoftClippingHasNoJumpAndKeepsLouderSamplesLouder() {
         XCTAssertEqual(DualAudioMixer.softClip(0.5), 0.5)
         XCTAssertEqual(DualAudioMixer.softClip(-0.9), -0.9)
@@ -2171,6 +2202,43 @@ final class MyShotAppTests: XCTestCase {
     func testMicrophoneChangeNamesTheMicrophoneInUse() {
         XCTAssertTrue(MicrophoneChange.switched(to: "USB Mic").localizedMessage.contains("USB Mic"))
         XCTAssertFalse(MicrophoneChange.lost.localizedMessage.isEmpty)
+        XCTAssertTrue(MicrophoneChange.restored(to: "USB Mic").localizedMessage.contains("USB Mic"))
+        XCTAssertTrue(MicrophoneChange.chosenMissing(using: "Built-in").localizedMessage.contains("Built-in"))
+    }
+
+    func testMicrophoneOnOneSideIsPutOnBoth() {
+        let input = OneSidedInput()
+        // Before anything is loud enough to be a voice, nothing is changed.
+        var noise: [Float] = [0.001, 0, -0.001, 0]
+        input.fillSilentSide(of: &noise)
+        XCTAssertEqual(noise, [0.001, 0, -0.001, 0])
+        var voice: [Float] = [0.5, 0.0001, -0.4, 0]
+        input.fillSilentSide(of: &voice)
+        XCTAssertEqual(voice, [0.5, 0.5, -0.4, -0.4])
+        // A second microphone is used on the other side: both are kept as they are.
+        var both: [Float] = [0.5, 0.3, -0.4, 0.2]
+        input.fillSilentSide(of: &both)
+        XCTAssertEqual(both, [0.5, 0.3, -0.4, 0.2])
+
+        var second: [Float] = [0, 0.5, 0, -0.5]
+        OneSidedInput().fillSilentSide(of: &second)
+        XCTAssertEqual(second, [0.5, 0.5, -0.5, -0.5])
+        // One side of a stereo microphone is quieter, not silent.
+        var stereo: [Float] = [0.5, 0.05]
+        OneSidedInput().fillSilentSide(of: &stereo)
+        XCTAssertEqual(stereo, [0.5, 0.05])
+    }
+
+    func testMicrophoneLevelCountsEveryChannel() throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 128))
+        buffer.frameLength = 128
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        for i in 0..<128 {
+            channels[0][i] = 0
+            channels[1][i] = 0.5
+        }
+        XCTAssertEqual(MicrophoneAudioCapturer.computePeakLevel(buffer: buffer), 0.5, accuracy: 0.001)
     }
 
     func testGIFFinalFrameLastsUntilStop() {
