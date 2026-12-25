@@ -47,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var lastSelection: (displayID: CGDirectDisplayID, rect: CGRect)?
     private var activeBeautifySession: Bool = false
     private var terminationPendingOnRecording = false
+    /// The question whether to quit is open; asking to quit again meanwhile changes nothing.
+    private var isAskingToQuit = false
     private var activeToast: ToastHUDController?
     private var activeThumbnail: CaptureThumbnailController?
     /// The windows trimming finished recordings, one per recording.
@@ -132,6 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard terminationPendingOnRecording || confirmsQuitting() else { return .terminateCancel }
         guard let rec = activeRecordSession else { return .terminateNow }
         let allowance = rec.savingAllowance
         if rec.isCurrentlyRecording {
@@ -151,6 +154,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.completePendingTermination()
         }
         return .terminateLater
+    }
+
+    /// Whether quitting may go ahead: asks first when it would lose annotations, a scrolling
+    /// capture, or edits in a window that is still open.
+    private func confirmsQuitting() -> Bool {
+        guard !isAskingToQuit, mayDiscardOpenCapture(for: .quit) else { return false }
+        let editors = editorWindows.filter(\.hasUnsavedEdits)
+        let texts = OCRResultWindowController.withUncopiedEdits
+        guard !editors.isEmpty || !texts.isEmpty else { return true }
+
+        // Nothing is lost with these, and they would cover the question.
+        closeAllOverlays()
+        activeScrollCapture?.cancel()
+        isAskingToQuit = true
+        defer { isAskingToQuit = false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.t("退出会丢失未保存的修改", "Quitting Loses Unsaved Changes")
+        var lines: [String] = []
+        if !editors.isEmpty {
+            lines.append(L10n.t(
+                "\(editors.count) 个编辑窗口有未保存的标注。",
+                editors.count == 1 ? "1 editor window has unsaved annotations." : "\(editors.count) editor windows have unsaved annotations."
+            ))
+        }
+        if !texts.isEmpty {
+            lines.append(L10n.t(
+                "\(texts.count) 个识别文字窗口有改过但没复制的文字。",
+                texts.count == 1 ? "1 Recognize Text window has edits that were not copied." : "\(texts.count) Recognize Text windows have edits that were not copied."
+            ))
+        }
+        alert.informativeText = lines.joined(separator: "\n")
+        alert.addButton(withTitle: L10n.t("取消", "Cancel")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L10n.t("放弃修改并退出", "Discard and Quit")).hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertSecondButtonReturn { return true }
+        editors.forEach { $0.bringToFront() }
+        texts.forEach { $0.bringToFront() }
+        return false
     }
 
     private func completePendingTermination() {
@@ -1282,6 +1324,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    /// Whether the open capture may make way: closes one whose annotations or stitched image the user
+    /// has agreed to lose, or says on it what would be lost and returns false.
+    private func mayDiscardOpenCapture(for reason: DiscardReason) -> Bool {
+        if let annotated = activeOverlays.first(where: \.hasAnnotations) {
+            guard annotated.confirmsDiscard(reason) else { return false }
+            closeAllOverlays()
+        }
+        if let scroll = activeScrollCapture {
+            guard scroll.confirmsDiscard(reason) else { return false }
+            scroll.cancel()
+        }
+        return true
+    }
+
     private func closeAllOverlays() {
         for ov in activeOverlays {
             ov.close()
@@ -1299,6 +1355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     ) {
         guard !modalWindowBlocksCapture() else { return }
         guard ensurePermissionOrPrompt() else { return }
+        guard mayDiscardOpenCapture(for: .newCapture) else { return }
         // A delayed capture still counting down would otherwise end this one when it reaches 0.
         activeCountdown?.cancel()
         activeCountdown = nil
@@ -1952,6 +2009,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     ) {
         guard !modalWindowBlocksCapture() else { return }
         guard ensurePermissionOrPrompt() else { return }
+        // Asked now rather than at 0, when the moment to capture would be missed.
+        guard mayDiscardOpenCapture(for: .newCapture) else { return }
         preferencesWindow?.orderOut(nil)
         activeCountdown?.cancel()
         // A capture still reading the screen would open during the countdown and be closed at 0.

@@ -144,6 +144,11 @@ final class CaptureOverlayController {
         canvasView.showAnnotationsKeepSelectionWarning()
     }
 
+    /// See `CaptureCanvasView.confirmsDiscard(_:)`.
+    func confirmsDiscard(_ reason: DiscardReason) -> Bool {
+        canvasView.confirmsDiscard(reason)
+    }
+
     func close() {
         canvasView.dismissColorPanel()
         panel.orderOut(nil)
@@ -337,11 +342,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var scrollAccumulator: CGFloat = 0
     private var dragOriginRect: CGRect = .zero
 
-    /// When Esc or ✕ last asked to discard annotations; a second press within
-    /// `discardConfirmInterval` discards them (see `requestCancel`).
-    private var discardRequestedAt: TimeInterval?
-    /// As long as the warning note stays up, so the note and the second press agree.
-    private static let discardConfirmInterval: TimeInterval = 4.0
+    /// Asks before Esc, ✕ or anything else that closes the capture throws annotations away.
+    private var discardConfirmation = DiscardConfirmation()
 
     private var annotations: [AnnotationItem] = []
     private var undoSnapshots: [[AnnotationItem]] = []
@@ -536,11 +538,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 self.showOverlayToast(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode content"), kind: .success)
             },
             onOpenBarcodeURL: { [weak self] url in
-                self?.onFinish(.openBarcodeURL(url))
+                guard let self, self.confirmsDiscard(.openLink) else { return }
+                self.onFinish(.openBarcodeURL(url))
             },
             onStartScrollCapture: { [weak self] in self?.triggerScrollCapture() },
             onStartRecord: { [weak self] in self?.triggerRecord() },
-            onOCR: { [weak self] in self?.finishWithAction(.ocr) },
+            onOCR: { [weak self] in self?.triggerRecognizeText() },
             onPin: { [weak self] in self?.finishWithAction(.pin) },
             onSave: { [weak self] in self?.finishWithAction(.save) },
             onSaveAs: { [weak self] in self?.finishWithAction(.saveAs) },
@@ -787,6 +790,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             tooSmall: L10n.t("选区太小，长截图至少需要 20×20", "Selection too small: scrolling capture needs at least 20 × 20"),
             multiWindow: L10n.t("多窗口不能长截图，请框选一个区域", "Scrolling capture needs one area, not several windows")
         ) else { return }
+        guard confirmsDiscard(.scrollCapture) else { return }
         onFinish(.startScrollCapture(sel, capture.displayID, capture.scaleFactor))
     }
 
@@ -796,7 +800,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             tooSmall: L10n.t("选区太小，录屏至少需要 20×20", "Selection too small: recording needs at least 20 × 20"),
             multiWindow: L10n.t("多窗口不能录屏，请框选一个区域", "Recording needs one area, not several windows")
         ) else { return }
+        guard confirmsDiscard(.record) else { return }
         onFinish(.startRecord(sel, capture.displayID, capture.scaleFactor))
+    }
+
+    /// Text is read from the image alone, so annotations would be lost with the capture.
+    private func triggerRecognizeText() {
+        guard confirmsDiscard(.recognizeText) else { return }
+        finishWithAction(.ocr)
     }
 
     /// The selection, if an action that needs one area of some size (scrolling capture, recording,
@@ -1098,6 +1109,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             showOverlayToast(L10n.t("已取消，打码后不会自动导出", "Canceled: nothing is exported after redacting"))
             return
         }
+        // Closing here closes the capture on every display, with annotations made on another.
+        if !hasSelection, let other = selectionElsewhere(), other.hasAnnotations {
+            if other.confirmsDiscard(viaButton ? .closeButton : .escape) { onFinish(.cancel) }
+            return
+        }
         if confirmsDiscard(viaButton: viaButton) {
             onFinish(.cancel)
         }
@@ -1113,34 +1129,25 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     /// True when there is nothing to lose or the user has just asked twice; otherwise says what
     /// would be lost and returns false.
     func confirmsDiscard(viaButton: Bool) -> Bool {
+        confirmsDiscard(viaButton ? .closeButton : .escape)
+    }
+
+    func confirmsDiscard(_ reason: DiscardReason) -> Bool {
         // ✕ can be clicked while text is being typed; that text is work to lose, too.
         commitActiveTextField()
         let wouldLoseWork = editOnlyMode ? !undoSnapshots.isEmpty : !annotations.isEmpty
-        let now = ProcessInfo.processInfo.systemUptime
-        let isConfirming = discardRequestedAt.map { now - $0 <= Self.discardConfirmInterval } ?? false
-        guard wouldLoseWork, !isConfirming else {
-            discardRequestedAt = nil
+        guard wouldLoseWork else {
+            discardConfirmation.reset()
             return true
         }
-        discardRequestedAt = now
-        let message: String
-        if editOnlyMode {
-            message = viaButton
-                ? L10n.t("再点一次 ✕ 放弃这次的修改", "Click ✕ again to discard your changes")
-                : L10n.t("再按一次 Esc 放弃这次的修改", "Press Esc again to discard your changes")
-        } else {
-            let count = annotations.count
-            message = viaButton
-                ? L10n.t("再点一次 ✕ 放弃 \(count) 处标注", count == 1 ? "Click ✕ again to discard 1 annotation" : "Click ✕ again to discard \(count) annotations")
-                : L10n.t("再按一次 Esc 放弃 \(count) 处标注", count == 1 ? "Press Esc again to discard 1 annotation" : "Press Esc again to discard \(count) annotations")
-        }
-        showOverlayToast(message, kind: .warning)
+        if discardConfirmation.confirms(reason) { return true }
+        showOverlayToast(reason.message(count: editOnlyMode ? nil : annotations.count), kind: .warning)
         return false
     }
 
     private func pushUndoSnapshot(_ snapshot: [AnnotationItem]? = nil) {
         // A change after the first Esc means the user is still working: the next Esc asks again.
-        discardRequestedAt = nil
+        discardConfirmation.reset()
         endUndoGrouping()
         undoSnapshots.append(snapshot ?? annotations)
         if undoSnapshots.count > 60 {
@@ -1537,6 +1544,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         // Escape steps back one layer at a time, so a single press never discards annotations:
         // selected annotation -> drawing tool -> whole capture.
         if keyCode == 53 {
+            // Holding the key is not a second press.
+            if event.isARepeat { return }
             if selectedAnnotationIndex != nil {
                 selectedAnnotationIndex = nil
                 needsDisplay = true
@@ -1582,9 +1591,11 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         if mods.contains(.command) { return }
 
         if selection != nil || !selectedWindows.isEmpty {
+            // These ask for a second press when there are annotations; holding the key is not one.
+            if event.isARepeat, ["o", "s", "w"].contains(chars) { return }
             switch chars {
             case "t" where !mods.contains(.command): finishWithAction(.pin)
-            case "o" where !mods.contains(.command): finishWithAction(.ocr)
+            case "o" where !mods.contains(.command): triggerRecognizeText()
             case "i" where !mods.contains(.command): performSmartRedact()
             case "s" where !mods.contains(.command) && !editOnlyMode: triggerScrollCapture()
             case "w" where !mods.contains(.command) && !editOnlyMode: triggerRecord()

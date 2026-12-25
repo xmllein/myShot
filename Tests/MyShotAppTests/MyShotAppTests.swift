@@ -586,6 +586,57 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(state.replacedEdits, "Hello\nworld!")
     }
 
+    func testClosingRecognizedTextAsksOnlyAboutEditsNotCopied() {
+        let state = OCRResultState()
+        state.finish(with: "Helo\nworld")
+        XCTAssertNil(state.uncopiedEdits)
+        state.toggleMergeLines()
+        XCTAssertNil(state.uncopiedEdits, "lines can be merged again with one click")
+        state.toggleMergeLines()
+
+        state.text = "Hello\nworld"
+        XCTAssertEqual(state.uncopiedEdits, "Hello\nworld")
+        state.markCopied()
+        XCTAssertNil(state.uncopiedEdits)
+        state.text = "Hello\nworld!"
+        XCTAssertEqual(state.uncopiedEdits, "Hello\nworld!", "edited again after copying")
+
+        // Edits replaced by reading in another language are lost with the window, too.
+        state.finish(with: "He1o")
+        XCTAssertEqual(state.uncopiedEdits, "Hello\nworld!")
+        // Copying the new text instead passes them over.
+        state.markCopied()
+        XCTAssertNil(state.uncopiedEdits)
+
+        state.text = " "
+        XCTAssertNil(state.uncopiedEdits, "nothing left to lose")
+    }
+
+    func testDiscardingNeedsTheSameRequestTwiceInAShortTime() {
+        var confirmation = DiscardConfirmation()
+        XCTAssertFalse(confirmation.confirms(.escape, now: 10))
+        XCTAssertTrue(confirmation.confirms(.closeButton, now: 12), "Esc and ✕ do the same")
+        XCTAssertFalse(confirmation.confirms(.escape, now: 13), "each time anew")
+        XCTAssertFalse(confirmation.confirms(.record, now: 14), "something else than was asked about")
+        XCTAssertFalse(confirmation.confirms(.record, now: 14 + DiscardConfirmation.interval + 1), "too late")
+        confirmation.reset()
+        XCTAssertFalse(confirmation.confirms(.record, now: 20))
+    }
+
+    func testScrollingCaptureAsksOnceSomethingWasStitched() {
+        let state = ScrollCaptureState()
+        state.frameCount = 1
+        XCTAssertTrue(state.confirmsDiscard(.escape))
+        XCTAssertNil(state.discardNote)
+
+        state.frameCount = 2
+        XCTAssertFalse(state.confirmsDiscard(.escape))
+        XCTAssertNotNil(state.discardNote)
+        XCTAssertFalse(state.confirmsDiscard(.newCapture))
+        XCTAssertTrue(state.confirmsDiscard(.newCapture))
+        XCTAssertNil(state.discardNote)
+    }
+
     func testRecognizedTextIsHandedOnOnceWhicheverReadingFindsIt() {
         var texts: [String] = []
         let first = OCRFirstText { texts.append($0) }
@@ -3459,6 +3510,35 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(canvas.hasAnnotations)
         XCTAssertFalse(canvas.confirmsDiscard(viaButton: true), "the first click says what would be lost")
         XCTAssertTrue(canvas.confirmsDiscard(viaButton: true))
+    }
+
+    @MainActor
+    func testKeysThatCloseTheCaptureAskBeforeLosingAnnotations() throws {
+        let selection = CGRect(x: 50, y: 50, width: 300, height: 200)
+        let stamp = AnnotationItem.stamp(position: FfiPoint(x: 200, y: 150), symbol: StampSymbols.all[0], size: 40)
+        for (key, code) in [("s", UInt16(1)), ("w", 13), ("o", 31)] {
+            var results = 0
+            let plain = try makeTestCanvas(selection: selection) { _ in results += 1 }
+            plain.keyDown(with: try keyEvent(key, code))
+            XCTAssertEqual(results, 1, "\(key): nothing to lose")
+
+            results = 0
+            let annotated = try makeTestCanvas(selection: selection, annotations: [stamp]) { _ in results += 1 }
+            annotated.keyDown(with: try keyEvent(key, code))
+            XCTAssertEqual(results, 0, "\(key): the first press only asks")
+            XCTAssertNotNil(annotated.toolbarState.statusToast)
+            annotated.keyDown(with: try keyEvent(key, code))
+            XCTAssertEqual(results, 1, "\(key): the second goes ahead")
+        }
+
+        // Asked about one thing, another does not go ahead at once.
+        var results = 0
+        let canvas = try makeTestCanvas(selection: selection, annotations: [stamp]) { _ in results += 1 }
+        canvas.keyDown(with: try keyEvent("s", 1))
+        canvas.keyDown(with: try keyEvent("w", 13))
+        XCTAssertEqual(results, 0)
+        XCTAssertFalse(canvas.confirmsDiscard(.newCapture))
+        XCTAssertTrue(canvas.confirmsDiscard(.newCapture))
     }
 
     func testSelectingSmallTextDoesNotChangeTheRememberedSize() {
