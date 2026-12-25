@@ -186,6 +186,8 @@ enum MicrophoneChange: Equatable {
     case restored(to: String)
     /// The microphone chosen in Settings or the bar was not connected when recording began.
     case chosenMissing(using: String)
+    /// The chosen microphone is connected, but macOS did not let myShot record from it.
+    case chosenUnusable(using: String)
 
     var localizedMessage: String {
         switch self {
@@ -197,6 +199,8 @@ enum MicrophoneChange: Equatable {
             return L10n.t("麦克风已恢复，现在用「\(name)」录音", "The microphone is back. Now recording from “\(name)”")
         case let .chosenMissing(name):
             return L10n.t("所选的麦克风没有连接，正在用「\(name)」录音", "The chosen microphone isn’t connected. Recording from “\(name)”")
+        case let .chosenUnusable(name):
+            return L10n.t("所选的麦克风无法使用，正在用「\(name)」录音", "The chosen microphone can’t be used. Recording from “\(name)”")
         }
     }
 }
@@ -243,6 +247,8 @@ final class MicrophoneAudioCapturer {
     private var onChange: ((MicrophoneChange) -> Void)?
     /// The microphone last started, kept while a restart is tried to tell whether it is the same one.
     private var deviceInUse: AudioInputDevice?
+    /// The chosen microphone is connected but could not be selected, so the default one is used.
+    private var chosenDeviceFailed = false
     /// Restarts in a row without the microphone having run steadily in between.
     private var restartCount = 0
     private var lastRestartUptime: TimeInterval = 0
@@ -279,6 +285,9 @@ final class MicrophoneAudioCapturer {
             restartCount = 0
             self.onChange = onChange
             try startEngine(preferredDeviceUID: preferredDeviceUID, onSamples: onSamples, onLevel: onLevel)
+            if chosenDeviceFailed {
+                onChange?(.chosenUnusable(using: deviceInUse?.name ?? L10n.t("默认麦克风", "Default Microphone")))
+            }
             restart = { [weak self] in
                 try self?.startEngine(preferredDeviceUID: preferredDeviceUID, onSamples: onSamples, onLevel: onLevel)
             }
@@ -294,6 +303,7 @@ final class MicrophoneAudioCapturer {
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         var deviceID = AudioInputDeviceManager.defaultInputDeviceID()
+        chosenDeviceFailed = false
         if let preferredID = AudioInputDeviceManager.deviceID(forUID: preferredDeviceUID),
            let audioUnit = inputNode.audioUnit {
             var devID = preferredID
@@ -307,6 +317,8 @@ final class MicrophoneAudioCapturer {
             )
             if err != noErr {
                 NSLog("[myShot] Warning: failed to bind preferred mic device (status=\(err)), falling back to system default input")
+                // The default may be the chosen one, and then nothing is lost.
+                chosenDeviceFailed = preferredID != deviceID
             } else {
                 deviceID = preferredID
             }
@@ -995,6 +1007,26 @@ struct GIFFrameScheduler {
     }
 }
 
+/// The newest frame the video encoder has not taken yet. ScreenCaptureKit sends a frame only when
+/// the screen changes, so one dropped because the encoder was busy would leave the recording on the
+/// old picture until something moved again.
+struct WaitingFrame<Frame> {
+    private(set) var frame: Frame?
+
+    /// Writes `newFrame`, or the one still waiting when there is no newer, if the encoder is ready;
+    /// otherwise keeps it for the next call. Returns the frame that was written.
+    mutating func offer(_ newFrame: Frame?, isReady: Bool, write: (Frame) -> Bool) -> Frame? {
+        if let newFrame { frame = newFrame }
+        guard let next = frame, isReady, write(next) else { return nil }
+        frame = nil
+        return next
+    }
+
+    mutating func clear() {
+        frame = nil
+    }
+}
+
 final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.myshot.recorder.queue", qos: .userInitiated)
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -1028,6 +1060,16 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     /// a frame only when the screen changes, so without it a recording resumed on another slide
     /// would go on showing the old one until something moved.
     private var frameWhilePaused: (sample: CMSampleBuffer, uptime: TimeInterval)?
+
+    /// A frame at its place in the recording, with `systemUptime` and the paused time when it came.
+    private struct VideoFrame {
+        let sample: CMSampleBuffer
+        let uptime: TimeInterval
+        let pausedOffset: CMTime
+    }
+    private var waitingFrame = WaitingFrame<VideoFrame>()
+    /// Set on `queue` while another try to write `waitingFrame` is scheduled.
+    private var isFrameRetryScheduled = false
 
     private var gifDestination: CGImageDestination?
     private var gifScheduler: GIFFrameScheduler?
@@ -1102,6 +1144,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         self.totalPausedAudioSeconds = 0
         self.pauseStartUptime = nil
         self.frameWhilePaused = nil
+        self.waitingFrame.clear()
         self.gifFrameCount = 0
         self.gifScheduler = nil
         self.gifHeldFrame = nil
@@ -1170,7 +1213,8 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         scConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(5, options.fps)))
         scConfig.pixelFormat = kCVPixelFormatType_32BGRA
         scConfig.showsCursor = options.showCursor
-        scConfig.queueDepth = 5
+        // One more than usual: a frame can be held here until the encoder is ready for it.
+        scConfig.queueDepth = 6
         if wantsSysAudio {
             scConfig.capturesAudio = true
             scConfig.excludesCurrentProcessAudio = true
@@ -1390,9 +1434,14 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     private func pumpMixedAudioTick() {
-        guard !isStopping, !isPaused, sessionStarted,
+        guard !isStopping, !isPaused, sessionStarted, let writer = assetWriter else { return }
+        // On a still screen no frame comes that would notice it.
+        if writer.status == .failed {
+            reportWriterFailure(writer.error)
+            return
+        }
+        guard writer.status == .writing,
               let opts = options,
-              let writer = assetWriter, writer.status == .writing,
               let aIn = audioInput, aIn.isReadyForMoreMediaData else {
             return
         }
@@ -1575,12 +1624,16 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                     continuation.resume(returning: (nil, false))
                     return
                 }
+                // Before the last frames: the writer may hold the picture back until it knows that
+                // no more sound comes.
+                self.audioInput?.markAsFinished()
                 if self.sessionStarted && writer.status == .writing {
+                    self.writeWaitingFrameBeforeStop()
                     self.extendVideoToStopTime(writer)
                 }
+                self.waitingFrame.clear()
                 self.lastVideoSample = nil
                 self.videoInput?.markAsFinished()
-                self.audioInput?.markAsFinished()
 
                 if self.sessionStarted && writer.status == .writing {
                     writer.finishWriting {
@@ -1600,6 +1653,17 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
                 }
             }
         }
+    }
+
+    /// Runs on `queue`. Gives a busy encoder up to half a second to take the frame still waiting:
+    /// it is what the screen showed when the recording was stopped.
+    private func writeWaitingFrameBeforeStop() {
+        guard waitingFrame.frame != nil, let input = videoInput else { return }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+        while !input.isReadyForMoreMediaData, ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        writeVideoFrame(nil)
     }
 
     /// ScreenCaptureKit sends a frame only when the screen changes, so a recording whose last
@@ -1672,18 +1736,46 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
             if lastAppendedVideoPTS.isValid && CMTimeCompare(adjustedPTS, lastAppendedVideoPTS) <= 0 {
                 return
             }
-            if let vIn = videoInput, vIn.isReadyForMoreMediaData {
-                if vIn.append(adjustedBuffer) {
-                    lastAppendedVideoPTS = adjustedPTS
-                    lastVideoSample = adjustedBuffer
-                    lastFrameUptime = ProcessInfo.processInfo.systemUptime
-                    pausedOffsetAtLastFrame = totalPausedVideoOffset
-                }
-            }
+            writeVideoFrame(VideoFrame(
+                sample: adjustedBuffer,
+                uptime: ProcessInfo.processInfo.systemUptime,
+                pausedOffset: totalPausedVideoOffset
+            ))
         } else if outputType == .audio {
             guard sessionStarted else { return }
             if let sysStereo = DualAudioMixer.extractInterleavedStereoFloat(from: sampleBuffer) {
                 audioMixer.enqueueSystemSamples(sysStereo)
+            }
+        }
+    }
+
+    /// Runs on `queue`: writes `newFrame`, or the one still waiting when nil. While the encoder is
+    /// busy the frame waits, at its own time in the recording, and is tried again shortly.
+    private func writeVideoFrame(_ newFrame: VideoFrame?) {
+        guard let input = videoInput else { return }
+        let written = waitingFrame.offer(newFrame, isReady: input.isReadyForMoreMediaData) { input.append($0.sample) }
+        if let written {
+            lastAppendedVideoPTS = CMSampleBufferGetPresentationTimeStamp(written.sample)
+            lastVideoSample = written.sample
+            lastFrameUptime = written.uptime
+            pausedOffsetAtLastFrame = written.pausedOffset
+        } else {
+            retryWaitingFrameSoon()
+        }
+    }
+
+    /// Runs on `queue`.
+    private func retryWaitingFrameSoon() {
+        guard waitingFrame.frame != nil, !isFrameRetryScheduled, !isStopping else { return }
+        isFrameRetryScheduled = true
+        queue.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
+            guard let self else { return }
+            self.isFrameRetryScheduled = false
+            guard !self.isStopping, self.waitingFrame.frame != nil, let writer = self.assetWriter else { return }
+            if writer.status == .failed {
+                self.reportWriterFailure(writer.error)
+            } else if writer.status == .writing {
+                self.writeVideoFrame(nil)
             }
         }
     }
