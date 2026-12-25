@@ -52,6 +52,14 @@ final class ScrollStitchEngine {
     private let maxDuplicateRows: Int = 8
     let maxTotalHeightPx: Int
 
+    /// The smallest frame that can be stitched; smaller ones leave nothing to compare.
+    static let minFrameWidthPx = 32
+    static let minFrameHeightPx = 48
+
+    /// The last frame shows something else than the last stitched one and could not be joined to it:
+    /// it was scrolled too far at once, or back up. Scrolling back within reach carries on.
+    private(set) var lostTrack = false
+
     /// The stitched image reached `maxTotalHeightPx`; further frames are ignored.
     var isAtHeightLimit: Bool { frameCount > 0 && totalHeightPx >= maxTotalHeightPx }
 
@@ -64,7 +72,7 @@ final class ScrollStitchEngine {
     func appendFrame(_ frame: CGImage) -> Bool {
         let fw = frame.width
         let fh = frame.height
-        guard fw >= 32, fh >= 48 else { return false }
+        guard fw >= Self.minFrameWidthPx, fh >= Self.minFrameHeightPx else { return false }
 
         if bodySlices.isEmpty {
             // Keep the top 82% as the initial body; the bottom 18% is appended from the final frame
@@ -112,6 +120,7 @@ final class ScrollStitchEngine {
         guard let shift = votedShift(prev: prevHashes, curr: currHashes)
             ?? bandMatchedShift(prevFull: prevFull, prevCoarse: prevCoarse, currFull: currFull, currCoarse: currCoarse, fh: fh)
         else {
+            lostTrack = contentMovedAway(prev: prevHashes, curr: currHashes)
             return false
         }
 
@@ -135,7 +144,10 @@ final class ScrollStitchEngine {
         // The new strip `[cut - shift ..< cut]` must not reach into a sticky header; a larger jump
         // means content scrolled past unseen, and stitching it would leave a seam.
         let minTop = max(Int(Double(fh) * 0.05), headerRows)
-        guard shift >= 1, cut - shift >= minTop else { return false }
+        guard shift >= 1, cut - shift >= minTop else {
+            lostTrack = contentMovedAway(prev: prevHashes, curr: currHashes)
+            return false
+        }
 
         let stripRect = CGRect(x: 0, y: cut - shift, width: fw, height: shift)
         guard let strip = frame.cropping(to: stripRect) else {
@@ -154,9 +166,27 @@ final class ScrollStitchEngine {
         lastHashes = currHashes
         lastIndex = makeIndex(currHashes)
         lastShift = shift
+        lostTrack = false
         frameCount += 1
         totalHeightPx = bodySlices.reduce(0) { $0 + $1.height } + (fh - cutY)
         return true
+    }
+
+    /// Whether most of what the last stitched frame showed is no longer where it was. Blank and
+    /// repeated blocks say nothing; a hover highlight or a small animation leaves most in place.
+    private func contentMovedAway(prev: RowHashes, curr: RowHashes) -> Bool {
+        guard lastIndex.count == prev.blocks else { return false }
+        var known = 0
+        var inPlace = 0
+        for r in 0..<prev.rows {
+            for b in 0..<prev.blocks {
+                let hash = prev.hashes[r * prev.blocks + b]
+                guard lastIndex[b][hash]?.count == 1 else { continue }
+                known += 1
+                if curr.hashes[r * prev.blocks + b] == hash { inPlace += 1 }
+            }
+        }
+        return known >= 16 && inPlace * 2 < known
     }
 
     // MARK: - Exact matching

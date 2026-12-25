@@ -392,6 +392,51 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(documentRowIDs(of: stitched), Array(0..<360))
     }
 
+    func testScrollStitchSaysWhenThePageMovedOutOfReach() throws {
+        let engine = ScrollStitchEngine()
+        XCTAssertTrue(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 0))))
+        // Nothing moved, or only a highlight: still in place.
+        XCTAssertFalse(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 0))))
+        XCTAssertFalse(engine.lostTrack)
+        XCTAssertFalse(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 0, highlight: 180..<204))))
+        XCTAssertFalse(engine.lostTrack)
+
+        // Partly overlapping but too far, and no overlap at all.
+        XCTAssertFalse(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 260))))
+        XCTAssertTrue(engine.lostTrack)
+        XCTAssertFalse(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 900))))
+        XCTAssertTrue(engine.lostTrack)
+
+        // Back within reach.
+        XCTAssertTrue(engine.appendFrame(try XCTUnwrap(makeDocumentFrame(top: 60))))
+        XCTAssertFalse(engine.lostTrack)
+    }
+
+    func testScrollCaptureAsksForAnAreaThatCanBeStitched() throws {
+        for scale in [CGFloat(1), 1.5, 2, 3] {
+            let size = CaptureCanvasView.minScrollCaptureSize(scaleFactor: scale)
+            let frame = try XCTUnwrap(makePatternImage(
+                width: Int(size.width * scale), height: Int(size.height * scale), scrollOffset: 0
+            ))
+            XCTAssertTrue(ScrollStitchEngine().appendFrame(frame), "at \(scale)x")
+        }
+    }
+
+    func testScrollControlBarStaysOnScreenWhenItGrows() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let bar = CGSize(width: 700, height: 40)
+        // Below the selection when there is room.
+        let below = ScrollCaptureController.controlBarFrame(
+            size: bar, selection: CGRect(x: 400, y: 300, width: 600, height: 400), screen: screen
+        )
+        XCTAssertEqual(below, CGRect(x: 350, y: 250, width: 700, height: 40))
+        // At the screen's corner, and with nothing free below.
+        let corner = ScrollCaptureController.controlBarFrame(
+            size: bar, selection: CGRect(x: 1300, y: 10, width: 140, height: 800), screen: screen
+        )
+        XCTAssertTrue(screen.contains(corner))
+    }
+
     func testReEditCanvasKeepsNativeResolutionWithinBudget() {
         // A 2x capture shown at 75%: the canvas is dense enough to keep every image pixel.
         let fitted = HistoryReEditWindowController.canvasScale(
@@ -627,14 +672,14 @@ final class MyShotAppTests: XCTestCase {
         let state = ScrollCaptureState()
         state.frameCount = 1
         XCTAssertTrue(state.confirmsDiscard(.escape))
-        XCTAssertNil(state.discardNote)
+        XCTAssertNil(state.note)
 
         state.frameCount = 2
         XCTAssertFalse(state.confirmsDiscard(.escape))
-        XCTAssertNotNil(state.discardNote)
+        XCTAssertNotNil(state.note)
         XCTAssertFalse(state.confirmsDiscard(.newCapture))
         XCTAssertTrue(state.confirmsDiscard(.newCapture))
-        XCTAssertNil(state.discardNote)
+        XCTAssertNil(state.note)
     }
 
     func testRecognizedTextIsHandedOnOnceWhicheverReadingFindsIt() {
