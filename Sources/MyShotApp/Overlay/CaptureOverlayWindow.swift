@@ -334,6 +334,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     private var pointerPos: CGPoint?
     private var hoveredResizeHandlePoint: CGPoint?
     private var dragMode: OverlayDragMode = .none
+    /// The press that may still be a ⇧-drag picked the first window of a multi-window capture.
+    private var pressPickedFirstWindow = false
     private var dragStart: CGPoint = .zero
     private var dragCurrent: CGPoint = .zero
     /// Arrow-key nudges within this window share one undo step.
@@ -1193,9 +1195,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         lastNudgeUndoTime = 0
     }
 
-    private func performUndo() {
-        // An inline text field holds the index of the annotation it edits, which undo may move.
-        if activeTextField != nil { cancelActiveTextField() }
+    func performUndo() {
+        // Text being typed is the last step, so that is what goes, and Redo brings it back. Dropping
+        // it here would lose it for good and take the annotation before it as well.
+        commitActiveTextField()
         guard let previous = undoSnapshots.popLast() else { return }
         let selectedTool = toolbarState.selectedAnnotationTool
         endUndoGrouping()
@@ -1209,7 +1212,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
     }
 
     private func performRedo() {
-        if activeTextField != nil { cancelActiveTextField() }
+        // Typed text is a new step, after which there is nothing to redo.
+        commitActiveTextField()
         guard let next = redoSnapshots.popLast() else { return }
         let selectedTool = toolbarState.selectedAnnotationTool
         endUndoGrouping()
@@ -1418,7 +1422,12 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         guard let tf = activeTextField, let origin = activeTextOrigin else { return }
         let trimmed = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let editIdx = editingTextAnnotationIndex
-        if let idx = editIdx, annotations.indices.contains(idx) {
+        if let idx = editIdx, annotations.indices.contains(idx),
+           case let .text(_, content, _) = annotations[idx], content == trimmed {
+            // Opened and left as it was: nothing to undo or to ask about when closing. A style
+            // picked meanwhile is on the annotation already, with an undo step of its own.
+            selectAnnotation(at: idx)
+        } else if let idx = editIdx, annotations.indices.contains(idx) {
             pushUndoSnapshot()
             if trimmed.isEmpty {
                 annotations.remove(at: idx)
@@ -1831,6 +1840,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         pointerPos = pt
         dragStart = pt
         dragCurrent = pt
+        pressPickedFirstWindow = false
         dragDidModifyAnnotation = false
         dragSnapshotBeforeEdit = nil
 
@@ -2028,6 +2038,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     selectedWindows.remove(at: idx)
                 } else {
                     selectedWindows.append(win)
+                    pressPickedFirstWindow = selectedWindows.count == 1
                 }
                 dragMode = .none
                 updateToolbarVisibility()
@@ -2050,6 +2061,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let pt = convert(event.locationInWindow, from: nil)
         pointerPos = pt
         dragCurrent = pt
+
+        // ⇧ was held to draw a square, not to pick the window the drag began on. With windows
+        // picked before, a slip of the mouse must not drop them.
+        if pressPickedFirstWindow, hypot(pt.x - dragStart.x, pt.y - dragStart.y) >= 4 {
+            pressPickedFirstWindow = false
+            selectedWindows.removeAll()
+            dragMode = .creatingSelection
+            updateToolbarVisibility()
+        }
 
         switch dragMode {
         case .creatingSelection:
@@ -2251,6 +2271,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
 
         let previousDragMode = dragMode
+        pressPickedFirstWindow = false
         dragSnapshotBeforeEdit = nil
         dragOriginalAnnotation = nil
         dragDidModifyAnnotation = false

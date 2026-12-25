@@ -1134,6 +1134,39 @@ final class MyShotAppTests: XCTestCase {
         }
     }
 
+    func testSideHandlesResizeTextAndStamps() {
+        let style = FfiAnnotationStyle(color: .red, stroke_width: 4, font_size: 20)
+        let items: [AnnotationItem] = [
+            .text(position: FfiPoint(x: 140, y: 140), content: "Hello", style: style),
+            .stamp(position: FfiPoint(x: 200, y: 150), symbol: StampSymbols.all[0], size: 40)
+        ]
+        for item in items {
+            let box = item.boundingBox
+            // Right handle: wider, and the left edge stays.
+            let right = item.resized(
+                from: box, to: CGRect(x: box.minX, y: box.minY, width: box.width * 1.5, height: box.height)
+            ).boundingBox
+            XCTAssertGreaterThan(right.width, box.width * 1.2)
+            XCTAssertGreaterThan(right.height, box.height * 1.2)
+            XCTAssertEqual(right.minX, box.minX, accuracy: 0.1)
+            XCTAssertEqual(right.minY, box.minY, accuracy: 0.1)
+            // Left handle: wider too, and the right edge stays.
+            let left = item.resized(
+                from: box,
+                to: CGRect(x: box.minX - box.width * 0.5, y: box.minY, width: box.width * 1.5, height: box.height)
+            ).boundingBox
+            XCTAssertEqual(left.width, right.width, accuracy: 0.1)
+            XCTAssertEqual(left.maxX, box.maxX, accuracy: 0.1)
+            // Top handle, down to the smallest size: the bottom edge stays instead of moving along.
+            let top = item.resized(
+                from: box, to: CGRect(x: box.minX, y: box.maxY - 8, width: box.width, height: 8)
+            ).boundingBox
+            XCTAssertLessThan(top.height, box.height)
+            XCTAssertEqual(top.maxY, box.maxY, accuracy: 0.1)
+            XCTAssertEqual(top.minX, box.minX, accuracy: 0.1)
+        }
+    }
+
     func testDraggingAnAnnotationThatSticksOutDoesNotMakeItJump() {
         let area = CGRect(x: 100, y: 100, width: 200, height: 100)
         func move(_ dx: CGFloat, _ dy: CGFloat, _ box: CGRect) -> CGVector {
@@ -3704,6 +3737,55 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(results, 0)
         XCTAssertFalse(canvas.confirmsDiscard(.newCapture))
         XCTAssertTrue(canvas.confirmsDiscard(.newCapture))
+    }
+
+    @MainActor
+    func testUndoWhileTypingTakesOnlyTheTypedText() throws {
+        let stamp = AnnotationItem.stamp(position: FfiPoint(x: 80, y: 80), symbol: StampSymbols.all[0], size: 40)
+        var copied: [AnnotationItem]?
+        let canvas = try makeTestCanvas(
+            selection: CGRect(x: 50, y: 50, width: 300, height: 200), annotations: [stamp]
+        ) { result in
+            if case let .copy(payload) = result { copied = payload.annotationsLocal }
+        }
+        // One step before the text, which undo must leave alone.
+        canvas.toolbarState.activeTool = .stamp
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown))
+        canvas.mouseUp(with: try mouseEvent(.leftMouseUp))
+        canvas.toolbarState.activeTool = .text
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown))
+        canvas.mouseUp(with: try mouseEvent(.leftMouseUp))
+        let field = try XCTUnwrap(canvas.subviews.compactMap { $0 as? NSTextField }.first)
+        field.stringValue = "note"
+
+        canvas.performUndo()
+        XCTAssertTrue(canvas.toolbarState.canUndo, "the stamp's step is still there")
+        XCTAssertTrue(canvas.toolbarState.canRedo, "the text can be brought back")
+        canvas.keyDown(with: try keyEvent("\r", 36))
+        XCTAssertEqual(copied?.count, 2)
+    }
+
+    @MainActor
+    func testShiftDragOnAWindowDrawsASquare() throws {
+        let window = DetectedWindow(id: 7, appName: "App", title: "Window", rectTopLeft: CGRect(x: 100, y: 50, width: 200, height: 200))
+        var recorded: CGRect?
+        let canvas = try makeTestCanvas(windows: [window], selection: nil, recordMode: true) { result in
+            if case let .startRecord(area, _, _) = result { recorded = area }
+        }
+        canvas.mouseMoved(with: try mouseEvent(.mouseMoved))
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown, modifiers: .shift))
+        XCTAssertTrue(canvas.toolbarState.hasSeveralWindows)
+        for type in [NSEvent.EventType.leftMouseDragged, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 280, y: 170), modifierFlags: .shift, timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            if type == .leftMouseUp { canvas.mouseUp(with: event) } else { canvas.mouseDragged(with: event) }
+        }
+        XCTAssertFalse(canvas.toolbarState.hasSeveralWindows)
+        let area = try XCTUnwrap(recorded)
+        XCTAssertEqual(area.width, 80, accuracy: 0.5)
+        XCTAssertEqual(area.height, 80, accuracy: 0.5)
     }
 
     func testSelectingSmallTextDoesNotChangeTheRememberedSize() {
