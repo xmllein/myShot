@@ -1129,7 +1129,7 @@ struct PreferencesView: View {
                                                 Image(systemName: "checkmark")
                                                     .font(.system(size: 9, weight: .bold))
                                             }
-                                            Text(preset.name)
+                                            Text(preset.displayName(isEnglish: en))
                                                 .font(.system(size: 11.5, weight: isCurrent ? .semibold : .medium))
                                         }
                                     }
@@ -1137,7 +1137,7 @@ struct PreferencesView: View {
                                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
                                     .contextMenu {
                                         Button(L10n.t("重命名…", "Rename…", isEnglish: en)) {
-                                            renamingPresetName = preset.name
+                                            renamingPresetName = preset.displayName(isEnglish: en)
                                             presetBeingRenamed = preset
                                         }
                                         if store.config.watermark_presets.count > 1 {
@@ -1157,7 +1157,7 @@ struct PreferencesView: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         .buttonStyle(.plain)
-                                        .iconHelp(L10n.t("删除预设「\(preset.name)」", "Delete preset “\(preset.name)”", isEnglish: en))
+                                        .iconHelp(L10n.t("删除预设「\(preset.displayName(isEnglish: en))」", "Delete preset “\(preset.displayName(isEnglish: en))”", isEnglish: en))
                                     }
                                 }
                                 .padding(.horizontal, 9)
@@ -1191,7 +1191,7 @@ struct PreferencesView: View {
             Text(L10n.t("识别文字时会忽略水印。", "Text recognition ignores the watermark.", isEnglish: en))
         }
         .alert(
-            L10n.t("删除预设「\(presetPendingDeletion?.name ?? "")」？", "Delete the Preset “\(presetPendingDeletion?.name ?? "")”?", isEnglish: en),
+            L10n.t("删除预设「\(presetPendingDeletion?.displayName(isEnglish: en) ?? "")」？", "Delete the Preset “\(presetPendingDeletion?.displayName(isEnglish: en) ?? "")”?", isEnglish: en),
             isPresented: Binding(
                 get: { presetPendingDeletion != nil },
                 set: { if !$0 { presetPendingDeletion = nil } }
@@ -1218,7 +1218,8 @@ struct PreferencesView: View {
             Button(L10n.t("取消", "Cancel", isEnglish: en), role: .cancel) {}
             Button(L10n.t("重命名", "Rename", isEnglish: en)) {
                 let name = renamingPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let preset = presetBeingRenamed, !name.isEmpty,
+                // Left as it was, a built-in name goes on following the language.
+                if let preset = presetBeingRenamed, !name.isEmpty, name != preset.displayName(isEnglish: en),
                    let index = store.config.watermark_presets.firstIndex(where: { $0.id == preset.id }) {
                     store.config.watermark_presets[index].name = name
                 }
@@ -2716,7 +2717,7 @@ struct PreferencesView: View {
         store.config.watermark_font_size = preset.font_size
         store.config.watermark_color = preset.color
         store.config.watermark_angle = preset.angle
-        showNotice(L10n.t("已应用预设「\(preset.name)」", "Applied preset “\(preset.name)”", isEnglish: en))
+        showNotice(L10n.t("已应用预设「\(preset.displayName(isEnglish: en))」", "Applied preset “\(preset.displayName(isEnglish: en))”", isEnglish: en))
     }
 
     private func saveCurrentWatermarkPreset() {
