@@ -178,6 +178,8 @@ final class ScreenshotHistoryStore: ObservableObject {
     /// Entries removed by the last `delete(ids:)`, with their former positions. Their files stay on disk
     /// until the deletion is final, so the delete can be undone.
     private var pendingDeletion: [(index: Int, item: ScreenshotHistoryItem, bytes: UInt64)] = []
+    /// Main queue only: how often history was cleared, to tell captures taken before from later ones.
+    private var clearCount = 0
     /// How many entries the last delete removed while it can still be undone; 0 when there is nothing to undo.
     @Published private(set) var undoableDeleteCount: Int = 0
 
@@ -218,6 +220,7 @@ final class ScreenshotHistoryStore: ObservableObject {
     ) {
         let dirURL = directoryURL
         let handoff = self.handoff
+        let clearCountAtCapture = clearCount
         ioQueue.async { [weak self] in
             let entry = Self.writeEntry(
                 in: dirURL,
@@ -240,6 +243,12 @@ final class ScreenshotHistoryStore: ObservableObject {
                         "无法把截图写入历史记录，请检查磁盘空间",
                         "Could not add the capture to history — check free disk space"
                     ))
+                    completion?(nil)
+                    return
+                }
+                guard self.clearCount == clearCountAtCapture else {
+                    // History was cleared while this one was being written: it goes too.
+                    self.removeFilesInBackground(for: [entry.item])
                     completion?(nil)
                     return
                 }
@@ -454,7 +463,9 @@ final class ScreenshotHistoryStore: ObservableObject {
         directoryURL.appendingPathComponent(item.imageFileName)
     }
 
+    /// Removes every entry, captures still being written included.
     func clearAll() {
+        clearCount += 1
         finalizePendingDeletion()
         let removed = items
         items.removeAll()
@@ -699,12 +710,14 @@ final class ScreenshotHistoryStore: ObservableObject {
     }
 }
 
-/// Connects a capture just added to history with a file it is saved to afterwards, from its
-/// thumbnail. The entry is written in the background, so either can come first. Main queue only.
+/// Connects a capture just added to history with what is learned about it afterwards: the file it
+/// is saved to from its thumbnail, or the text read from it. The entry is written in the
+/// background, so either can come first. Main queue only.
 final class HistoryEntryLink {
     private let store: ScreenshotHistoryStore
     private var entryID: UUID?
     private var savedPath: String?
+    private var note: String?
 
     init(store: ScreenshotHistoryStore) {
         self.store = store
@@ -714,6 +727,13 @@ final class HistoryEntryLink {
     func recorded(_ item: ScreenshotHistoryItem?) {
         entryID = item?.id
         markSavedWhenBothKnown()
+        addNoteWhenBothKnown()
+    }
+
+    /// Text read from the capture, kept as the entry's note so a search finds it.
+    func recognized(_ text: String) {
+        note = text
+        addNoteWhenBothKnown()
     }
 
     func saved(to path: String) {
@@ -724,5 +744,11 @@ final class HistoryEntryLink {
     private func markSavedWhenBothKnown() {
         guard let entryID, let savedPath else { return }
         store.markSaved(id: entryID, path: savedPath)
+    }
+
+    private func addNoteWhenBothKnown() {
+        guard let entryID, let note else { return }
+        store.updateNote(id: entryID, note: note)
+        self.note = nil
     }
 }

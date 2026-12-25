@@ -30,6 +30,16 @@ enum ImageFileLoader {
         )
     }
 
+    /// The scale of a Retina capture (2 or 3), told by its resolution of 144 or 216 dpi; nil for any
+    /// other image. Photos and scans say 240 or 300 dpi, which is meant for printing.
+    static func captureScale(pixelWidth: Int, pointWidth: CGFloat) -> CGFloat? {
+        guard pixelWidth > 0, pointWidth > 0 else { return nil }
+        // Points are rounded in some files, which matters most in small images.
+        let tolerance = max(0.01, 1 / pointWidth)
+        let ratio = CGFloat(pixelWidth) / pointWidth
+        return [2, 3].first { abs(ratio - $0) <= tolerance }
+    }
+
     /// The file's pixels per point, to the nearest half, between 1 and 3. NSImage sizes a file in
     /// points from its resolution (72 dpi is one pixel per point).
     static func pixelsPerPoint(pixelWidth: Int, pointWidth: CGFloat) -> CGFloat {

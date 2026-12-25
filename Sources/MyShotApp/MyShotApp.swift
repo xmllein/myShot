@@ -1481,7 +1481,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.finishSavedCapture(payload, savedURL: ok ? url : nil, failedFolder: url.deletingLastPathComponent(), pinAnchor: area)
             }
         case let .ocr(img, scaleFactor):
-            presentOCR(for: img, historyScale: scaleFactor)
+            presentOCR(for: img) { [weak self] text in
+                self?.recordOCRToHistory(image: img, scaleFactor: scaleFactor, text: text)
+            }
         case let .startScrollCapture(sel, displayID, scaleFactor):
             startScrollCapture(selectionTopLeft: sel, displayID: displayID, scaleFactor: scaleFactor)
         case let .startRecord(sel, displayID, scaleFactor):
@@ -1498,34 +1500,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    /// - Parameter historyScale: the image's pixels per point, to keep it in history with its text;
-    ///   nil when it is there already (a pin's image).
-    private func presentOCR(for cgImage: CGImage, historyScale: CGFloat?) {
+    /// - Parameter onRecognized: keeps the text in history; nil when the image is there already
+    ///   (a pin's image).
+    private func presentOCR(for cgImage: CGImage, onRecognized: ((String) -> Void)?) {
         activeOCRWindow?.close()
-        var onRecognized: ((String) -> Void)?
-        if let historyScale {
-            onRecognized = { [weak self] text in
-                self?.recordOCRToHistory(image: cgImage, scaleFactor: historyScale, text: text)
-            }
-        }
         activeOCRWindow = OCRResultWindowController(cgImage: cgImage, onRecognized: onRecognized) { [weak self] in
             self?.activeOCRWindow = nil
         }
     }
 
-    /// Keeps the image text was read from, with the text as its note so a search finds it.
-    private func recordOCRToHistory(image: CGImage, scaleFactor: CGFloat, text: String) {
+    /// Recognized text as the note of a history entry: one line, cut to 500 characters; nil when
+    /// there is none.
+    private static func historyNote(fromRecognized text: String) -> String? {
         let oneLine = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        guard !oneLine.isEmpty, configStore.config.history_enabled else { return }
+        return oneLine.isEmpty ? nil : String(oneLine.prefix(500))
+    }
+
+    /// Keeps the image text was read from, with the text as its note so a search finds it.
+    private func recordOCRToHistory(image: CGImage, scaleFactor: CGFloat, text: String) {
+        guard let note = Self.historyNote(fromRecognized: text), configStore.config.history_enabled else { return }
         historyStore.record(
             image: image,
             scaleFactor: scaleFactor,
             actionKind: .ocr,
-            note: String(oneLine.prefix(500)),
+            note: note,
             maxItems: configStore.config.history_max_items
         )
     }
@@ -1668,7 +1670,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self.spawnPin(cgImage: img, targetDisplayID: displayID, anchorRectTopLeft: selectionTopLeft, pixelsPerPoint: sf)
                 self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
             case let .ocr(img, sf):
-                self.presentOCR(for: img, historyScale: sf)
+                // Stitching cannot be repeated: the image goes to history even if no text is found.
+                let historyEntry = self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
+                self.presentOCR(for: img) { text in
+                    if let note = Self.historyNote(fromRecognized: text) {
+                        historyEntry.recognized(note)
+                    }
+                }
             }
         }
     }
@@ -1805,13 +1813,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func beautifyClipboardImage() {
-        guard let cg = ClipboardService.readImage() else {
+        guard let clipboard = ClipboardService.readImage() else {
             showFeedback(L10n.t("剪贴板里没有图片", "No image on the clipboard"), isError: true)
             return
         }
-        let scale = ScreenCaptureService.screenUnderCursor()?.backingScaleFactor ?? 2.0
+        // A capture's own scale: padding and corners would otherwise be half as large around a
+        // Retina capture framed on another display.
+        let scale = clipboard.captureScale ?? ScreenCaptureService.screenUnderCursor()?.backingScaleFactor ?? 2.0
         guard let framed = ImageExportEngine.applyBeautifyFrame(
-            image: cg,
+            image: clipboard.image,
             scale: scale,
             preset: configStore.config.beautify_preset,
             paddingLogical: CGFloat(configStore.config.beautify_padding_px),
@@ -1825,11 +1835,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func pinFromClipboard() {
-        guard let cg = ClipboardService.readImage() else {
+        guard let clipboard = ClipboardService.readImage() else {
             showFeedback(L10n.t("剪贴板里没有图片", "No image on the clipboard"), isError: true)
             return
         }
-        spawnPin(cgImage: cg, targetDisplayID: nil)
+        spawnPin(cgImage: clipboard.image, targetDisplayID: nil, pixelsPerPoint: clipboard.captureScale)
     }
 
     /// - Parameter pixelsPerPoint: the image's scale when it is known and may differ from the
@@ -1864,7 +1874,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.showFeedback(L10n.t("已复制贴图", "Copied pin"))
             },
             onRecognizeText: { [weak self] image in
-                self?.presentOCR(for: image, historyScale: nil)
+                self?.presentOCR(for: image, onRecognized: nil)
             },
             onEditInEditor: { [weak self] image, annotations, scaleFactor in
                 self?.openEditor(rawImage: image, annotations: annotations, scaleFactor: scaleFactor)
