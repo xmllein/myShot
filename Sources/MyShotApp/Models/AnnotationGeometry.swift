@@ -266,7 +266,28 @@ extension AnnotationItem {
         }
     }
 
-    func resized(from oldRect: CGRect, to newRect: CGRect) -> AnnotationItem {
+    /// How far an annotation with the bounding box `box` moves when it is dragged by `delta`: it
+    /// stays inside `area`, or, when it is larger, keeps covering it. One that already sticks out
+    /// can stay where it is, so it never jumps at the first movement.
+    static func limitedMove(_ delta: CGVector, of box: CGRect, within area: CGRect) -> CGVector {
+        func limited(_ value: CGFloat, _ toMinEdge: CGFloat, _ toMaxEdge: CGFloat) -> CGFloat {
+            max(min(toMinEdge, toMaxEdge, 0), min(max(toMinEdge, toMaxEdge, 0), value))
+        }
+        return CGVector(
+            dx: limited(delta.dx, area.minX - box.minX, area.maxX - box.maxX),
+            dy: limited(delta.dy, area.minY - box.minY, area.maxY - box.maxY)
+        )
+    }
+
+    /// - Parameter scale: the size annotations are drawn at, below 1 while editing an image shown
+    ///   smaller. The limits for text and stamp sizes are for the image itself.
+    func resized(from oldRect: CGRect, to newRect: CGRect, scale: CGFloat = 1) -> AnnotationItem {
+        /// Keeps a size within `range`, or no further outside it than it already is.
+        func limited(_ size: Float, to range: ClosedRange<Float>, current: Float) -> Float {
+            let lower = min(range.lowerBound * Float(scale), current)
+            let upper = max(range.upperBound * Float(scale), current)
+            return max(lower, min(upper, size))
+        }
         let newFfiRect = FfiRect(
             min: FfiPoint(x: Float(newRect.minX), y: Float(newRect.minY)),
             max: FfiPoint(x: Float(newRect.maxX), y: Float(newRect.maxY))
@@ -295,7 +316,11 @@ extension AnnotationItem {
         case let .text(_, content, style):
             let scaleY = newRect.height / max(12.0, oldRect.height)
             var updated = style
-            updated.font_size = max(12.0, min(72.0, Float(CGFloat(style.font_size) * scaleY)))
+            updated.font_size = limited(
+                Float(CGFloat(style.font_size) * scaleY),
+                to: AnnotationStyleMemory.fontSizeRange,
+                current: style.font_size
+            )
             let padX: CGFloat = updated.text_background ? 8.0 : 4.0
             let padY: CGFloat = updated.text_background ? 4.0 : 2.0
             return .text(
@@ -312,7 +337,7 @@ extension AnnotationItem {
             return .stamp(
                 position: FfiPoint(x: Float(newRect.midX), y: Float(newRect.midY)),
                 symbol: symbol,
-                size: max(AnnotationStyleMemory.stampSizeRange.lowerBound, min(AnnotationStyleMemory.stampSizeRange.upperBound, Float(CGFloat(size) * factor)))
+                size: limited(Float(CGFloat(size) * factor), to: AnnotationStyleMemory.stampSizeRange, current: size)
             )
         case .arrow, .counter, .line, .ruler:
             return self

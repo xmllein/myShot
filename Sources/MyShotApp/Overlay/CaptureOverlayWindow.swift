@@ -1634,18 +1634,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         }
 
         if let idx = selectedAnnotationIndex, annotations.indices.contains(idx), let sel = selection {
-            let moved = annotations[idx].boundingBox.offsetBy(dx: dx, dy: dy)
-            if moved.minX < sel.minX { dx += sel.minX - moved.minX }
-            if moved.maxX > sel.maxX { dx -= moved.maxX - sel.maxX }
-            if moved.minY < sel.minY { dy += sel.minY - moved.minY }
-            if moved.maxY > sel.maxY { dy -= moved.maxY - sel.maxY }
-            guard dx != 0 || dy != 0 else { return true }
+            let move = AnnotationItem.limitedMove(CGVector(dx: dx, dy: dy), of: annotations[idx].boundingBox, within: sel)
+            guard move.dx != 0 || move.dy != 0 else { return true }
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastNudgeUndoTime > 1.0 {
                 pushUndoSnapshot()
             }
             lastNudgeUndoTime = now
-            annotations[idx] = annotations[idx].translated(dx: dx, dy: dy)
+            annotations[idx] = annotations[idx].translated(dx: move.dx, dy: move.dy)
             needsDisplay = true
             return true
         }
@@ -1705,8 +1701,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         let tool = toolbarState.effectiveSubPanelTool
         switch tool {
         case .text:
-            let range = AnnotationStyleMemory.fontSizeRange
-            toolbarState.fontSize = min(range.upperBound, max(range.lowerBound, toolbarState.fontSize + Float(steps * 2)))
+            toolbarState.fontSize = AnnotationStyleMemory.stepped(
+                toolbarState.fontSize, by: Float(steps * 2), in: AnnotationStyleMemory.fontSizeRange
+            )
             showPointerBadge(L10n.t("字号 \(Int(toolbarState.fontSize.rounded()))", "Size \(Int(toolbarState.fontSize.rounded()))"))
         case .mosaic:
             let range = AnnotationStyleMemory.mosaicBlockSizeRange
@@ -1714,8 +1711,9 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             toolbarState.mosaicBlockSize = UInt32(min(Int(range.upperBound), max(Int(range.lowerBound), next)))
             showPointerBadge(L10n.t("打码大小 \(toolbarState.mosaicBlockSize)", "Redaction size \(toolbarState.mosaicBlockSize)"))
         case .stamp:
-            let range = AnnotationStyleMemory.stampSizeRange
-            toolbarState.stampSize = min(range.upperBound, max(range.lowerBound, toolbarState.stampSize.rounded() + Float(steps * 4)))
+            toolbarState.stampSize = AnnotationStyleMemory.stepped(
+                toolbarState.stampSize.rounded(), by: Float(steps * 4), in: AnnotationStyleMemory.stampSizeRange
+            )
             showPointerBadge(L10n.t("大小 \(Int(toolbarState.stampSize.rounded()))", "Size \(Int(toolbarState.stampSize.rounded()))"))
         case .spotlight:
             let range = AnnotationStyleMemory.spotlightDimRange
@@ -2089,19 +2087,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         case let .movingAnnotation(idx):
             guard annotations.indices.contains(idx),
                   let original = dragOriginalAnnotation else { break }
-            var dx = pt.x - dragStart.x
-            var dy = pt.y - dragStart.y
-            if hypot(dx, dy) > 0.5 {
+            var move = CGVector(dx: pt.x - dragStart.x, dy: pt.y - dragStart.y)
+            if hypot(move.dx, move.dy) > 0.5 {
                 dragDidModifyAnnotation = true
             }
             if let sel = selection {
-                let proposed = dragOriginRect.offsetBy(dx: dx, dy: dy)
-                if proposed.minX < sel.minX { dx += sel.minX - proposed.minX }
-                if proposed.maxX > sel.maxX { dx -= proposed.maxX - sel.maxX }
-                if proposed.minY < sel.minY { dy += sel.minY - proposed.minY }
-                if proposed.maxY > sel.maxY { dy -= proposed.maxY - sel.maxY }
+                move = AnnotationItem.limitedMove(move, of: dragOriginRect, within: sel)
             }
-            annotations[idx] = original.translated(dx: dx, dy: dy)
+            annotations[idx] = original.translated(dx: move.dx, dy: move.dy)
         case let .resizingAnnotation(idx, handle):
             guard annotations.indices.contains(idx),
                   let original = dragOriginalAnnotation else { break }
@@ -2123,12 +2116,15 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             let resized = rectFromTwoPoints(CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: maxY))
             if resized.width >= 8 && resized.height >= 8 {
                 dragDidModifyAnnotation = true
-                annotations[idx] = original.resized(from: dragOriginRect, to: resized)
-                if case let .text(_, _, style) = annotations[idx] {
-                    toolbarState.isSyncingSelection = true
-                    toolbarState.fontSize = style.font_size
-                    toolbarState.isSyncingSelection = false
+                annotations[idx] = original.resized(from: dragOriginRect, to: resized, scale: fixedSizeScale)
+                // The options show the new size; the next change of one would bring the old size back.
+                toolbarState.isSyncingSelection = true
+                switch annotations[idx] {
+                case let .text(_, _, style): toolbarState.fontSize = style.font_size
+                case let .stamp(_, _, size): toolbarState.stampSize = size
+                default: break
                 }
+                toolbarState.isSyncingSelection = false
             }
         case .none:
             break
@@ -2287,7 +2283,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
         smartRedactTask?.cancel()
         smartRedactTask = Task { [weak self] in
-            let matches = await SmartRedactService.detectSensitiveRegions(
+            let result = await SmartRedactService.detectSensitiveRegions(
                 in: cropped,
                 selectionRectInCanvas: targetSel
             )
@@ -2297,6 +2293,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 self.toolbarState.isSmartRedacting = false
                 let export = self.exportAfterRedact
                 self.exportAfterRedact = nil
+                let matches = result ?? []
                 guard self.selection == targetSel else {
                     self.showOverlayToast(L10n.t(
                         "选区变了，没有自动打码，请再按一次 I",
@@ -2327,10 +2324,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 }
 
                 if newMosaics.isEmpty {
-                    let msg = matches.isEmpty
-                        ? L10n.t("未检测到邮箱、手机号或 Token 等敏感信息", "No emails, phone numbers, or tokens detected")
-                        : L10n.t("检测到的敏感区域已全部打码", "All detected sensitive regions are already redacted")
-                    self.showOverlayToast(msg)
+                    let note = SmartRedactService.nothingRedactedNote(found: result?.count)
+                    self.showOverlayToast(note.message, kind: note.kind)
                 } else {
                     self.pushUndoSnapshot()
                     self.annotations.append(contentsOf: newMosaics)
