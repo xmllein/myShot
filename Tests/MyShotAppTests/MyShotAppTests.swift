@@ -950,6 +950,58 @@ final class MyShotAppTests: XCTestCase {
         }
     }
 
+    func testDraggingAnAnnotationThatSticksOutDoesNotMakeItJump() {
+        let area = CGRect(x: 100, y: 100, width: 200, height: 100)
+        func move(_ dx: CGFloat, _ dy: CGFloat, _ box: CGRect) -> CGVector {
+            AnnotationItem.limitedMove(CGVector(dx: dx, dy: dy), of: box, within: area)
+        }
+        // Inside: stops at the edges.
+        let inside = CGRect(x: 150, y: 120, width: 50, height: 20)
+        XCTAssertEqual(move(10, -5, inside), CGVector(dx: 10, dy: -5))
+        XCTAssertEqual(move(-500, 500, inside), CGVector(dx: -50, dy: 60))
+        // Past both sides, as after making the selection smaller: moves with the pointer, and
+        // keeps covering the selection.
+        let wide = CGRect(x: 80, y: 120, width: 260, height: 20)
+        XCTAssertEqual(move(3, 0, wide), CGVector(dx: 3, dy: 0))
+        XCTAssertEqual(move(-3, 0, wide), CGVector(dx: -3, dy: 0))
+        XCTAssertEqual(move(500, 0, wide), CGVector(dx: 20, dy: 0))
+        XCTAssertEqual(move(-500, 0, wide), CGVector(dx: -40, dy: 0))
+        // Past one side: goes back in freely, but no further out.
+        let left = CGRect(x: 80, y: 120, width: 50, height: 20)
+        XCTAssertEqual(move(1, 0, left), CGVector(dx: 1, dy: 0))
+        XCTAssertEqual(move(-5, 0, left), CGVector(dx: 0, dy: 0))
+    }
+
+    func testResizingTextOnAnImageShownSmallerDoesNotJump() {
+        func fontSize(_ item: AnnotationItem) -> Float {
+            guard case let .text(_, _, style) = item else { return -1 }
+            return style.font_size
+        }
+        // 20 pt text on an image shown at a quarter of its size.
+        let shown = AnnotationItem.text(
+            position: FfiPoint(x: 40, y: 40), content: "Hello",
+            style: FfiAnnotationStyle(color: .red, stroke_width: 1, font_size: 5)
+        )
+        let box = shown.boundingBox
+        func resized(by factor: CGFloat, scale: CGFloat) -> AnnotationItem {
+            shown.resized(
+                from: box,
+                to: CGRect(x: box.minX, y: box.minY, width: box.width * factor, height: box.height * factor),
+                scale: scale
+            )
+        }
+        XCTAssertEqual(fontSize(resized(by: 1.2, scale: 0.25)), 6, accuracy: 0.01)
+        XCTAssertEqual(fontSize(resized(by: 0.1, scale: 0.25)), 3, accuracy: 0.01, "12 pt in the image")
+        XCTAssertEqual(fontSize(resized(by: 100, scale: 0.25)), 18, accuracy: 0.01, "72 pt in the image")
+
+        // The scroll wheel goes on from the size there is, too.
+        let range = AnnotationStyleMemory.fontSizeRange
+        XCTAssertEqual(AnnotationStyleMemory.stepped(5, by: 2, in: range), 7)
+        XCTAssertEqual(AnnotationStyleMemory.stepped(5, by: -2, in: range), 5)
+        XCTAssertEqual(AnnotationStyleMemory.stepped(13, by: -2, in: range), 12)
+        XCTAssertEqual(AnnotationStyleMemory.stepped(71, by: 2, in: range), 72)
+    }
+
     func testScreenshotHistoryStoreLifecycleAndSearch() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-history-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -3260,6 +3312,15 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(SmartRedactService.isHidden(region, by: [(most, 1)]))
         // One drawn by hand around the text itself, without the padding, is enough.
         XCTAssertTrue(SmartRedactService.isHidden(region, by: [(region.insetBy(dx: 4, dy: 2), 1)]))
+    }
+
+    func testAutoRedactFailureIsNotReportedAsNothingFound() {
+        let failed = SmartRedactService.nothingRedactedNote(found: nil)
+        let none = SmartRedactService.nothingRedactedNote(found: 0)
+        let covered = SmartRedactService.nothingRedactedNote(found: 2)
+        XCTAssertEqual(failed.kind, .warning)
+        XCTAssertEqual(none.kind, .info)
+        XCTAssertEqual(Set([failed.message, none.message, covered.message]).count, 3)
     }
 
     @MainActor

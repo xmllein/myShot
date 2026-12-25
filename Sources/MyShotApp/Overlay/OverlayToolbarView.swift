@@ -86,6 +86,12 @@ struct AnnotationStyleMemory: Codable, Equatable {
     static let stampSizeRange: ClosedRange<Float> = 20...120
     static let defaultStampSize: Float = 40
     static let defaultMagnifierZoom: Float = 2
+
+    /// `current` changed by `change` within `range`. A size outside it, as on an image shown
+    /// smaller, goes on from where it is instead of jumping to the nearest limit.
+    static func stepped(_ current: Float, by change: Float, in range: ClosedRange<Float>) -> Float {
+        min(max(range.upperBound, current), max(min(range.lowerBound, current), current + change))
+    }
 }
 
 /// The kind of message shown under the capture toolbar.

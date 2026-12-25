@@ -178,12 +178,27 @@ enum SmartRedactService {
         return mosaics.contains { $0.opacity >= 0.99 && $0.rect.contains(text) }
     }
 
-    /// Run 100% offline Vision OCR on `cgImage` and return canvas-space rectangles for detected sensitive spans.
+    /// What to say when nothing was added: `found` is how many sensitive spans were read, nil when
+    /// the image could not be read at all. That must not sound like "there is nothing to hide".
+    static func nothingRedactedNote(found: Int?) -> (message: String, kind: OverlayToastKind) {
+        guard let found else {
+            return (L10n.t(
+                "识别出错，没有自动打码。请自行检查，或再按一次 I",
+                "Couldn’t read the image, so nothing was redacted. Check it yourself or press I again"
+            ), .warning)
+        }
+        return (found == 0
+            ? L10n.t("未检测到邮箱、手机号或 Token 等敏感信息", "No emails, phone numbers, or tokens detected")
+            : L10n.t("检测到的敏感区域已全部打码", "All detected sensitive regions are already redacted"), .info)
+    }
+
+    /// Run 100% offline Vision OCR on `cgImage` and return canvas-space rectangles for detected
+    /// sensitive spans, or nil when the image could not be read.
     static func detectSensitiveRegions(
         in cgImage: CGImage,
         selectionRectInCanvas: CGRect,
         paddingPt: CGFloat = SmartRedactService.horizontalPadding
-    ) async -> [SmartRedactMatch] {
+    ) async -> [SmartRedactMatch]? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(returning: detectSensitiveRegionsSync(
@@ -201,7 +216,7 @@ enum SmartRedactService {
         in cgImage: CGImage,
         selectionRectInCanvas: CGRect,
         paddingPt: CGFloat
-    ) -> [SmartRedactMatch] {
+    ) -> [SmartRedactMatch]? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
@@ -212,7 +227,7 @@ enum SmartRedactService {
             try handler.perform([request])
         } catch {
             NSLog("[myShot] SmartRedact Vision failed: \(error.localizedDescription)")
-            return []
+            return nil
         }
 
         var results: [SmartRedactMatch] = []
