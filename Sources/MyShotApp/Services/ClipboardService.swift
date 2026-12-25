@@ -32,7 +32,19 @@ enum ClipboardService {
         return ok
     }
 
-    static func readImage() -> CGImage? {
+    struct ClipboardImage {
+        let image: CGImage
+        /// Pixels per point when it is a Retina capture; nil when the image does not say.
+        let captureScale: CGFloat?
+
+        init?(_ source: NSImage) {
+            guard let cg = source.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            image = cg
+            captureScale = ImageFileLoader.captureScale(pixelWidth: cg.width, pointWidth: source.size.width)
+        }
+    }
+
+    static func readImage() -> ClipboardImage? {
         let pb = NSPasteboard.general
         // An image file copied in Finder: use the file itself. Finder also puts the file's icon
         // on the pasteboard as an image, which the checks below would otherwise pick up.
@@ -43,17 +55,17 @@ enum ClipboardService {
            let url = urls.first,
            // NSImage applies the EXIF orientation of photos; a raw CGImageSource would not.
            let img = NSImage(contentsOf: url),
-           let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            return cg
+           let found = ClipboardImage(img) {
+            return found
         }
         if let data = pb.data(forType: .png), let img = NSImage(data: data),
-           let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            return cg
+           let found = ClipboardImage(img) {
+            return found
         }
         if let imgs = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
            let first = imgs.first,
-           let cg = first.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            return cg
+           let found = ClipboardImage(first) {
+            return found
         }
         return nil
     }

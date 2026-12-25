@@ -44,7 +44,8 @@ enum OCRLanguage: String, CaseIterable, Identifiable {
 
 enum OCRService {
     /// Perform 100% offline Apple Vision OCR, in `language` (Chinese and English by default).
-    static func recognizeText(in cgImage: CGImage, language: OCRLanguage = .chineseEnglish) async -> String {
+    /// Nil when the image could not be read, which is not the same as holding no text.
+    static func recognizeText(in cgImage: CGImage, language: OCRLanguage = .chineseEnglish) async -> String? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(returning: recognizeTextSync(in: cgImage, language: language))
@@ -55,7 +56,7 @@ enum OCRService {
     /// Runs Vision on the calling thread. The results are read after `perform` instead of in a
     /// completion handler: when a request fails, Vision both calls the handler with the error and
     /// throws from `perform`, which would resume the caller's continuation twice and crash.
-    private static func recognizeTextSync(in cgImage: CGImage, language: OCRLanguage) -> String {
+    private static func recognizeTextSync(in cgImage: CGImage, language: OCRLanguage) -> String? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         if language == .automatic {
@@ -70,7 +71,7 @@ enum OCRService {
             try handler.perform([request])
         } catch {
             NSLog("[myShot] Vision OCR failed: \(error.localizedDescription)")
-            return ""
+            return nil
         }
         let observations = request.results ?? []
         // Sort top-to-bottom, then left-to-right for natural reading order

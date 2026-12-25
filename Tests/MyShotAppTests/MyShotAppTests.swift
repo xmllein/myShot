@@ -544,6 +544,21 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(state.hasText)
     }
 
+    func testOCRFailureKeepsTheTextAndIsNotCalledNoText() {
+        let state = OCRResultState()
+        state.fail()
+        XCTAssertTrue(state.failed)
+        XCTAssertFalse(state.isLoading)
+        XCTAssertTrue(state.foundNoText, "nothing to edit yet")
+
+        state.finish(with: "Hello")
+        XCTAssertFalse(state.failed)
+        state.text = "Hello, edited"
+        state.fail()
+        XCTAssertEqual(state.text, "Hello, edited")
+        XCTAssertFalse(state.foundNoText, "the text stays to be edited and copied")
+    }
+
     func testOCRResultStateOffersBackEditsReplacedByReadingAgain() {
         let state = OCRResultState()
         state.finish(with: "Helo\nworld")
@@ -1141,6 +1156,46 @@ final class MyShotAppTests: XCTestCase {
         unrecorded.recorded(nil)
         unrecorded.saved(to: "/tmp/third.png")
         XCTAssertEqual(store.items.count, 2)
+    }
+
+    func testTextReadFromAScrollingCaptureIsAddedToItsEntry() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-note-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+        let item = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .scroll))
+
+        // Reading can end before the entry is written, or long after.
+        let textFirst = HistoryEntryLink(store: store)
+        textFirst.recognized("quarterly report")
+        XCTAssertTrue(store.filteredItems(query: "quarterly", filter: .all).isEmpty)
+        textFirst.recorded(item)
+        XCTAssertEqual(store.filteredItems(query: "quarterly", filter: .all).map(\.id), [item.id])
+
+        let entryFirst = HistoryEntryLink(store: store)
+        entryFirst.recorded(item)
+        entryFirst.recognized("annual report")
+        XCTAssertEqual(store.items.first?.note, "annual report")
+    }
+
+    func testClearingHistoryIncludesACaptureStillBeingWritten() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-clear-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+
+        var cleared: ScreenshotHistoryItem?
+        var completions = 0
+        store.record(image: img, actionKind: .copy) { cleared = $0; completions += 1 }
+        store.clearAll()
+        store.record(image: img, actionKind: .save)
+        store.waitForPendingWrites()
+
+        XCTAssertEqual(completions, 1)
+        XCTAssertNil(cleared)
+        XCTAssertEqual(store.items.map(\.actionKind), [.save], "one taken after clearing stays")
+        let images = try FileManager.default.contentsOfDirectory(atPath: tempDir.path).filter { $0.hasSuffix(".png") }
+        XCTAssertEqual(images, store.items.map(\.imageFileName), "its image is gone too")
     }
 
     func testCountdownSaysHowToCancelOnlyWhenItCanBe() throws {
@@ -3701,6 +3756,23 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(ImageFileLoader.isImageFile(URL(fileURLWithPath: "/tmp/nothing-here.png")))
         XCTAssertFalse(ImageFileLoader.isImageFile(URL(fileURLWithPath: "/tmp/nothing-here.txt")))
         XCTAssertFalse(ImageFileLoader.isImageFile(URL(string: "myshot://capture")!))
+    }
+
+    func testClipboardImageScaleIsTakenFromCapturesOnly() throws {
+        XCTAssertEqual(ImageFileLoader.captureScale(pixelWidth: 2880, pointWidth: 1440), 2)
+        XCTAssertEqual(ImageFileLoader.captureScale(pixelWidth: 1179, pointWidth: 393), 3)
+        XCTAssertNil(ImageFileLoader.captureScale(pixelWidth: 800, pointWidth: 800), "it does not say")
+        XCTAssertNil(ImageFileLoader.captureScale(pixelWidth: 3000, pointWidth: 720), "a 300 dpi scan")
+        XCTAssertNil(ImageFileLoader.captureScale(pixelWidth: 3000, pointWidth: 900), "a 240 dpi photo")
+        XCTAssertNil(ImageFileLoader.captureScale(pixelWidth: 100, pointWidth: 0))
+
+        let pixels = try XCTUnwrap(makePatternImage(width: 200, height: 120, scrollOffset: 0))
+        let rep = NSBitmapImageRep(cgImage: pixels)
+        rep.size = NSSize(width: 100, height: 60)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let retina = try XCTUnwrap(ClipboardService.ClipboardImage(try XCTUnwrap(NSImage(data: png))))
+        XCTAssertEqual(retina.captureScale, 2)
+        XCTAssertEqual(retina.image.width, 200)
     }
 
     func testAnnotationToolKeysAreSharedAndDistinct() {

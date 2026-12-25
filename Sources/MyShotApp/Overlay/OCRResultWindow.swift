@@ -65,8 +65,18 @@ final class OCRResultState: ObservableObject {
     /// Whether the last recognition found no text. Deleting all the text while editing does not
     /// set it, so the editor stays to type into.
     @Published private(set) var foundNoText = false
+    /// Whether the last recognition failed, which says nothing about the text in the image.
+    @Published private(set) var failed = false
+
+    /// The image could not be read. Text found before, and edits to it, stay as they are.
+    func fail() {
+        failed = true
+        foundNoText = !hasText
+        isLoading = false
+    }
 
     func finish(with recognized: String) {
+        failed = false
         // Merging lines alone is not an edit: it can be done again with one click.
         let current = mergeLines ? textBeforeMerge : text
         if current != recognizedText, hasText {
@@ -87,6 +97,7 @@ final class OCRResultState: ObservableObject {
         mergeLines = false
         text = edits
         foundNoText = false
+        failed = false
         replacedEdits = nil
     }
 
@@ -122,6 +133,8 @@ struct OCRResultView: View {
                         .font(.system(size: 14, weight: .semibold))
                     Text(state.isLoading
                          ? L10n.t("正在本机识别…", "Recognizing on this Mac…")
+                         : state.failed
+                         ? L10n.t("识别出错，没有读到新的文字", "Recognition failed, no new text was read")
                          : !state.foundNoText
                          ? L10n.t("本机识别 · \(state.text.count) 个字符，可直接修改", "Recognized on this Mac · \(state.text.count) characters, editable")
                          : L10n.t("本机识别 · 没有找到文字", "Recognized on this Mac · no text found"))
@@ -256,11 +269,13 @@ struct OCRResultView: View {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(.system(size: 36))
                     .foregroundStyle(.tertiary)
-                Text(L10n.t("未识别到文字", "No Text Detected"))
+                Text(state.failed ? L10n.t("识别出错", "Recognition Failed") : L10n.t("未识别到文字", "No Text Detected"))
                     .font(.headline)
                     .foregroundStyle(.secondary)
                 // The language menu is right above: a wrong language is a common reason.
-                Text(L10n.t("试试换一种识别语言，或框选更清晰的文字", "Try another text language, or select clearer text"))
+                Text(state.failed
+                     ? L10n.t("换一种识别语言会重新识别", "Choosing another text language reads the image again")
+                     : L10n.t("试试换一种识别语言，或框选更清晰的文字", "Try another text language, or select clearer text"))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
@@ -368,9 +383,13 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         state.isLoading = true
         Task { @MainActor [weak self] in
             let text = await OCRService.recognizeText(in: image, language: language)
-            firstText.finish(reading, with: text)
+            firstText.finish(reading, with: text ?? "")
             guard let self, firstText.isLatest(reading) else { return }
-            self.state.finish(with: text)
+            if let text {
+                self.state.finish(with: text)
+            } else {
+                self.state.fail()
+            }
         }
     }
 
