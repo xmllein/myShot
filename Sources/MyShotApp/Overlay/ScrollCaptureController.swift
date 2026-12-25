@@ -20,6 +20,31 @@ final class ScrollCaptureState: ObservableObject {
     /// The stitched image reached its maximum length; scrolling further adds nothing.
     @Published var reachedMaxLength: Bool = false
     @Published var previewImage: NSImage?
+    /// Said for a moment in place of the size: how to throw the stitched image away.
+    @Published private(set) var discardNote: String?
+
+    private var discardConfirmation = DiscardConfirmation()
+    private var discardNoteCount = 0
+
+    /// Whether anything was stitched yet; the first screenful alone can be captured again.
+    var hasStitched: Bool { frameCount > 1 }
+
+    /// True when there is nothing to lose or the user has just asked twice; otherwise says how to
+    /// go on and returns false.
+    func confirmsDiscard(_ reason: DiscardReason) -> Bool {
+        guard hasStitched, !discardConfirmation.confirms(reason) else {
+            discardNote = nil
+            return true
+        }
+        discardNote = reason.scrollCaptureMessage
+        discardNoteCount += 1
+        let current = discardNoteCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + DiscardConfirmation.interval) { [weak self] in
+            guard let self, self.discardNoteCount == current else { return }
+            self.discardNote = nil
+        }
+        return false
+    }
 }
 
 struct ScrollControlBarView: View {
@@ -67,7 +92,11 @@ struct ScrollControlBarView: View {
                         .foregroundStyle(.secondary)
                     Text(L10n.t("长截图", "Scrolling Capture"))
                         .font(.system(size: 12, weight: .semibold))
-                    if state.reachedMaxLength {
+                    if let note = state.discardNote {
+                        Text(note)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.orange)
+                    } else if state.reachedMaxLength {
                         Text(L10n.t("已达最大长度，按 Enter 完成", "Maximum length reached — press Enter to finish"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.orange)
@@ -312,7 +341,7 @@ final class ScrollCaptureController {
             onOCR: { [weak self] in self?.finish(.ocr) },
             onPin: { [weak self] in self?.finish(.pin) },
             onSave: { [weak self] in self?.finish(.save) },
-            onCancel: { [weak self] in self?.cancel() },
+            onCancel: { [weak self] in self?.requestCancel(.closeButton) },
             onCopy: { [weak self] in self?.finish(.copy) }
         )
         let host = NSHostingView(rootView: barView)
@@ -340,7 +369,10 @@ final class ScrollCaptureController {
             guard let self else { return event }
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
             switch event.keyCode {
-            case 53: self.cancel(); return nil
+            case 53:
+                // Holding the key is not a second press.
+                if !event.isARepeat { self.requestCancel(.escape) }
+                return nil
             case 36, 76: self.finish(.copy); return nil
             case 49: self.finish(.save); return nil
             default:
@@ -465,6 +497,17 @@ final class ScrollCaptureController {
         }
     }
 
+    /// Whether the stitched image may be thrown away: a long page cannot be scrolled again as easily
+    /// as an area is selected again, so the first request only says how to go on.
+    func confirmsDiscard(_ reason: DiscardReason) -> Bool {
+        state.confirmsDiscard(reason)
+    }
+
+    private func requestCancel(_ reason: DiscardReason) {
+        if confirmsDiscard(reason) { cancel() }
+    }
+
+    /// Ends the capture without asking.
     func cancel() {
         teardown()
         onFinish(.cancel)

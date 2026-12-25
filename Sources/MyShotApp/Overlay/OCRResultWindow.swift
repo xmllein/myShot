@@ -48,6 +48,28 @@ final class OCRResultState: ObservableObject {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// Texts that were copied since the image was read, which closing the window does not lose.
+    private var copiedTexts: Set<String> = []
+
+    /// Text corrected by hand and not copied since, which closing the window would lose: what is
+    /// shown, or else edits that reading the image again replaced. Merged lines alone do not count.
+    var uncopiedEdits: String? {
+        let current = mergeLines ? textBeforeMerge : text
+        if hasText, current != recognizedText, copiedTexts.isDisjoint(with: [text, current]) {
+            return text
+        }
+        if let replacedEdits, !copiedTexts.contains(replacedEdits) {
+            return replacedEdits
+        }
+        return nil
+    }
+
+    /// Call when the text was copied. Replaced edits that are still on offer were passed over then.
+    func markCopied() {
+        copiedTexts.formUnion([text, mergeLines ? textBeforeMerge : text])
+        if let replacedEdits { copiedTexts.insert(replacedEdits) }
+    }
+
     private var copiedGeneration = 0
 
     /// Shows "Copied" for a moment; copying again restarts the moment instead of the first
@@ -199,6 +221,7 @@ struct OCRResultView: View {
 
                 Button {
                     ClipboardService.copyText(state.text)
+                    state.markCopied()
                     state.flashCopied()
                 } label: {
                     Label(L10n.t("复制", "Copy"), systemImage: "doc.on.doc")
@@ -207,6 +230,7 @@ struct OCRResultView: View {
 
                 Button {
                     ClipboardService.copyText(state.text)
+                    state.markCopied()
                     onClose()
                 } label: {
                     Text(L10n.t("复制并关闭", "Copy and Close"))
@@ -309,6 +333,16 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
     private let cgImage: CGImage
     private let firstText: OCRFirstText
 
+    /// Every window on screen. One with edits that were not copied stays open when text is read
+    /// from another image, and is then kept here alone.
+    private static var openWindows: [OCRResultWindowController] = []
+    /// The owner has a newer window: closing this one no longer concerns them.
+    private var isReplaced = false
+
+    static var withUncopiedEdits: [OCRResultWindowController] {
+        openWindows.filter { $0.state.uncopiedEdits != nil }
+    }
+
     /// - Parameter onRecognized: called once with the first text found, in whichever language it
     ///   was read; not called when there is none. The window may be closed by then.
     init(cgImage: CGImage, onRecognized: ((String) -> Void)? = nil, onClose: @escaping () -> Void) {
@@ -321,7 +355,14 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         let screen = ScreenCaptureService.screenUnderCursor()
         let sf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800)
         let size = NSSize(width: 500, height: 380)
-        let rect = NSRect(x: sf.midX - size.width * 0.5, y: sf.midY - size.height * 0.5, width: size.width, height: size.height)
+        // Beside the ones still open, which it would cover exactly.
+        let offset = CGFloat(min(OCRResultWindowController.openWindows.count, 6)) * 26
+        let rect = NSRect(
+            x: sf.midX - size.width * 0.5 + offset,
+            y: sf.midY - size.height * 0.5 - offset,
+            width: size.width,
+            height: size.height
+        )
 
         let win = NSWindow(
             contentRect: rect,
@@ -338,11 +379,11 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         super.init()
         // The title-bar close button and ⌘W end the session like the Close button does.
         win.delegate = self
+        Self.openWindows.append(self)
 
         let sourceImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        let view = OCRResultView(state: state, sourceImage: sourceImage) { [weak win] in
-            win?.orderOut(nil)
-            onClose()
+        let view = OCRResultView(state: state, sourceImage: sourceImage) { [weak self] in
+            self?.requestClose()
         }
         win.contentView = NSHostingView(rootView: view)
         win.makeKeyAndOrderFront(nil)
@@ -374,14 +415,68 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    func windowWillClose(_ notification: Notification) {
-        // Deferred: the owner drops this controller (and with it the window) in `onClose`,
-        // which must not happen while the window is still closing.
-        let onClose = self.onClose
-        DispatchQueue.main.async { onClose() }
+    /// The Close button and Esc.
+    private func requestClose() {
+        guard state.uncopiedEdits == nil else {
+            askBeforeClosing()
+            return
+        }
+        window.orderOut(nil)
+        endSession()
     }
 
+    /// The title-bar close button and ⌘W.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard state.uncopiedEdits != nil else { return true }
+        askBeforeClosing()
+        return false
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // Deferred: this controller (and with it the window) is dropped, which must not happen
+        // while the window is still closing.
+        DispatchQueue.main.async { self.endSession() }
+    }
+
+    private func askBeforeClosing() {
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.t("修改过的文字还没有复制", "The Text You Edited Was Not Copied")
+        alert.informativeText = L10n.t("现在关闭，这些修改会丢失。", "Closing now loses your edits.")
+        alert.addButton(withTitle: L10n.t("复制并关闭", "Copy and Close"))
+        let discard = alert.addButton(withTitle: L10n.t("放弃修改", "Discard Edits"))
+        discard.hasDestructiveAction = true
+        alert.addButton(withTitle: L10n.t("取消", "Cancel")).keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: window) { response in
+            switch response {
+            case .alertFirstButtonReturn:
+                if let edits = self.state.uncopiedEdits { ClipboardService.copyText(edits) }
+            case .alertSecondButtonReturn:
+                break
+            default:
+                return
+            }
+            self.window.orderOut(nil)
+            self.endSession()
+        }
+    }
+
+    private func endSession() {
+        Self.openWindows.removeAll { $0 === self }
+        if !isReplaced { onClose() }
+    }
+
+    func bringToFront() {
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Text is being read from another image, in a new window. This one makes room for it, unless
+    /// that would lose edits.
     func close() {
+        isReplaced = true
+        guard state.uncopiedEdits == nil else { return }
         window.orderOut(nil)
+        Self.openWindows.removeAll { $0 === self }
     }
 }

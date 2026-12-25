@@ -180,6 +180,11 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         window.orderOut(nil)
     }
 
+    func bringToFront() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
     /// Whether closing this window would lose changes.
     var hasUnsavedEdits: Bool {
         (window.contentView as? CaptureCanvasView)?.hasUnsavedEdits ?? false
