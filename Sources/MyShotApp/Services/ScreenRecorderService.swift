@@ -1062,6 +1062,27 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         outputFolderAccessToken = nil
     }
 
+    static var hasMicrophoneAccess: Bool {
+        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    }
+
+    /// Asks for the microphone the first time; throws with what to do about it when it is off.
+    static func requestMicrophoneAccess() async throws {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        if status == .notDetermined {
+            let granted = await AVCaptureDevice.requestAccess(for: .audio)
+            if !granted {
+                throw NSError(domain: "myShot", code: 10, userInfo: [
+                    NSLocalizedDescriptionKey: L10n.t("需要麦克风权限，请在系统设置中允许 myShot", "Microphone access needed — allow myShot in System Settings")
+                ])
+            }
+        } else if status == .denied || status == .restricted {
+            throw NSError(domain: "myShot", code: 11, userInfo: [
+                NSLocalizedDescriptionKey: L10n.t("麦克风权限已关闭，请在“系统设置 › 隐私与安全性 › 麦克风”中允许 myShot", "Microphone access is off. Allow myShot in System Settings › Privacy & Security › Microphone")
+            ])
+        }
+    }
+
     func start(options: RecordOptions) async throws -> URL {
         self.options = options
         self.isPaused = false
@@ -1092,19 +1113,7 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         let wantsAnyAudio = wantsMic || wantsSysAudio
 
         if wantsMic {
-            let status = AVCaptureDevice.authorizationStatus(for: .audio)
-            if status == .notDetermined {
-                let granted = await AVCaptureDevice.requestAccess(for: .audio)
-                if !granted {
-                    throw NSError(domain: "myShot", code: 10, userInfo: [
-                        NSLocalizedDescriptionKey: L10n.t("需要麦克风权限，请在系统设置中允许 myShot", "Microphone access needed — allow myShot in System Settings")
-                    ])
-                }
-            } else if status == .denied || status == .restricted {
-                throw NSError(domain: "myShot", code: 11, userInfo: [
-                    NSLocalizedDescriptionKey: L10n.t("麦克风权限已关闭，请在“系统设置 › 隐私与安全性 › 麦克风”中允许 myShot", "Microphone access is off. Allow myShot in System Settings › Privacy & Security › Microphone")
-                ])
-            }
+            try await Self.requestMicrophoneAccess()
         }
 
         outputFolderAccessToken?.release()

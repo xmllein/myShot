@@ -290,6 +290,32 @@ final class RecordSessionController {
 
         // Hide the setup bar during the countdown, centered inside the recording region.
         controlPanel.orderOut(nil)
+        guard state.captureMicrophone, state.format != .gif, !ScreenRecorderService.hasMicrophoneAccess else {
+            beginCountdown()
+            return
+        }
+        // Asked before the countdown: answered after it, recording would start with the click on
+        // "Allow" instead of at 0.
+        Task { @MainActor [weak self] in
+            do {
+                try await ScreenRecorderService.requestMicrophoneAccess()
+                guard let self, !self.cancelRequested else { return }
+                self.beginCountdown()
+            } catch {
+                guard let self, !self.cancelRequested else { return }
+                self.isStarting = false
+                self.reportStartFailure(error)
+            }
+        }
+    }
+
+    private func reportStartFailure(_ error: Error) {
+        state.errorMessage = L10n.t("无法开始录屏：\(error.localizedDescription)", "Couldn’t start recording: \(error.localizedDescription)")
+        repositionControlPanelAsync()
+        controlPanel.orderFrontRegardless()
+    }
+
+    private func beginCountdown() {
         let countdown = configStore.config.record_countdown_seconds
         guard countdown > 0 else {
             beginActualRecording()
@@ -435,9 +461,7 @@ final class RecordSessionController {
                 self.inputHighlightController?.close()
                 self.inputHighlightController = nil
                 guard !self.cancelRequested else { return }
-                self.state.errorMessage = L10n.t("无法开始录屏：\(error.localizedDescription)", "Couldn’t start recording: \(error.localizedDescription)")
-                self.repositionControlPanelAsync()
-                self.controlPanel.orderFrontRegardless()
+                self.reportStartFailure(error)
             }
         }
     }

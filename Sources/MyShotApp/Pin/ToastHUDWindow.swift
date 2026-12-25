@@ -29,7 +29,13 @@ final class ToastHUDController {
     private let panel: NSPanel
     private var dismissWorkItem: DispatchWorkItem?
 
-    init(message: String, symbol: String = "checkmark.circle.fill", duration: TimeInterval = 1.8) {
+    /// - Parameter aboveCapture: shown over a capture's overlay, which covers everything else.
+    init(
+        message: String,
+        symbol: String = "checkmark.circle.fill",
+        duration: TimeInterval = 1.8,
+        aboveCapture: Bool = false
+    ) {
         let hosting = NSHostingView(rootView: ToastHUDView(symbol: symbol, message: message))
         let size = hosting.fittingSize
         let screenFrame = ScreenCaptureService.screenUnderCursor()?.visibleFrame
@@ -47,7 +53,9 @@ final class ToastHUDController {
             backing: .buffered,
             defer: false
         )
-        panel.level = .statusBar
+        panel.level = aboveCapture
+            ? NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+            : .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.hasShadow = true
         panel.isOpaque = false

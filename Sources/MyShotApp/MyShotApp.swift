@@ -46,7 +46,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var pins: [UUID: PinWindowController] = [:]
     private var lastSelection: (displayID: CGDirectDisplayID, rect: CGRect)?
     private var activeBeautifySession: Bool = false
-    private var terminationPendingOnRecording = false
+    /// What quitting still waits for; empty unless the user asked to quit.
+    private enum TerminationWait { case recording, trimming }
+    private var terminationWaits: Set<TerminationWait> = []
+    /// "Open Image…" was chosen: its panel is open, or opens once nothing is being captured.
+    private var isOpeningImage = false
     /// The question whether to quit is open; asking to quit again meanwhile changes nothing.
     private var isAskingToQuit = false
     private var activeToast: ToastHUDController?
@@ -134,26 +138,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard terminationPendingOnRecording || confirmsQuitting() else { return .terminateCancel }
-        guard let rec = activeRecordSession else { return .terminateNow }
+        guard terminationWaits.isEmpty else { return .terminateLater }
+        guard confirmsQuitting() else { return .terminateCancel }
+        waitForTrimmedRecordings()
+        if let rec = activeRecordSession {
+            waitForRecording(rec)
+        }
+        return terminationWaits.isEmpty ? .terminateNow : .terminateLater
+    }
+
+    private func waitForRecording(_ rec: RecordSessionController) {
         let allowance = rec.savingAllowance
         if rec.isCurrentlyRecording {
             // Save the recording before quitting instead of leaving a truncated file behind.
-            terminationPendingOnRecording = true
+            terminationWaits.insert(.recording)
             rec.stopAndSave()
         } else {
             // One that is just starting may have begun its file already: let it be removed.
-            guard let starting = rec.cancelSetup() else { return .terminateNow }
-            terminationPendingOnRecording = true
+            guard let starting = rec.cancelSetup() else { return }
+            terminationWaits.insert(.recording)
             Task { @MainActor [weak self] in
                 await starting.value
-                self?.completePendingTermination()
+                self?.finishTerminationWait(.recording)
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + allowance) { [weak self] in
-            self?.completePendingTermination()
+            self?.finishTerminationWait(.recording)
         }
-        return .terminateLater
+    }
+
+    /// A trimmed recording still being written would be lost, and its hidden unfinished file would
+    /// stay in the save folder. One that takes too long is given up; the original is untouched.
+    private func waitForTrimmedRecordings() {
+        guard trimWindows.contains(where: \.isExporting) else { return }
+        terminationWaits.insert(.trimming)
+        showFeedback(L10n.t("正在保存剪辑，完成后退出", "Saving the trimmed recording, then quitting"), force: true)
+        let limit = RecordingTrimWindowController.quitAllowance
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in
+            guard let self, self.terminationWaits.contains(.trimming) else { return }
+            self.trimWindows.forEach { $0.cancelExport() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit + 5) { [weak self] in
+            self?.finishTerminationWait(.trimming)
+        }
     }
 
     /// Whether quitting may go ahead: asks first when it would lose annotations, a scrolling
@@ -195,9 +222,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return false
     }
 
-    private func completePendingTermination() {
-        guard terminationPendingOnRecording else { return }
-        terminationPendingOnRecording = false
+    private func finishTerminationWait(_ wait: TerminationWait) {
+        guard terminationWaits.remove(wait) != nil, terminationWaits.isEmpty else { return }
         NSApp.reply(toApplicationShouldTerminate: true)
     }
 
@@ -291,6 +317,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // An image opened with myShot from Finder (Open With, or dropped on its icon) opens in the
         // editor; with several, the first one does.
         if let imageURL = urls.first(where: ImageFileLoader.isImageFile) {
+            if let activity = longCaptureActivity {
+                let name = imageURL.lastPathComponent
+                showFeedback(L10n.t(
+                    "\(activity.zh)结束后打开 \(name)",
+                    "\(name) opens once \(activity.en) ends"
+                ), force: true, aboveCapture: true)
+            }
             presentWhenIdle(retryAfter: 1) { [weak self] in
                 self?.openImageFile(imageURL)
             }
@@ -311,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 startCapture(initialSelection: nil, delayMs: 80, ocrMode: ocr, beautifyMode: beautify)
             }
         case .captureLastArea:
-            startCapture(initialSelection: lastSelection, delayMs: 80)
+            captureLastArea(delayMs: 80)
         case .captureWindowUnderCursor:
             // Triggered by a URL (another app or a web page) and finishes without any overlay:
             // always confirm visibly that the clipboard was replaced.
@@ -615,7 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .captureArea:
                 self.startCapture(initialSelection: nil, delayMs: 0)
             case .captureLastArea:
-                self.startCapture(initialSelection: self.lastSelection, delayMs: 0)
+                self.captureLastArea(delayMs: 0)
             case .captureWindowUnderCursor:
                 self.captureWindowUnderCursor()
             case .pinFromClipboard:
@@ -1061,6 +1094,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let controller = RecordingTrimWindowController(url: url) { [weak self] outcome in
             guard let self else { return }
             self.trimWindows.removeAll { $0.url == url }
+            if self.terminationWaits.contains(.trimming) {
+                if !self.trimWindows.contains(where: \.isExporting) { self.finishTerminationWait(.trimming) }
+                return
+            }
             switch outcome {
             case let .trimmed(trimmedURL, originalInTrash):
                 let message = originalInTrash
@@ -1139,7 +1176,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func menuCaptureLastArea() {
-        startCapture(initialSelection: lastSelection, delayMs: 180)
+        captureLastArea(delayMs: 180)
+    }
+
+    /// Opens a capture with the last area already selected, or says why nothing is selected.
+    private func captureLastArea(delayMs: Int) {
+        guard let area = lastSelection else {
+            startCapture(initialSelection: nil, delayMs: delayMs, note: L10n.t(
+                "还没有上次区域，请先框选",
+                "No last area yet. Select one"
+            ))
+            return
+        }
+        // An empty list means the displays could not be read right now, not that they are gone.
+        let displays = ScreenCaptureService.activeDisplayBounds()
+        guard displays.isEmpty || DisplayLayout.shows(area.rect, onDisplay: area.displayID, current: displays) else {
+            startCapture(initialSelection: nil, delayMs: delayMs, note: L10n.t(
+                "上次区域所在的显示器已断开或变小，请重新框选",
+                "The display with the last area is gone or smaller now. Select again"
+            ))
+            return
+        }
+        startCapture(initialSelection: area, delayMs: delayMs)
     }
 
     @objc private func menuCaptureFullScreen() {
@@ -1170,9 +1228,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Chooses an image file and opens it in the editor, to annotate it and then copy, save, or
     /// pin it (T), as with a capture.
     @objc private func menuOpenImage() {
+        // Chosen again while its panel is open or still to come: once is enough.
+        if isOpeningImage, modalWindowBlocksCapture() { return }
+        if let activity = longCaptureActivity {
+            showFeedback(L10n.t(
+                "\(activity.zh)结束后再选图片",
+                "Choose the image once \(activity.en) ends"
+            ), force: true, aboveCapture: true)
+        }
+        guard !isOpeningImage else { return }
+        isOpeningImage = true
         // Waits for a capture to end: the panel would open under its overlay, out of reach.
         presentWhenIdle(retryAfter: 1) { [weak self] in
             guard let self else { return }
+            defer { self.isOpeningImage = false }
             let panel = NSOpenPanel()
             panel.canChooseFiles = true
             panel.canChooseDirectories = false
@@ -1269,13 +1338,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Records `message` for the Preferences status bar and, unless the user turned confirmations
     /// off, shows it as a short click-through HUD: copy, save and color pick otherwise finish with
     /// no visible sign. Failures are always shown; `force` shows a confirmation regardless.
-    private func showFeedback(_ message: String, isError: Bool = false, force: Bool = false) {
+    /// With `aboveCapture` it is also seen while a capture covers the screen.
+    private func showFeedback(_ message: String, isError: Bool = false, force: Bool = false, aboveCapture: Bool = false) {
         guard isError || force || configStore.config.show_action_feedback else { return }
         activeToast?.close()
         activeToast = ToastHUDController(
             message: message,
             symbol: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
-            duration: isError ? 3.0 : 1.6
+            duration: isError || aboveCapture ? 3.0 : 1.6,
+            aboveCapture: aboveCapture
         )
     }
 
@@ -1351,7 +1422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ocrMode: Bool = false,
         recordMode: Bool = false,
         scrollMode: Bool = false,
-        beautifyMode: Bool = false
+        beautifyMode: Bool = false,
+        note: String? = nil
     ) {
         guard !modalWindowBlocksCapture() else { return }
         guard ensurePermissionOrPrompt() else { return }
@@ -1402,7 +1474,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 // see the check above) would be covered and unanswerable under the overlays.
                 guard !self.modalWindowBlocksCapture() else { return }
 
-                let preferredKeyID = initialSelection?.displayID ?? cursorDisplayID
+                // One of the overlays must get the keys, whatever happened to the displays meanwhile.
+                let preferredKeyID = DisplayLayout.keyDisplay(
+                    selected: initialSelection?.displayID,
+                    pointer: cursorDisplayID,
+                    captured: captures.map(\.displayID)
+                )
                 var controllers: [CaptureOverlayController] = []
 
                 for capture in captures {
@@ -1446,6 +1523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     controller.show(makeKey: controller.displayID == preferredKeyID)
                 }
                 NSApp.activate(ignoringOtherApps: true)
+                if let note { self.showFeedback(note, isError: true, aboveCapture: true) }
             }
         }
 
@@ -1604,8 +1682,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self else { return }
             self.activeRecordSession = nil
             self.updateStatusItemForRecording(elapsedSeconds: nil)
-            if self.terminationPendingOnRecording {
-                self.completePendingTermination()
+            if self.terminationWaits.contains(.recording) {
+                self.finishTerminationWait(.recording)
                 return
             }
             switch outcome {
@@ -2037,6 +2115,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func menuCheckForUpdates() {
         updateChecker.checkForUpdates(manual: true) { [weak self] status in
             guard let self else { return }
+            // During a recording, which can take an hour, the result is said at once. Only an update
+            // also gets its alert afterwards, for the buttons in it.
+            if let activity = self.longCaptureActivity {
+                switch status {
+                case .updateAvailable(let info):
+                    self.showFeedback(L10n.t(
+                        "发现新版本 \(info.tagName)，\(activity.zh)结束后可以下载",
+                        "\(info.tagName) is available. You can download it once \(activity.en) ends"
+                    ), force: true, aboveCapture: true)
+                case .upToDate:
+                    self.showFeedback(L10n.t("当前已是最新版本", "You’re up to date"), force: true, aboveCapture: true)
+                    return
+                case .failed(let message):
+                    self.showFeedback(L10n.t("检查更新失败：\(message)", "Update check failed: \(message)"), isError: true, aboveCapture: true)
+                    return
+                case .idle, .checking:
+                    break
+                }
+            }
             switch status {
             case .updateAvailable(let info):
                 self.presentWhenIdle(retryAfter: 1) { [weak self] in
@@ -2082,6 +2179,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             || !activeOverlays.isEmpty
             || activeRecordSession != nil
             || activeScrollCapture != nil
+    }
+
+    /// What is being captured, if it can go on for long enough that something waiting for it looks
+    /// as if it had been ignored. An open overlay is left out: it is answered in a moment.
+    private var longCaptureActivity: (zh: String, en: String)? {
+        if activeRecordSession != nil { return ("录屏", "the recording") }
+        if activeScrollCapture != nil { return ("长截图", "the scrolling capture") }
+        if activeCountdown != nil { return ("延时截图", "the delayed capture") }
+        return nil
     }
 
     /// Runs `present` (which shows a modal alert) once nothing is being captured and no other
