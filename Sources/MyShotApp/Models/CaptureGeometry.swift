@@ -12,6 +12,25 @@ enum DisplayLayout {
             current[id] == bounds ? nil : id
         })
     }
+
+    /// Whether enough of `area` (in the display's own top-left coordinates) to select is still on
+    /// the display it was captured from.
+    static func shows(_ area: CGRect, onDisplay id: CGDirectDisplayID, current: [CGDirectDisplayID: CGRect]) -> Bool {
+        guard let bounds = current[id] else { return false }
+        let visible = area.intersection(CGRect(origin: .zero, size: bounds.size))
+        return !visible.isNull && visible.width >= 4 && visible.height >= 4
+    }
+
+    /// The captured display whose overlay gets the keys: the one with the selection, else the one
+    /// under the pointer, else any.
+    static func keyDisplay(
+        selected: CGDirectDisplayID?,
+        pointer: CGDirectDisplayID,
+        captured: [CGDirectDisplayID]
+    ) -> CGDirectDisplayID? {
+        if let selected, captured.contains(selected) { return selected }
+        return captured.contains(pointer) ? pointer : captured.first
+    }
 }
 
 /// Conversion between a display's logical (point) coordinates and the pixel coordinates of its

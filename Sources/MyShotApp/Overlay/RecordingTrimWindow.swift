@@ -35,7 +35,13 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
     private let playerView = AVPlayerView()
     private let onDone: (Outcome) -> Void
     private var isFinished = false
-    private var isExporting = false
+    /// The trimmed file is being written.
+    private(set) var isExporting = false
+    private var currentExport: AVAssetExportSession?
+
+    /// How long quitting waits for the trimmed file. With the few seconds it takes to give up, no
+    /// longer than for a recording, so a newly opened myShot still waits for this one to quit.
+    static let quitAllowance: TimeInterval = 55
 
     init(url: URL, onDone: @escaping (Outcome) -> Void) {
         self.url = url
@@ -157,6 +163,7 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
 
         let box = TrimCallbackBox(self)
         box.export = export
+        currentExport = export
         export.exportAsynchronously {
             let completed = box.export?.status == .completed
             let reason = box.export?.error?.localizedDescription
@@ -167,8 +174,15 @@ final class RecordingTrimWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Gives up writing the trimmed file. Ends as a failed trim: the unfinished file is removed
+    /// and the original stays as it is.
+    func cancelExport() {
+        currentExport?.cancelExport()
+    }
+
     private func finishExport(completed: Bool, reason: String?, temporaryURL: URL) {
         isExporting = false
+        currentExport = nil
         guard completed else {
             try? FileManager.default.removeItem(at: temporaryURL)
             finish(.failed(L10n.t(

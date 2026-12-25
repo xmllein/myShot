@@ -2811,6 +2811,29 @@ final class MyShotAppTests: XCTestCase {
         ), [2])
     }
 
+    func testLastAreaNeedsItsDisplay() {
+        let displays: [CGDirectDisplayID: CGRect] = [
+            1: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            2: CGRect(x: 1440, y: 0, width: 800, height: 600),
+        ]
+        let area = CGRect(x: 700, y: 500, width: 300, height: 200)
+        XCTAssertTrue(DisplayLayout.shows(area, onDisplay: 1, current: displays))
+        // Partly past the edge of a smaller display, but enough of it is left.
+        XCTAssertTrue(DisplayLayout.shows(area, onDisplay: 2, current: displays))
+        XCTAssertFalse(DisplayLayout.shows(CGRect(x: 900, y: 0, width: 100, height: 100), onDisplay: 2, current: displays))
+        // Unplugged.
+        XCTAssertFalse(DisplayLayout.shows(area, onDisplay: 3, current: displays))
+    }
+
+    func testOneCapturedDisplayAlwaysGetsTheKeys() {
+        XCTAssertEqual(DisplayLayout.keyDisplay(selected: 2, pointer: 1, captured: [1, 2]), 2)
+        XCTAssertEqual(DisplayLayout.keyDisplay(selected: nil, pointer: 1, captured: [1, 2]), 1)
+        // The selection's display is gone, and then the pointer's too.
+        XCTAssertEqual(DisplayLayout.keyDisplay(selected: 3, pointer: 1, captured: [1, 2]), 1)
+        XCTAssertEqual(DisplayLayout.keyDisplay(selected: 3, pointer: 4, captured: [1, 2]), 1)
+        XCTAssertNil(DisplayLayout.keyDisplay(selected: nil, pointer: 1, captured: []))
+    }
+
     func testCaptureGeometryRetinaScalingAndClamping() {
         // 1440×900 pt display captured at 2× (2880×1800 px).
         let retina = CaptureGeometry(imageWidth: 2880, imageHeight: 1800, logicalSize: CGSize(width: 1440, height: 900))
