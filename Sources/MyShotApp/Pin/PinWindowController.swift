@@ -77,7 +77,8 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     /// Save asks where to save.
     var onSaveImage: ((CGImage, CGFloat) -> Void)?
     /// Called after the composited image was copied, to confirm it on screen.
-    var onCopied: (() -> Void)?
+    /// Told whether the copy worked.
+    var onCopied: ((Bool) -> Void)?
     /// Right-click actions handled by the app; each menu item shows only when its handler is set.
     var onRecognizeText: ((CGImage) -> Void)?
     /// Opens the pin's image and annotations in the full editor (image, annotations, pixels per point).
@@ -1163,8 +1164,8 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
     @objc func copyImage() {
         let finalImg = renderCompositedImage()
-        ClipboardService.copyImage(finalImg, scaleFactor: 1.0 / baseScale)
-        onCopied?()
+        let copied = ClipboardService.copyImage(finalImg, scaleFactor: 1.0 / baseScale)
+        onCopied?(copied)
     }
 
     /// Saves like any other capture: configured folder, format and file name, no dialog.
@@ -1256,7 +1257,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
     ///   - hiddenTools: the tools left off the annotation bar (*Settings → Annotate → Toolbar*).
     ///   - barAppearance: dark, or the system's light or dark, for the annotation bar.
     ///   - onSave: saves the composited image the way captures are saved; nil asks where to save.
-    ///   - onCopied: confirms a copy on screen.
+    ///   - onCopied: confirms a copy on screen, or says that it failed.
     init(
         cgImage: CGImage,
         targetDisplayID: CGDirectDisplayID? = nil,
@@ -1267,7 +1268,7 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         hiddenTools: Set<AnnotationToolKind> = [],
         barAppearance: FloatingBarAppearance = .dark,
         onSave: ((CGImage, CGFloat) -> Void)? = nil,
-        onCopied: (() -> Void)? = nil,
+        onCopied: ((Bool) -> Void)? = nil,
         onRecognizeText: ((CGImage) -> Void)? = nil,
         onEditInEditor: ((CGImage, [AnnotationItem], CGFloat) -> Void)? = nil,
         onCloseAll: (() -> Void)? = nil,

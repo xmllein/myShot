@@ -960,7 +960,11 @@ struct PreferencesView: View {
             } header: {
                 Text(L10n.t("截图历史", "History", isEnglish: en))
             } footer: {
-                Text(L10n.t("只保存在本机。清空或删除单张截图在截图历史窗口里。", "Stored only on this Mac. Clear it or delete single captures in the History window.", isEnglish: en))
+                Text(L10n.t(
+                    "只保存在本机。超出数量后，最早的会在下次截图时删除。清空或删除单张截图在截图历史窗口里。",
+                    "Stored only on this Mac. Over the limit, the oldest are deleted at the next capture. Clear it or delete single captures in the History window.",
+                    isEnglish: en
+                ))
             }
         }
         .formStyle(.grouped)

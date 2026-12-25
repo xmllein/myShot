@@ -332,14 +332,15 @@ final class ScreenshotHistoryStore: ObservableObject {
         return loadCGImage(at: url)
     }
 
-    func loadRawOrFinalImage(for item: ScreenshotHistoryItem) -> CGImage? {
-        if let rawName = item.rawImageFileName {
-            let rawURL = directoryURL.appendingPathComponent(rawName)
-            if let cg = loadCGImage(at: rawURL) {
-                return cg
-            }
+    /// The entry to edit again: its original with the annotations as separate items. When the
+    /// original is not there (its file is gone, or could not be written), the finished image without
+    /// them, since they are part of it already and would be drawn twice.
+    func loadEditable(for item: ScreenshotHistoryItem) -> (image: CGImage, annotations: [AnnotationItem])? {
+        if let rawName = item.rawImageFileName,
+           let raw = loadCGImage(at: directoryURL.appendingPathComponent(rawName)) {
+            return (raw, item.annotations)
         }
-        return loadImage(for: item)
+        return loadImage(for: item).map { ($0, []) }
     }
 
     /// The thumbnail if it has already been decoded. Never reads the disk, so it is cheap in a view body.
