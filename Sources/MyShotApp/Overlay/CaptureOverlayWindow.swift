@@ -786,12 +786,26 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     private func triggerScrollCapture() {
         commitActiveTextField()
+        let minSize = Self.minScrollCaptureSize(scaleFactor: capture.scaleFactor)
         guard let sel = selectionForAreaAction(
-            tooSmall: L10n.t("选区太小，长截图至少需要 20×20", "Selection too small: scrolling capture needs at least 20 × 20"),
+            minSize: minSize,
+            tooSmall: L10n.t(
+                "选区太小，长截图至少需要 \(Int(minSize.width))×\(Int(minSize.height))",
+                "Selection too small: scrolling capture needs at least \(Int(minSize.width)) × \(Int(minSize.height))"
+            ),
             multiWindow: L10n.t("多窗口不能长截图，请框选一个区域", "Scrolling capture needs one area, not several windows")
         ) else { return }
         guard confirmsDiscard(.scrollCapture) else { return }
         onFinish(.startScrollCapture(sel, capture.displayID, capture.scaleFactor))
+    }
+
+    /// The smallest selection, in points, whose frames can be stitched on a display of this scale.
+    static func minScrollCaptureSize(scaleFactor: CGFloat) -> CGSize {
+        let scale = max(1, scaleFactor)
+        return CGSize(
+            width: max(20, (CGFloat(ScrollStitchEngine.minFrameWidthPx) / scale).rounded(.up)),
+            height: max(20, (CGFloat(ScrollStitchEngine.minFrameHeightPx) / scale).rounded(.up))
+        )
     }
 
     private func triggerRecord() {
@@ -812,12 +826,16 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     /// The selection, if an action that needs one area of some size (scrolling capture, recording,
     /// Auto-Redact) can use it; otherwise says why not instead of ignoring the key or button press.
-    private func selectionForAreaAction(tooSmall: String, multiWindow: String) -> CGRect? {
+    private func selectionForAreaAction(
+        minSize: CGSize = CGSize(width: 20, height: 20),
+        tooSmall: String,
+        multiWindow: String
+    ) -> CGRect? {
         guard let sel = selection else {
             if !selectedWindows.isEmpty { showOverlayToast(multiWindow, kind: .warning) }
             return nil
         }
-        guard sel.width >= 20, sel.height >= 20 else {
+        guard sel.width >= minSize.width, sel.height >= minSize.height else {
             showOverlayToast(tooSmall, kind: .warning)
             return nil
         }

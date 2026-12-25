@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Combine
 import CoreGraphics
 import SwiftUI
 
@@ -19,12 +20,15 @@ final class ScrollCaptureState: ObservableObject {
     @Published var needsAccessibilityHint: Bool = false
     /// The stitched image reached its maximum length; scrolling further adds nothing.
     @Published var reachedMaxLength: Bool = false
+    /// The page was scrolled further than can be joined; what comes next is not captured.
+    @Published var lostTrack: Bool = false
     @Published var previewImage: NSImage?
-    /// Said for a moment in place of the size: how to throw the stitched image away.
-    @Published private(set) var discardNote: String?
+    /// Said for a moment in place of the size: how to throw the stitched image away, or why
+    /// there is nothing to finish with.
+    @Published private(set) var note: String?
 
     private var discardConfirmation = DiscardConfirmation()
-    private var discardNoteCount = 0
+    private var noteCount = 0
 
     /// Whether anything was stitched yet; the first screenful alone can be captured again.
     var hasStitched: Bool { frameCount > 1 }
@@ -33,17 +37,26 @@ final class ScrollCaptureState: ObservableObject {
     /// go on and returns false.
     func confirmsDiscard(_ reason: DiscardReason) -> Bool {
         guard hasStitched, !discardConfirmation.confirms(reason) else {
-            discardNote = nil
+            note = nil
             return true
         }
-        discardNote = reason.scrollCaptureMessage
-        discardNoteCount += 1
-        let current = discardNoteCount
-        DispatchQueue.main.asyncAfter(deadline: .now() + DiscardConfirmation.interval) { [weak self] in
-            guard let self, self.discardNoteCount == current else { return }
-            self.discardNote = nil
-        }
+        show(note: reason.scrollCaptureMessage)
         return false
+    }
+
+    /// Copy, Save, … was chosen before the screen could be read even once.
+    func showNothingCapturedNote() {
+        show(note: L10n.t("还没有截到画面，请稍等", "Nothing captured yet — wait a moment"))
+    }
+
+    private func show(note message: String) {
+        note = message
+        noteCount += 1
+        let current = noteCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + DiscardConfirmation.interval) { [weak self] in
+            guard let self, self.noteCount == current else { return }
+            self.note = nil
+        }
     }
 }
 
@@ -92,12 +105,16 @@ struct ScrollControlBarView: View {
                         .foregroundStyle(.secondary)
                     Text(L10n.t("长截图", "Scrolling Capture"))
                         .font(.system(size: 12, weight: .semibold))
-                    if let note = state.discardNote {
+                    if let note = state.note {
                         Text(note)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.orange)
                     } else if state.reachedMaxLength {
                         Text(L10n.t("已达最大长度，按 Enter 完成", "Maximum length reached — press Enter to finish"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.orange)
+                    } else if state.lostTrack {
+                        Text(L10n.t("接不上了，请滚回刚才的位置再继续", "Lost the place — scroll back to go on"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.orange)
                     } else {
@@ -242,6 +259,9 @@ final class ScrollCaptureController {
     private var captureTask: Task<Void, Never>?
     private var autoScrollTimer: Timer?
     private var unchangedTicks: Int = 0
+    private var lostTicks: Int = 0
+    private let selectionInScreen: NSRect
+    private var stateObserver: AnyCancellable?
     private var keyMonitor: Any?
 
     init(
@@ -269,6 +289,8 @@ final class ScrollCaptureController {
             width: selectionTopLeft.width,
             height: selectionTopLeft.height
         )
+
+        self.selectionInScreen = appKitSel
 
         // 1. Click-through border indicator strictly OUTSIDE the capture region & invisible to ScreenCaptureKit
         let borderRect = appKitSel.insetBy(dx: -5, dy: -5)
@@ -345,23 +367,42 @@ final class ScrollCaptureController {
             onCopy: { [weak self] in self?.finish(.copy) }
         )
         let host = NSHostingView(rootView: barView)
-        let fit = host.fittingSize
-        let cx = max(sf.minX + 12, min(appKitSel.midX - fit.width * 0.5, sf.maxX - fit.width - 12))
-        let cy: CGFloat
-        if appKitSel.minY - fit.height - 10 >= sf.minY + 12 {
-            cy = appKitSel.minY - fit.height - 10
-        } else {
-            cy = sf.minY + 20
-        }
-        cPanel.setFrame(NSRect(x: cx, y: cy, width: fit.width, height: fit.height), display: true)
+        cPanel.setFrame(Self.controlBarFrame(size: host.fittingSize, selection: appKitSel, screen: sf), display: true)
         cPanel.contentView = host
 
         borderPanel.orderFrontRegardless()
         previewPanel.orderFrontRegardless()
         controlPanel.orderFrontRegardless()
 
+        // The bar's notes and the permission row need more room than the text it opens with.
+        stateObserver = state.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.fitControlPanel() }
+
         installKeyMonitor()
         startCaptureLoop()
+    }
+
+    /// Where a control bar of `size` goes: centered below the selection, or at the bottom of the
+    /// screen when there is no room below, and never past the screen's edges.
+    static func controlBarFrame(size: CGSize, selection: CGRect, screen: CGRect) -> CGRect {
+        let x = max(screen.minX + 12, min(selection.midX - size.width * 0.5, screen.maxX - size.width - 12))
+        let below = selection.minY - size.height - 10
+        let y = below >= screen.minY + 12 ? below : screen.minY + 20
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    /// Makes room for longer text. The width never shrinks back, so the buttons stay put.
+    private func fitControlPanel() {
+        guard let host = controlPanel.contentView else { return }
+        host.layoutSubtreeIfNeeded()
+        let fit = host.fittingSize
+        let size = CGSize(width: max(fit.width, controlPanel.frame.width), height: fit.height)
+        guard size.width > controlPanel.frame.width + 0.5 || abs(size.height - controlPanel.frame.height) > 0.5 else { return }
+        controlPanel.setFrame(
+            Self.controlBarFrame(size: size, selection: selectionInScreen, screen: screen.frame),
+            display: true
+        )
     }
 
     private func installKeyMonitor() {
@@ -410,7 +451,9 @@ final class ScrollCaptureController {
 
         guard !cropRect.isNull, let cropped = cap.image.cropping(to: cropRect) else { return }
 
-        if engine.appendFrame(cropped) {
+        let stitched = engine.appendFrame(cropped)
+        updateLostTrack()
+        if stitched {
             unchangedTicks = 0
             state.widthPx = engine.widthPx
             state.heightPx = engine.totalHeightPx
@@ -433,6 +476,15 @@ final class ScrollCaptureController {
                 stopAutoScroll()
             }
         }
+    }
+
+    /// Says so once the page stays out of reach; a single frame can be caught mid-animation.
+    private func updateLostTrack() {
+        lostTicks = engine.lostTrack ? lostTicks + 1 : 0
+        let lost = lostTicks >= 3
+        guard state.lostTrack != lost else { return }
+        state.lostTrack = lost
+        if lost { stopAutoScroll() }
     }
 
     private func toggleAutoScroll() {
@@ -484,11 +536,12 @@ final class ScrollCaptureController {
     private enum FinishKind { case copy, save, pin, ocr }
 
     private func finish(_ kind: FinishKind) {
-        teardown()
         guard let stitched = engine.compositeImage() else {
-            onFinish(.cancel)
+            // Closing here would look as if the image had been copied or saved.
+            state.showNothingCapturedNote()
             return
         }
+        teardown()
         switch kind {
         case .copy: onFinish(.copy(stitched, scaleFactor))
         case .save: onFinish(.save(stitched, scaleFactor))
@@ -517,6 +570,7 @@ final class ScrollCaptureController {
         stopAutoScroll()
         captureTask?.cancel()
         captureTask = nil
+        stateObserver = nil
         if let mon = keyMonitor {
             NSEvent.removeMonitor(mon)
             keyMonitor = nil
