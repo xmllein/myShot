@@ -1000,6 +1000,79 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(try alphaAt(area, x: 0, y: 0), 255)
     }
 
+    func testBeautifiedWindowShowsNothingFromBehindItsCorners() throws {
+        // Green everywhere: what is left in the window's corners came from behind it.
+        let source = try makeSolidImage(width: 120, height: 80, red: 0, green: 255, blue: 0)
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 60)
+        let window = try makeWindowImage(width: 100, height: 60, radius: 26, alpha: 1)
+        let mask = try XCTUnwrap(WindowShapeMask.make(windowImage: window, windowRect: rect, cropRect: rect, scale: 1))
+        var config = AppConfigModel.defaultConfig()
+        config.watermark_enabled = false
+        config.corner_radius_px = 0
+        config.beautify_padding_px = 16
+        config.beautify_preset = .transparent
+        config.beautify_frame_style = .none
+        let framed = try XCTUnwrap(ImageExportEngine.renderExport(
+            source: source, cropPx: CGRect(x: 10, y: 10, width: 100, height: 60), annotations: [], scale: 1,
+            config: config, beautifyOverride: true, isWindowCapture: true, windowMask: mask
+        ))
+        XCTAssertEqual(framed.width, 132)
+        // Inside a 12 px card corner, outside the window's 26 px one.
+        XCTAssertLessThan(try rgbaAt(framed, x: 16 + 5, y: 16 + 5)[1], 60)
+        XCTAssertGreaterThan(try rgbaAt(framed, x: 16 + 50, y: 16 + 30)[1], 200)
+
+        config.beautify_frame_style = .iPadPro
+        let device = try XCTUnwrap(ImageExportEngine.renderExport(
+            source: source, cropPx: CGRect(x: 10, y: 10, width: 100, height: 60), annotations: [], scale: 1,
+            config: config, beautifyOverride: true, isWindowCapture: true, windowMask: mask
+        ))
+        let screenX = (device.width - 100) / 2
+        let screenY = (device.height - 60) / 2
+        XCTAssertLessThan(try rgbaAt(device, x: screenX + 6, y: screenY + 6)[1], 60)
+        XCTAssertGreaterThan(try rgbaAt(device, x: device.width / 2, y: device.height / 2)[1], 200)
+    }
+
+    func testSeveralWindowsGetTheWatermarkToo() throws {
+        let source = try makeSolidImage(width: 400, height: 200, red: 0, green: 0, blue: 0)
+        let rects = [CGRect(x: 0, y: 0, width: 180, height: 200), CGRect(x: 200, y: 0, width: 200, height: 200)]
+        var config = AppConfigModel.defaultConfig()
+        config.add_shadow = true
+        config.shadow_size_px = 20
+        config.watermark_text = "WWWW"
+        config.watermark_position = .bottomRight
+        config.watermark_opacity = 1
+        config.watermark_font_size = 24
+        config.watermark_color = .white
+
+        func brightPixels(in image: CGImage) throws -> [(x: Int, y: Int)] {
+            let bytes = try rgbaBytes(of: image)
+            return (0..<image.width * image.height).filter { bytes[$0 * 4] > 200 }.map { (x: $0 % image.width, y: $0 / image.width) }
+        }
+        config.watermark_enabled = false
+        let plain = try XCTUnwrap(ImageExportEngine.renderMultiWindowExport(source: source, rectsPx: rects, scale: 1, config: config))
+        XCTAssertTrue(try brightPixels(in: plain).isEmpty)
+
+        config.watermark_enabled = true
+        let marked = try XCTUnwrap(ImageExportEngine.renderMultiWindowExport(source: source, rectsPx: rects, scale: 1, config: config))
+        XCTAssertEqual(marked.width, plain.width)
+        let text = try brightPixels(in: marked)
+        XCTAssertFalse(text.isEmpty)
+        // At the bottom right of the windows, clear of the shadow around them.
+        let pad = (marked.width - 400) / 2
+        XCTAssertGreaterThan(pad, 0)
+        XCTAssertTrue(text.allSatisfy { $0.x > pad + 200 && $0.x < pad + 400 && $0.y > pad + 100 && $0.y < pad + 200 })
+    }
+
+    func testBuiltInWatermarkPresetNamesFollowTheLanguage() {
+        for preset in WatermarkPreset.builtInPresets() {
+            let english = preset.displayName(isEnglish: true)
+            XCTAssertTrue(english.allSatisfy(\.isASCII), english)
+            var renamed = preset
+            renamed.name = "我的水印"
+            XCTAssertEqual(renamed.displayName(isEnglish: true), "我的水印")
+        }
+    }
+
     func testWatermarkRenderingAndConfigRoundTrip() throws {
         var config = AppConfigModel.defaultConfig()
         config.filename_template = "{app}_{datetime}"
@@ -3449,6 +3522,30 @@ final class MyShotAppTests: XCTestCase {
         let layer = AnnotationItem.spotlightLayer(in: [.spotlight(rect: a, dim: 0.3), .spotlight(rect: b, dim: 0.6)])
         XCTAssertEqual(layer?.rects.count, 2)
         XCTAssertEqual(layer?.dim, 0.6)
+    }
+
+    /// Red, green, blue, and alpha of the pixel at (`x`, `y`), counted from the top-left.
+    private func rgbaAt(_ image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+        let bytes = try rgbaBytes(of: image)
+        let start = (y * image.width + x) * 4
+        return Array(bytes[start..<(start + 4)])
+    }
+
+    private func makeSolidImage(width: Int, height: Int, red: UInt8, green: UInt8, blue: UInt8) throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ))
+        ctx.setFillColor(CGColor(
+            red: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1
+        ))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return try XCTUnwrap(ctx.makeImage())
     }
 
     /// `image` as RGBA bytes, top row first.

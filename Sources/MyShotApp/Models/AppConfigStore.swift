@@ -467,6 +467,20 @@ struct WatermarkPreset: Codable, Equatable, Identifiable {
     }
 }
 
+extension WatermarkPreset {
+    /// The name as shown: that of a built-in preset, stored in Chinese, follows the app's language
+    /// until the user renames it.
+    func displayName(isEnglish: Bool) -> String {
+        guard let builtIn = Self.builtInPresets().first(where: { $0.id == id }), builtIn.name == name else { return name }
+        switch name {
+        case "myShot 版权角标": return L10n.t("myShot 版权角标", "myShot Copyright Corner", isEnglish: isEnglish)
+        case "内部资料斜铺": return L10n.t("内部资料斜铺", "Internal Use, Tiled", isEnglish: isEnglish)
+        case "审阅草稿水印": return L10n.t("审阅草稿水印", "Draft for Review", isEnglish: isEnglish)
+        default: return name
+        }
+    }
+}
+
 // In an extension so the struct keeps its memberwise initializer. Only the text is required: a
 // preset with another field missing or unknown reads with a usual value there.
 extension WatermarkPreset {

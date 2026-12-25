@@ -472,6 +472,15 @@ enum ImageExportEngine {
             result = watermarked
         }
 
+        // A window capture takes the window's own outline, so nothing from behind its rounded
+        // corners is left in them. Without the outline (macOS 13, or the window could not be
+        // read) it gets the chosen radius, or the usual macOS window corner.
+        var shapedByWindow = false
+        if isWindowCapture, let windowMask, let shaped = WindowShapeMask.apply(windowMask, to: result) {
+            result = shaped
+            shapedByWindow = true
+        }
+
         // 2. Beautify / Device Frame mode OR standard rounded-corners + drop-shadow
         let useBeautify = beautifyOverride ?? config.beautify_enabled
         if useBeautify {
@@ -481,20 +490,13 @@ enum ImageExportEngine {
                 preset: config.beautify_preset,
                 paddingLogical: CGFloat(config.beautify_padding_px),
                 frameStyle: config.beautify_frame_style,
-                cornerRadiusLogical: CGFloat(max(12, config.corner_radius_px))
+                cornerRadiusLogical: CGFloat(max(12, config.corner_radius_px)),
+                shapedByWindow: shapedByWindow
             ) {
                 return beautified
             }
         }
 
-        // A window capture takes the window's own outline, so nothing from behind its rounded
-        // corners is left in them. Without the outline (macOS 13, or the window could not be
-        // read) it gets the chosen radius, or the usual macOS window corner.
-        var shapedByWindow = false
-        if isWindowCapture, let windowMask, let shaped = WindowShapeMask.apply(windowMask, to: result) {
-            result = shaped
-            shapedByWindow = true
-        }
         let roundEnabled = !shapedByWindow && config.auto_round_corners && config.corner_radius_px > 0
         let windowCornerFallback = isWindowCapture && !shapedByWindow && !roundEnabled
         let shadowEnabled = isWindowCapture && config.add_shadow && config.shadow_size_px > 0
@@ -653,17 +655,30 @@ enum ImageExportEngine {
             ctx.restoreGState()
         }
 
-        return ctx.makeImage()
+        guard let composite = ctx.makeImage() else { return nil }
+        guard config.watermark_enabled else { return composite }
+
+        // One watermark over all windows, as over a single capture. It is placed by the windows'
+        // area, not the image's edge, which is only shadow.
+        let area = CGRect(x: shadowPad, y: shadowPad, width: outW - shadowPad * 2, height: outH - shadowPad * 2)
+        guard let windowsArea = composite.cropping(to: area),
+              let marked = applyWatermark(to: windowsArea, scale: s, config: config) else { return composite }
+        ctx.setBlendMode(.copy)
+        ctx.draw(marked, in: area)
+        return ctx.makeImage() ?? composite
     }
 
     /// Wrap an exported screenshot with a gradient/transparent backdrop and realistic Apple hardware mockup.
+    /// - Parameter shapedByWindow: `image` is a window cut along its own outline, transparent in the
+    ///   corners. Without a frame it is shown in that outline; in one, its corners are filled dark.
     static func applyBeautifyFrame(
         image: CGImage,
         scale: CGFloat,
         preset: BeautifyPreset,
         paddingLogical: CGFloat,
         frameStyle: DeviceFrameStyle,
-        cornerRadiusLogical: CGFloat
+        cornerRadiusLogical: CGFloat,
+        shapedByWindow: Bool = false
     ) -> CGImage? {
         let imgW = CGFloat(image.width)
         let imgH = CGFloat(image.height)
@@ -757,9 +772,28 @@ enum ImageExportEngine {
             width: imgW,
             height: imgH
         )
+        /// The screenshot on the frame's screen.
+        func drawScreen() {
+            if shapedByWindow {
+                ctx.setFillColor(NSColor(srgbRed: 0.055, green: 0.058, blue: 0.068, alpha: 1.0).cgColor)
+                ctx.fill(screenRect)
+            }
+            ctx.draw(image, in: screenRect)
+        }
         let outerRadius = min(cornerRadiusLogical * unit, min(lidW, lidH) * 0.25)
 
         switch frameStyle {
+        case .none where shapedByWindow:
+            // The window casts the card's shadow itself, following its own corners.
+            ctx.saveGState()
+            ctx.setShadow(
+                offset: CGSize(width: 0, height: -12.0 * unit),
+                blur: 32.0 * unit,
+                color: NSColor(white: 0, alpha: 0.44).cgColor
+            )
+            ctx.draw(image, in: lidRect)
+            ctx.restoreGState()
+
         case .none:
             let cardPath = clampedRoundedPath(lidRect, radius: outerRadius)
             drawAmbientShadow(ctx: ctx, path: cardPath, scale: unit, alpha: 0.44)
@@ -799,7 +833,7 @@ enum ImageExportEngine {
                 ctx.fillEllipse(in: CGRect(x: dotX, y: dotY, width: dotSize, height: dotSize))
             }
 
-            ctx.draw(image, in: screenRect)
+            drawScreen()
             ctx.restoreGState()
 
             ctx.setStrokeColor(NSColor(white: 1.0, alpha: 0.22).cgColor)
@@ -848,7 +882,7 @@ enum ImageExportEngine {
             ctx.saveGState()
             ctx.addPath(innerPath)
             ctx.clip()
-            ctx.draw(image, in: screenRect)
+            drawScreen()
             ctx.restoreGState()
 
             if hasNotch {
@@ -981,7 +1015,7 @@ enum ImageExportEngine {
             ctx.setFillColor(NSColor(white: 0.55, alpha: 1).cgColor)
             ctx.fillEllipse(in: CGRect(x: lidRect.midX - camR, y: screenRect.maxY + screenBezelTop * 0.5 - camR, width: camR * 2, height: camR * 2))
             // Screen content
-            ctx.draw(image, in: screenRect)
+            drawScreen()
             ctx.restoreGState()
 
             ctx.setStrokeColor(NSColor(white: 0.0, alpha: 0.12).cgColor)
@@ -1026,7 +1060,7 @@ enum ImageExportEngine {
             ctx.clip()
             ctx.setFillColor(NSColor(srgbRed: 0.05, green: 0.055, blue: 0.065, alpha: 1).cgColor)
             ctx.fill(lidRect)
-            ctx.draw(image, in: screenRect)
+            drawScreen()
             ctx.restoreGState()
 
             ctx.setStrokeColor(NSColor(white: 0.78, alpha: 0.92).cgColor)
@@ -1059,7 +1093,7 @@ enum ImageExportEngine {
             ctx.saveGState()
             ctx.addPath(innerPath)
             ctx.clip()
-            ctx.draw(image, in: screenRect)
+            drawScreen()
 
             // Dynamic Island pill
             let islandW = min(screenRect.width * 0.30, max(54.0 * unit, screenRect.width * 0.26))
@@ -1107,7 +1141,7 @@ enum ImageExportEngine {
             ctx.saveGState()
             ctx.addPath(innerPath)
             ctx.clip()
-            ctx.draw(image, in: screenRect)
+            drawScreen()
             ctx.restoreGState()
 
             // Front camera dot
