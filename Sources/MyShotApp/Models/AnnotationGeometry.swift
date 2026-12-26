@@ -279,6 +279,9 @@ extension AnnotationItem {
         )
     }
 
+    /// The annotation after one of its handles was dragged. Text and stamps have one size, which
+    /// every handle changes: those at the sides by the width, the others by the height. The edges
+    /// that were not dragged stay where they are.
     /// - Parameter scale: the size annotations are drawn at, below 1 while editing an image shown
     ///   smaller. The limits for text and stamp sizes are for the image itself.
     func resized(from oldRect: CGRect, to newRect: CGRect, scale: CGFloat = 1) -> AnnotationItem {
@@ -287,6 +290,24 @@ extension AnnotationItem {
             let lower = min(range.lowerBound * Float(scale), current)
             let upper = max(range.upperBound * Float(scale), current)
             return max(lower, min(upper, size))
+        }
+        /// How much larger the size becomes. `smallest` keeps a tiny box from exploding.
+        func factor(smallest: CGFloat) -> CGFloat {
+            let onlyWidthChanged = abs(newRect.height - oldRect.height) < 0.01
+                && abs(newRect.width - oldRect.width) >= 0.01
+            return onlyWidthChanged
+                ? newRect.width / max(smallest, oldRect.width)
+                : newRect.height / max(smallest, oldRect.height)
+        }
+        /// The item at its new size, moved so that the edges opposite the dragged ones stay put.
+        func anchored(_ item: AnnotationItem) -> AnnotationItem {
+            let box = item.boundingBox
+            let draggedLeft = abs(newRect.minX - oldRect.minX) >= 0.01
+            let draggedTop = abs(newRect.minY - oldRect.minY) >= 0.01
+            return item.translated(
+                dx: draggedLeft ? newRect.maxX - box.maxX : newRect.minX - box.minX,
+                dy: draggedTop ? newRect.maxY - box.maxY : newRect.minY - box.minY
+            )
         }
         let newFfiRect = FfiRect(
             min: FfiPoint(x: Float(newRect.minX), y: Float(newRect.minY)),
@@ -313,32 +334,28 @@ extension AnnotationItem {
                 )
             }
             return .freehand(points: scaled, style: style)
-        case let .text(_, content, style):
-            let scaleY = newRect.height / max(12.0, oldRect.height)
+        case let .text(position, content, style):
             var updated = style
             updated.font_size = limited(
-                Float(CGFloat(style.font_size) * scaleY),
+                Float(CGFloat(style.font_size) * factor(smallest: 12)),
                 to: AnnotationStyleMemory.fontSizeRange,
                 current: style.font_size
             )
-            let padX: CGFloat = updated.text_background ? 8.0 : 4.0
-            let padY: CGFloat = updated.text_background ? 4.0 : 2.0
-            return .text(
-                position: FfiPoint(x: Float(newRect.minX + padX), y: Float(newRect.minY + padY)),
-                content: content,
-                style: updated
-            )
+            return anchored(.text(position: position, content: content, style: updated))
         case let .spotlight(_, dim):
             return .spotlight(rect: newFfiRect, dim: dim)
         case let .magnifier(_, zoom, style):
             return .magnifier(rect: newFfiRect, zoom: zoom, style: style)
-        case let .stamp(_, symbol, size):
-            let factor = newRect.height / max(8.0, oldRect.height)
-            return .stamp(
-                position: FfiPoint(x: Float(newRect.midX), y: Float(newRect.midY)),
+        case let .stamp(position, symbol, size):
+            return anchored(.stamp(
+                position: position,
                 symbol: symbol,
-                size: limited(Float(CGFloat(size) * factor), to: AnnotationStyleMemory.stampSizeRange, current: size)
-            )
+                size: limited(
+                    Float(CGFloat(size) * factor(smallest: 8)),
+                    to: AnnotationStyleMemory.stampSizeRange,
+                    current: size
+                )
+            ))
         case .arrow, .counter, .line, .ruler:
             return self
         }
