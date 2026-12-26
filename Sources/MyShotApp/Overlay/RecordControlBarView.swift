@@ -18,7 +18,18 @@ final class RecordSessionState: ObservableObject {
     @Published var defaultMicName: String = ""
     @Published var micLevel: Float = 0
     @Published var cameraPipEnabled: Bool
-    @Published var showInputHighlights: Bool
+    @Published var showInputHighlights: Bool {
+        didSet { refreshKeystrokePermission() }
+    }
+    /// Keystrokes are to be shown, but macOS does not let myShot see those typed in other apps.
+    @Published private(set) var keystrokesBlocked: Bool = false {
+        didSet {
+            if oldValue != keystrokesBlocked {
+                onLayoutChange?()
+            }
+        }
+    }
+    private let canMonitorKeystrokes: () -> Bool
     @Published var showCursor: Bool
     @Published var isRecording: Bool = false
     @Published var isPaused: Bool = false
@@ -59,7 +70,11 @@ final class RecordSessionState: ObservableObject {
     /// The frame rate in use before switching to GIF, put back when switching to a video format.
     private var videoFPS: Int?
 
-    init(config: AppConfigModel) {
+    init(
+        config: AppConfigModel,
+        canMonitorKeystrokes: @escaping () -> Bool = RecordInputHighlightController.hasInputMonitoringPermission
+    ) {
+        self.canMonitorKeystrokes = canMonitorKeystrokes
         self.format = config.record_format
         self.fps = config.record_format.supportedFrameRate(config.record_fps)
         self.captureSystemAudio = config.record_system_audio
@@ -74,6 +89,12 @@ final class RecordSessionState: ObservableObject {
             videoFPS = RecordFormat.mp4.supportedFrameRate(config.record_fps)
         }
         refreshMicDevices()
+        // The permission may have been taken away since keystrokes were last turned on.
+        refreshKeystrokePermission()
+    }
+
+    func refreshKeystrokePermission() {
+        keystrokesBlocked = showInputHighlights && !canMonitorKeystrokes()
     }
 
     /// GIF starts at 15 fps, which keeps files small. MP4 and MOV offer the same rates, so going
@@ -143,6 +164,28 @@ struct RecordControlBarView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(Color.red.opacity(0.88), in: Capsule())
+            }
+
+            if !state.isRecording, state.keystrokesBlocked {
+                HStack(spacing: 8) {
+                    Image(systemName: "hand.raised.fill")
+                        .foregroundStyle(.orange)
+                    Text(L10n.t("要录下按键，需在“输入监控”中允许 myShot；点击波纹不受影响", "Showing keystrokes needs Input Monitoring permission; clicks are shown without it"))
+                        .font(.system(size: 11))
+                    Button(L10n.t("允许…", "Allow…")) {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.mini)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                // Back from System Settings.
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    state.refreshKeystrokePermission()
+                }
             }
 
             if !state.isRecording {
@@ -263,15 +306,9 @@ struct RecordControlBarView: View {
 
                     Button {
                         state.showInputHighlights.toggle()
-                        if AppDistribution.supportsGlobalKeystrokeMonitoring,
-                           state.showInputHighlights && !RecordInputHighlightController.hasInputMonitoringPermission() {
+                        // The row above the bar says what is missing; this makes macOS ask the first time.
+                        if state.keystrokesBlocked {
                             RecordInputHighlightController.requestInputMonitoringPermission()
-                            state.errorMessage = L10n.t(
-                                "显示按键需要在“系统设置 › 隐私与安全性 › 输入监控”中允许 myShot",
-                                "Showing keystrokes needs myShot allowed in System Settings › Privacy & Security › Input Monitoring"
-                            )
-                        } else if !state.showInputHighlights {
-                            state.errorMessage = nil
                         }
                     } label: {
                         Image(systemName: AppDistribution.supportsGlobalKeystrokeMonitoring ? "command.circle.fill" : "cursorarrow.click.2")
