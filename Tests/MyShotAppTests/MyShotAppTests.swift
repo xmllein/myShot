@@ -549,6 +549,29 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(OCRTextMerger.merge("\n\n"), "")
     }
 
+    func testOCRMergeLinesKeepsParagraphsSetApartByHand() {
+        XCTAssertEqual(OCRTextMerger.merge("第一段\n还是第一段\n\n第二段\n"), "第一段还是第一段\n\n第二段")
+        XCTAssertEqual(OCRTextMerger.merge("One\ntwo\n \n\nThree"), "One two\n\nThree")
+    }
+
+    func testRecognizedTextIsReadRowByRowAtAnyImageHeight() {
+        func box(_ x: CGFloat, _ midY: CGFloat, _ height: CGFloat) -> CGRect {
+            CGRect(x: x, y: midY - height / 2, width: 0.2, height: height)
+        }
+        // A long scrolling capture: lines 0.002 of its height apart, each starting further left.
+        let long = (0..<5).map { box(0.5 - CGFloat($0) * 0.1, 0.9 - CGFloat($0) * 0.002, 0.001) }
+        XCTAssertEqual(OCRReadingOrder.order(of: long), [0, 1, 2, 3, 4])
+        XCTAssertEqual(OCRReadingOrder.order(of: Array(long.reversed())), [4, 3, 2, 1, 0])
+
+        // A single line of a small area: its pieces are not quite level.
+        XCTAssertEqual(OCRReadingOrder.order(of: [box(0.6, 0.55, 0.5), box(0.1, 0.5, 0.5)]), [1, 0])
+        // Small text level with a heading is on its row.
+        XCTAssertEqual(OCRReadingOrder.order(of: [box(0.7, 0.52, 0.03), box(0.1, 0.5, 0.1)]), [1, 0])
+        // Two lines beside something tall stay in their order.
+        XCTAssertEqual(OCRReadingOrder.order(of: [box(0.4, 0.45, 0.04), box(0.5, 0.55, 0.04), box(0.1, 0.5, 0.2)]), [2, 1, 0])
+        XCTAssertEqual(OCRReadingOrder.order(of: []), [])
+    }
+
     func testOCRResultStateMergeRestoreAndEdits() {
         let state = OCRResultState()
         state.finish(with: "第一行\n第二行")

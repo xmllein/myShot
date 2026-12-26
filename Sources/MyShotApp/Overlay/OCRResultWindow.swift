@@ -27,6 +27,8 @@ final class OCRResultState: ObservableObject {
         didSet { if showsSource != oldValue { onShowsSourceChange?(showsSource) } }
     }
     var onLanguageChange: ((OCRLanguage) -> Void)?
+    /// Reads the image once more in the same language, after that failed.
+    var onRetry: (() -> Void)?
     var onShowsSourceChange: ((Bool) -> Void)?
 
     /// The text as it was when lines were merged, including edits made before merging.
@@ -170,6 +172,11 @@ struct OCRResultView: View {
                         .foregroundStyle(.green)
                         .transition(.opacity)
                 }
+                if state.failed, !state.isLoading {
+                    Button(L10n.t("重试", "Try Again")) { state.onRetry?() }
+                        .controlSize(.small)
+                        .help(L10n.t("重新识别这张图片", "Read the image again"))
+                }
                 Picker(L10n.t("语言", "Language"), selection: $state.language) {
                     ForEach(OCRLanguage.allCases) { language in
                         Text(language.displayName).tag(language)
@@ -298,7 +305,7 @@ struct OCRResultView: View {
                     .foregroundStyle(.secondary)
                 // The language menu is right above: a wrong language is a common reason.
                 Text(state.failed
-                     ? L10n.t("换一种识别语言会重新识别", "Choosing another text language reads the image again")
+                     ? L10n.t("点上方的“重试”，或换一种识别语言", "Click Try Again above, or choose another text language")
                      : L10n.t("试试换一种识别语言，或框选更清晰的文字", "Try another text language, or select clearer text"))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -405,6 +412,7 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         state.onLanguageChange = { [weak self] _ in self?.recognize() }
+        state.onRetry = { [weak self] in self?.recognize() }
         state.onShowsSourceChange = { [weak win] shows in
             // Room for the image beside the text, grown around the window's center.
             guard shows, let win, win.frame.width < 780 else { return }

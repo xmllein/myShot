@@ -74,22 +74,48 @@ enum OCRService {
             return nil
         }
         let observations = request.results ?? []
-        // Sort top-to-bottom, then left-to-right for natural reading order
-        let sorted = observations.sorted { a, b in
-            let dy = abs(a.boundingBox.midY - b.boundingBox.midY)
-            if dy > 0.015 {
-                return a.boundingBox.midY > b.boundingBox.midY
-            }
-            return a.boundingBox.minX < b.boundingBox.minX
-        }
-        let lines = sorted.compactMap { $0.topCandidates(1).first?.string }
+        let lines = OCRReadingOrder.order(of: observations.map(\.boundingBox))
+            .compactMap { observations[$0].topCandidates(1).first?.string }
         return lines.joined(separator: "\n")
+    }
+}
+
+/// The order pieces of recognized text are read in: rows from top to bottom, each from left to right.
+enum OCRReadingOrder {
+    /// Pieces share a row when they overlap by at least half the height of the smaller one. That
+    /// goes by the size of the text and not of the image: a fixed share of the height of a long
+    /// scrolling capture spans many lines.
+    /// - Parameter boxes: in Vision's coordinates, where y grows upward.
+    /// - Returns: the indices of `boxes`, first to last.
+    static func order(of boxes: [CGRect]) -> [Int] {
+        var rows: [[Int]] = []
+        for index in boxes.indices.sorted(by: { boxes[$0].midY > boxes[$1].midY }) {
+            // Next to every piece already there, so something tall does not pull two lines together.
+            if let row = rows.last, row.allSatisfy({ sharesRow(boxes[$0], boxes[index]) }) {
+                rows[rows.count - 1].append(index)
+            } else {
+                rows.append([index])
+            }
+        }
+        return rows.flatMap { row in row.sorted { boxes[$0].minX < boxes[$1].minX } }
+    }
+
+    private static func sharesRow(_ a: CGRect, _ b: CGRect) -> Bool {
+        min(a.maxY, b.maxY) - max(a.minY, b.minY) >= min(a.height, b.height) * 0.5
     }
 }
 
 /// Joins recognized lines into running text for "Merge Lines".
 enum OCRTextMerger {
+    /// Empty lines stay: recognized text has none, so they were typed to keep paragraphs apart.
     static func merge(_ text: String) -> String {
+        text.components(separatedBy: .newlines)
+            .split { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map { mergeParagraph($0.joined(separator: "\n")) }
+            .joined(separator: "\n\n")
+    }
+
+    private static func mergeParagraph(_ text: String) -> String {
         let lines = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
