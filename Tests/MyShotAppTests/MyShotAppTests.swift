@@ -2060,6 +2060,45 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(secrets("password: abc"), [])
     }
 
+    func testSecretsAreFoundAsConfigFilesAndSettingsWriteThem() {
+        func secrets(_ text: String) -> [String] {
+            SensitiveTextMatcher.findMatches(in: text).filter { $0.category == .credential }.map(\.matchedText)
+        }
+        XCTAssertEqual(secrets(#""password": "hunter22","#), ["hunter22"])
+        XCTAssertEqual(secrets(#"{\"client_secret\":\"q1w2e3r4\"}"#).count, 1)
+        XCTAssertEqual(secrets("'api_key' => 'q1w2e3r4'"), ["q1w2e3r4"])
+        XCTAssertEqual(secrets("API Key: q1w2e3r4t5"), ["q1w2e3r4t5"])
+        XCTAssertEqual(secrets("Access Token: q1w2e3r4t5"), ["q1w2e3r4t5"])
+        XCTAssertEqual(secrets("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG"), ["wJalrXUtnFEMI/K7MDENG"])
+        XCTAssertEqual(secrets("資料庫密碼：Abc123456"), ["Abc123456"])
+        XCTAssertEqual(secrets("DATABASE_URL=postgres://app:s3cr3t@db/main"), ["s3cr3t"])
+        // Not secrets: an address with a port, and a sentence about passwords.
+        XCTAssertEqual(secrets("http://localhost:8080/path"), [])
+        XCTAssertEqual(secrets("Change your password in Settings"), [])
+    }
+
+    func testValueBesideItsLabelIsFoundInAnotherPiece() {
+        func piece(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat = 0.2) -> (text: String, box: CGRect) {
+            (text, CGRect(x: x, y: y, width: width, height: 0.03))
+        }
+        let form = [
+            piece("User name", x: 0.1, y: 0.8), piece("alice2024", x: 0.5, y: 0.8),
+            piece("API Key", x: 0.1, y: 0.7), piece("q1w2e3r4t5 Copy", x: 0.5, y: 0.701),
+            piece("Password:", x: 0.1, y: 0.6), piece("correcthorse", x: 0.5, y: 0.6),
+        ]
+        let found = SensitiveTextMatcher.valuesBesideLabels(in: form)
+        XCTAssertEqual(found.mapValues(\.matchedText), [3: "q1w2e3r4t5", 5: "correcthorse"])
+
+        // Plain words beside a heading, a value on another row, and one to the left stay as they are.
+        XCTAssertTrue(SensitiveTextMatcher.valuesBesideLabels(in: [
+            piece("Password", x: 0.1, y: 0.8), piece("Required", x: 0.5, y: 0.8),
+            piece("abc12345", x: 0.5, y: 0.7),
+        ]).isEmpty)
+        XCTAssertTrue(SensitiveTextMatcher.valuesBesideLabels(in: [
+            piece("abc12345", x: 0.1, y: 0.8), piece("API Key", x: 0.5, y: 0.8),
+        ]).isEmpty)
+    }
+
     func testBarcodeServiceDetectsGeneratedQRCode() async throws {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else {
             return XCTFail("CIQRCodeGenerator unavailable")

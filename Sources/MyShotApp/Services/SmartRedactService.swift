@@ -47,6 +47,16 @@ enum SensitiveTextMatcher {
         var validator: ((String) -> Bool)? = nil
     }
 
+    /// What a secret is called on screen: "API Key", "api_key", "secret-access-key", "密码". Matches
+    /// at the end of longer names, too ("OPENAI_API_KEY", "数据库密码").
+    private static let secretLabel = #"(?:api[ _\-]?key|access[ _\-]?(?:token|key)|secret[ _\-]?(?:access[ _\-]?)?key|(?:client|app)[ _\-]?secret|(?:auth|refresh)[ _\-]?token|private[ _\-]?key|password|passwd|passphrase|密码|密碼|口令|密钥|密鑰|金鑰|访问令牌|存取權杖)"#
+
+    /// A piece of text that holds a label and nothing after it but perhaps a colon (group 1).
+    private static let labelOnly = try? NSRegularExpression(
+        pattern: "^.{0,40}?" + secretLabel + #"["'”’]?\s*([:=：]?)\s*$"#,
+        options: [.caseInsensitive]
+    )
+
     private static let rules: [Rule] = {
         let defs: [(SensitiveCategory, String, Int, NSRegularExpression.Options)] = [
             // Email addresses
@@ -67,8 +77,11 @@ enum SensitiveTextMatcher {
 
             // Generic secret key-value assignments (redacts only the secret value). The value may
             // hold symbols ("P@ssw0rd!"); Chinese labels and the full-width colon are what text
-            // recognition reads from Chinese screens.
-            (.credential, #"(?:api[_\-]?key|access[_\-]?token|secret[_\-]?key|client[_\-]?secret|auth[_\-]?token|password|passwd|private[_\-]?key|密码|口令|密钥)\s*[:=：]\s*["']?([^\s"'，,；;]{6,})"#, 1, [.caseInsensitive]),
+            // recognition reads from Chinese screens. The label may be quoted, as in JSON.
+            (.credential, secretLabel + #"\\?["'”’]?\s*(?:=>|[:=：])\s*\\?["'“‘]?([^\s"'“”‘’，,；;]{6,})"#, 1, [.caseInsensitive]),
+
+            // The password in an address such as postgres://user:password@host
+            (.credential, #"[A-Za-z][A-Za-z0-9+.\-]*://[^\s/:@]*:([^\s/@]+)@"#, 1, []),
 
             // Mainland China 18-digit Resident ID
             (.idCard, #"(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"#, 0, []),
@@ -111,6 +124,38 @@ enum SensitiveTextMatcher {
             }
         }
         return sum % 10 == 0
+    }
+
+    /// Text recognition returns a label and the value beside it as separate pieces when they are far
+    /// apart, as in a form or a settings page. Finds the values that only their label gives away.
+    /// - Parameter pieces: each piece of text and its box; only the boxes' positions relative to
+    ///   each other matter.
+    /// - Returns: for the index of a piece, the part of it that is the secret.
+    static func valuesBesideLabels(in pieces: [(text: String, box: CGRect)]) -> [Int: SensitiveTextMatch] {
+        var found: [Int: SensitiveTextMatch] = [:]
+        for (index, label) in pieces.enumerated() {
+            let whole = NSRange(label.text.startIndex..<label.text.endIndex, in: label.text)
+            guard let match = labelOnly?.firstMatch(in: label.text, options: [], range: whole) else { continue }
+            let hasColon = match.range(at: 1).length > 0
+            let beside = pieces.indices.filter { other in
+                let box = pieces[other].box
+                let overlap = min(box.maxY, label.box.maxY) - max(box.minY, label.box.minY)
+                return other != index
+                    && box.midX > label.box.maxX
+                    && overlap >= min(box.height, label.box.height) * 0.5
+            }
+            guard let nearest = beside.min(by: { pieces[$0].box.minX < pieces[$1].box.minX }) else { continue }
+            let text = pieces[nearest].text
+            guard let value = text.split(whereSeparator: \.isWhitespace).first, value.count >= 6 else { continue }
+            // Without a colon the label may be a heading or a button, with plain words beside it.
+            guard hasColon || (value.contains(where: \.isNumber) && value.contains(where: \.isLetter)) else { continue }
+            found[nearest] = SensitiveTextMatch(
+                category: .credential,
+                range: value.startIndex..<value.endIndex,
+                matchedText: String(value)
+            )
+        }
+        return found
     }
 
     /// Find all non-overlapping sensitive spans in a line of text.
@@ -230,19 +275,30 @@ enum SmartRedactService {
             return nil
         }
 
+        let lines = (request.results ?? []).compactMap { obs in
+            obs.topCandidates(1).first.map { (box: obs.boundingBox, candidate: $0) }
+        }
+        let labelled = SensitiveTextMatcher.valuesBesideLabels(in: lines.map { ($0.candidate.string, $0.box) })
+
         var results: [SmartRedactMatch] = []
-        for obs in request.results ?? [] {
-            guard let candidate = obs.topCandidates(1).first else { continue }
-            let line = candidate.string
-            let matches = SensitiveTextMatcher.findMatches(in: line)
-            guard !matches.isEmpty else { continue }
+        for (index, line) in lines.enumerated() {
+            let candidate = line.candidate
+            var matches = SensitiveTextMatcher.findMatches(in: candidate.string)
+            if let value = labelled[index] {
+                // Replaces a match on part of it. One that reaches further, such as a card number
+                // with spaces, stays as well.
+                matches.removeAll {
+                    value.range.lowerBound <= $0.range.lowerBound && $0.range.upperBound <= value.range.upperBound
+                }
+                matches.append(value)
+            }
 
             for m in matches {
                 let boxNorm: CGRect
                 if let subBox = try? candidate.boundingBox(for: m.range)?.boundingBox {
                     boxNorm = subBox
                 } else {
-                    boxNorm = obs.boundingBox
+                    boxNorm = line.box
                 }
 
                 // Vision boundingBox is normalized bottom-left; map into top-left canvas selection rect.
