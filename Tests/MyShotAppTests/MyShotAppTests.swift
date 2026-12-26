@@ -2373,6 +2373,30 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(MicrophoneChange.lost.localizedMessage.isEmpty)
         XCTAssertTrue(MicrophoneChange.restored(to: "USB Mic").localizedMessage.contains("USB Mic"))
         XCTAssertTrue(MicrophoneChange.chosenMissing(using: "Built-in").localizedMessage.contains("Built-in"))
+        XCTAssertTrue(MicrophoneChange.chosenUnusable(using: "Built-in").localizedMessage.contains("Built-in"))
+    }
+
+    func testFrameWaitsForABusyEncoder() {
+        var waiting = WaitingFrame<Int>()
+        var written: [Int] = []
+        func offer(_ frame: Int?, isReady: Bool, succeeds: Bool = true) -> Int? {
+            waiting.offer(frame, isReady: isReady) { next in
+                if succeeds { written.append(next) }
+                return succeeds
+            }
+        }
+        XCTAssertEqual(offer(1, isReady: true), 1)
+        XCTAssertNil(waiting.frame)
+        // Busy: the newest frame is kept, and written once the encoder is ready, with no new one.
+        XCTAssertNil(offer(2, isReady: false))
+        XCTAssertNil(offer(3, isReady: false))
+        XCTAssertEqual(waiting.frame, 3)
+        XCTAssertEqual(offer(nil, isReady: true), 3)
+        XCTAssertNil(offer(nil, isReady: true), "written once")
+        // One that could not be written is not lost either.
+        XCTAssertNil(offer(4, isReady: true, succeeds: false))
+        XCTAssertEqual(offer(nil, isReady: true), 4)
+        XCTAssertEqual(written, [1, 3, 4])
     }
 
     func testMicrophoneOnOneSideIsPutOnBoth() {

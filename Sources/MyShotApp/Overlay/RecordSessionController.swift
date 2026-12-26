@@ -73,6 +73,8 @@ final class RecordSessionController {
     private var cancelRequested = false
     /// Set when ScreenCaptureKit ends the stream by itself; the recording is then saved as it stands.
     private var interruption: RecordStreamInterruption?
+    /// The chosen microphone turned out unusable while the recorder was starting.
+    private var chosenMicrophoneNote: MicrophoneChange?
     /// Wall-clock bookkeeping for the elapsed time, so pauses and timer drift do not skew it.
     private var recordingStartedAt: Date?
     private var pausedSince: Date?
@@ -348,8 +350,15 @@ final class RecordSessionController {
             }
         }
         recorder.onMicrophoneChange = { [weak self] change in
-            self?.showMicrophoneChange(change)
+            guard let self else { return }
+            if case .chosenUnusable = change, !self.state.isRecording {
+                // Known while the recorder is still starting: shown once it records.
+                self.chosenMicrophoneNote = change
+                return
+            }
+            self.showMicrophoneChange(change)
         }
+        chosenMicrophoneNote = nil
         // A failed earlier start may have left one behind; only this attempt's stream counts.
         interruption = nil
         recorder.onStreamInterrupted = { [weak self] reason in
@@ -447,7 +456,10 @@ final class RecordSessionController {
                 if opts.captureMicrophone, opts.format != .gif, opts.preferredMicDeviceUID == nil,
                    self.state.selectedMicDeviceUID != nil, self.state.errorMessage == nil {
                     self.showMicrophoneChange(.chosenMissing(using: self.state.activeMicDisplayName))
+                } else if let note = self.chosenMicrophoneNote {
+                    self.showMicrophoneChange(note)
                 }
+                self.chosenMicrophoneNote = nil
 
                 // Scheduled from the main actor, so the timer fires on the main run loop and can
                 // update state directly. Timer's block is @Sendable, so the controller is reached
@@ -471,7 +483,7 @@ final class RecordSessionController {
         guard state.isRecording, !stopRequested, !cancelRequested else { return }
         let message = change.localizedMessage
         switch change {
-        case .switched, .restored, .chosenMissing:
+        case .switched, .restored, .chosenMissing, .chosenUnusable:
             // Brings the level meter back after `lost`.
             state.captureMicrophone = true
             // The microphone named in the bar.
