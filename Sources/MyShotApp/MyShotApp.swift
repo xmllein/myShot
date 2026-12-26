@@ -829,20 +829,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// The history image, or nil after telling the user its file is gone (deleted or damaged
     /// outside myShot), so a history action never silently does nothing.
-    private func loadHistoryImage(_ item: ScreenshotHistoryItem, preferRaw: Bool = false) -> CGImage? {
-        let image = preferRaw ? historyStore.loadRawOrFinalImage(for: item) : historyStore.loadImage(for: item)
-        if image == nil {
-            showFeedback(L10n.t(
-                "找不到这张截图的图片文件，可能已被删除",
-                "This capture’s image file is missing; it may have been deleted"
-            ), isError: true)
-        }
+    private func loadHistoryImage(_ item: ScreenshotHistoryItem) -> CGImage? {
+        let image = historyStore.loadImage(for: item)
+        if image == nil { showHistoryImageMissing() }
         return image
+    }
+
+    private func showHistoryImageMissing() {
+        showFeedback(L10n.t(
+            "找不到这张截图的图片文件，可能已被删除",
+            "This capture’s image file is missing; it may have been deleted"
+        ), isError: true)
+    }
+
+    /// Said instead of a confirmation, so a paste of what was copied before is no surprise.
+    private func showCopyFailed() {
+        showFeedback(L10n.t("没能复制到剪贴板", "Couldn’t copy to the clipboard"), isError: true)
     }
 
     private func copyHistoryItem(_ item: ScreenshotHistoryItem) {
         guard let cg = loadHistoryImage(item) else { return }
-        ClipboardService.copyImage(cg, scaleFactor: CGFloat(item.scaleFactor))
+        guard ClipboardService.copyImage(cg, scaleFactor: CGFloat(item.scaleFactor)) else {
+            showCopyFailed()
+            return
+        }
         showFeedback(L10n.t(
             "已从历史记录复制截图（\(item.dimensionText)）",
             "Copied screenshot from history (\(item.dimensionText))"
@@ -898,16 +908,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Names the save folder, which is usually why saving fails (removed drive, no write access).
-    /// - Parameter folderURL: the folder that could not be written; the save folder when nil.
-    private func saveFailedMessage(copiedInstead: Bool = false, folderURL: URL? = nil) -> String {
+    /// - Parameters:
+    ///   - copiedInstead: whether copying it instead worked; nil when that was not tried.
+    ///   - folderURL: the folder that could not be written; the save folder when nil.
+    private func saveFailedMessage(copiedInstead: Bool? = nil, folderURL: URL? = nil) -> String {
         let folder = (folderURL ?? URL(fileURLWithPath: configStore.config.save_dir)).lastPathComponent
-        if copiedInstead {
+        switch copiedInstead {
+        case true?:
             return L10n.t(
                 "无法保存到「\(folder)」，已改为复制到剪贴板",
                 "Couldn’t save to “\(folder)”, so it was copied to the clipboard instead"
             )
+        case false?:
+            return L10n.t(
+                "无法保存到「\(folder)」，也没能复制到剪贴板",
+                "Couldn’t save to “\(folder)” or copy to the clipboard"
+            )
+        case nil:
+            return L10n.t("无法保存到「\(folder)」", "Couldn’t save to “\(folder)”")
         }
-        return L10n.t("无法保存到「\(folder)」", "Couldn’t save to “\(folder)”")
     }
 
     /// What follows a capture being saved (to the save folder, or with Save As): copy it if asked,
@@ -923,7 +942,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         pinAnchor: (displayID: CGDirectDisplayID, rect: CGRect)?
     ) {
         guard let url else {
-            ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
+            let copied = ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
             recordToHistoryIfEnabled(
                 image: payload.image,
                 rawImage: payload.rawCroppedImage,
@@ -932,12 +951,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 actionKind: .copy,
                 sourceAppName: payload.sourceAppName
             )
-            showFeedback(saveFailedMessage(copiedInstead: true, folderURL: failedFolder), isError: true)
+            showFeedback(saveFailedMessage(copiedInstead: copied, folderURL: failedFolder), isError: true)
             return
         }
-        if configStore.config.copy_to_clipboard_after_save {
-            ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
-        }
+        let copyFailed = configStore.config.copy_to_clipboard_after_save
+            && !ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
         let historyEntry = recordToHistoryIfEnabled(
             image: payload.image,
             rawImage: payload.rawCroppedImage,
@@ -957,6 +975,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             sourceAppName: payload.sourceAppName,
             historyEntry: historyEntry
         )
+        if copyFailed { showCopyFailed() }
         if configStore.config.reveal_after_save {
             revealInFinder(url)
         }
@@ -984,8 +1003,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func reEditHistoryItem(_ item: ScreenshotHistoryItem) {
-        guard let rawImg = loadHistoryImage(item, preferRaw: true) else { return }
-        openEditor(rawImage: rawImg, annotations: item.annotations, scaleFactor: CGFloat(item.scaleFactor))
+        guard let editable = historyStore.loadEditable(for: item) else {
+            showHistoryImageMissing()
+            return
+        }
+        openEditor(rawImage: editable.image, annotations: editable.annotations, scaleFactor: CGFloat(item.scaleFactor))
+        if editable.annotations.count < item.annotations.count {
+            showFeedback(L10n.t(
+                "找不到未标注的原图，已有的标注不能再单独修改",
+                "The original without annotations is missing, so the ones already there can’t be changed"
+            ), isError: true)
+        }
     }
 
     /// After a capture is copied or saved: a thumbnail in the corner that can be dragged into
@@ -1561,7 +1589,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // Copy only copies, in a Capture with Frame session too: the frame is already in the
             // image. "Framed clipboard images go to" is for Frame Clipboard Image, which has no
             // Copy or Save of its own.
-            ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
+            let copied = ClipboardService.copyImage(payload.image, scaleFactor: payload.scaleFactor)
             let historyEntry = recordToHistoryIfEnabled(
                 image: payload.image,
                 rawImage: payload.rawCroppedImage,
@@ -1573,16 +1601,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             showCaptureThumbnail(
                 payload.image,
                 scaleFactor: payload.scaleFactor,
-                message: L10n.t(
-                    "已复制（\(payload.image.width)×\(payload.image.height)）",
-                    "Copied (\(payload.image.width)×\(payload.image.height))"
-                ),
+                message: copied
+                    ? L10n.t(
+                        "已复制（\(payload.image.width)×\(payload.image.height)）",
+                        "Copied (\(payload.image.width)×\(payload.image.height))"
+                    )
+                    : L10n.t("没有复制", "Not copied"),
                 savedURL: nil,
                 editable: payload.rawCroppedImage.map { (rawImage: $0, annotations: payload.annotationsLocal) },
                 pinAnchor: area,
                 sourceAppName: payload.sourceAppName,
                 historyEntry: historyEntry
             )
+            if !copied { showCopyFailed() }
         case let .pin(payload):
             let area = rememberArea(of: payload)
             spawnPin(
@@ -1755,34 +1786,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             case .cancel:
                 break
             case let .copy(img, sf):
-                ClipboardService.copyImage(img, scaleFactor: sf)
+                let copied = ClipboardService.copyImage(img, scaleFactor: sf)
                 let historyEntry = self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
                 self.showCaptureThumbnail(
                     img,
                     scaleFactor: sf,
-                    message: L10n.t(
-                        "已复制长截图（\(img.width)×\(img.height)）",
-                        "Copied scrolling capture (\(img.width)×\(img.height))"
-                    ),
+                    message: copied
+                        ? L10n.t(
+                            "已复制长截图（\(img.width)×\(img.height)）",
+                            "Copied scrolling capture (\(img.width)×\(img.height))"
+                        )
+                        : L10n.t("没有复制", "Not copied"),
                     savedURL: nil,
                     editable: (rawImage: img, annotations: []),
                     pinAnchor: nil,
                     sourceAppName: "ScrollCapture",
                     historyEntry: historyEntry
                 )
+                if !copied { self.showCopyFailed() }
             case let .save(img, sf):
                 self.saveImageToConfiguredFolder(img, appName: "ScrollCapture", scaleFactor: sf) { [weak self] url in
                     guard let self else { return }
                     guard let url else {
                         // Stitching cannot be repeated, so copy the result rather than lose it.
-                        ClipboardService.copyImage(img, scaleFactor: sf)
+                        let copied = ClipboardService.copyImage(img, scaleFactor: sf)
                         self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture")
-                        self.showFeedback(self.saveFailedMessage(copiedInstead: true), isError: true)
+                        self.showFeedback(self.saveFailedMessage(copiedInstead: copied), isError: true)
                         return
                     }
-                    if self.configStore.config.copy_to_clipboard_after_save {
-                        ClipboardService.copyImage(img, scaleFactor: sf)
-                    }
+                    let copyFailed = self.configStore.config.copy_to_clipboard_after_save
+                        && !ClipboardService.copyImage(img, scaleFactor: sf)
                     let historyEntry = self.recordToHistoryIfEnabled(image: img, scaleFactor: sf, actionKind: .scroll, sourceAppName: "ScrollCapture", savedFilePath: url.path)
                     self.showCaptureThumbnail(
                         img,
@@ -1797,6 +1830,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         sourceAppName: "ScrollCapture",
                         historyEntry: historyEntry
                     )
+                    if copyFailed { self.showCopyFailed() }
                     if self.configStore.config.reveal_after_save {
                         self.revealInFinder(url)
                     }
@@ -1876,7 +1910,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 isWindowCapture: true,
                 windowMask: windowMask
             ) {
-                ClipboardService.copyImage(exported, scaleFactor: capture.scaleFactor)
+                let copied = ClipboardService.copyImage(exported, scaleFactor: capture.scaleFactor)
                 self.playCaptureSoundIfEnabled()
                 let name = target.title.isEmpty ? target.appName : target.title
                 self.recordToHistoryIfEnabled(
@@ -1886,6 +1920,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     actionKind: .window,
                     sourceAppName: target.appName
                 )
+                guard copied else {
+                    self.showCopyFailed()
+                    return
+                }
                 // A URL-triggered capture finishes without any overlay, so it always confirms
                 // visibly that the clipboard was replaced, whatever the feedback setting.
                 self.showFeedback(L10n.t(
@@ -1908,8 +1946,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let mode = configStore.config.beautify_output_mode
         switch mode {
         case .clipboard:
-            ClipboardService.copyImage(img, scaleFactor: scaleFactor)
+            let copied = ClipboardService.copyImage(img, scaleFactor: scaleFactor)
             recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
+            guard copied else {
+                showCopyFailed()
+                return
+            }
             showFeedback(L10n.t(
                 "已复制带壳截图（\(img.width)×\(img.height)）",
                 "Copied framed capture (\(img.width)×\(img.height))"
@@ -1918,9 +1960,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             saveImageToConfiguredFolder(img, appName: sourceAppName, scaleFactor: scaleFactor) { [weak self] url in
                 guard let self else { return }
                 guard let url else {
-                    ClipboardService.copyImage(img, scaleFactor: scaleFactor)
+                    let copied = ClipboardService.copyImage(img, scaleFactor: scaleFactor)
                     recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
-                    showFeedback(saveFailedMessage(copiedInstead: true), isError: true)
+                    showFeedback(saveFailedMessage(copiedInstead: copied), isError: true)
                     return
                 }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
@@ -1930,19 +1972,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 ))
             }
         case .both:
-            ClipboardService.copyImage(img, scaleFactor: scaleFactor)
+            let copied = ClipboardService.copyImage(img, scaleFactor: scaleFactor)
             saveImageToConfiguredFolder(img, appName: sourceAppName, scaleFactor: scaleFactor) { [weak self] url in
                 guard let self else { return }
                 guard let url else {
                     recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName)
-                    showFeedback(saveFailedMessage(copiedInstead: true), isError: true)
+                    showFeedback(saveFailedMessage(copiedInstead: copied), isError: true)
                     return
                 }
                 recordToHistoryIfEnabled(image: img, rawImage: rawImage, annotations: annotations, scaleFactor: scaleFactor, actionKind: .beautify, sourceAppName: sourceAppName, savedFilePath: url.path)
-                confirmSaved(url, message: L10n.t(
-                    "带壳截图已保存并复制：\(url.lastPathComponent)",
-                    "Framed capture saved & copied: \(url.lastPathComponent)"
-                ))
+                confirmSaved(url, message: copied
+                    ? L10n.t(
+                        "带壳截图已保存并复制：\(url.lastPathComponent)",
+                        "Framed capture saved & copied: \(url.lastPathComponent)"
+                    )
+                    : L10n.t(
+                        "带壳截图已保存：\(url.lastPathComponent)",
+                        "Framed capture saved: \(url.lastPathComponent)"
+                    ))
+                if !copied { showCopyFailed() }
             }
         }
     }
@@ -2005,7 +2053,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     self.confirmSaved(url, message: L10n.t("已保存到 \(url.lastPathComponent)", "Saved to \(url.lastPathComponent)"))
                 }
             },
-            onCopied: { [weak self] in
+            onCopied: { [weak self] copied in
+                guard copied else {
+                    self?.showCopyFailed()
+                    return
+                }
                 self?.showFeedback(L10n.t("已复制贴图", "Copied pin"))
             },
             onRecognizeText: { [weak self] image in

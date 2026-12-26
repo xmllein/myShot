@@ -9,11 +9,9 @@ enum ClipboardService {
     /// stall the UI, and a serial queue keeps unique-filename checks free of races.
     private static let saveQueue = DispatchQueue(label: "io.myshot.export.save", qos: .userInitiated)
 
-    @discardableResult
-    static func copyImage(_ cgImage: CGImage, scaleFactor: CGFloat = 2.0) -> Bool {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-
+    /// Returns whether the image is on the clipboard now. One that cannot be encoded (out of
+    /// memory for a very long capture, say) leaves what was there before.
+    static func copyImage(_ cgImage: CGImage, scaleFactor: CGFloat = 2.0, to pb: NSPasteboard = .general) -> Bool {
         let rep = NSBitmapImageRep(cgImage: cgImage)
         let logicalSize = NSSize(
             width: CGFloat(cgImage.width) / max(1.0, scaleFactor),
@@ -21,14 +19,13 @@ enum ClipboardService {
         )
         rep.size = logicalSize
 
+        let pngData = rep.representation(using: .png, properties: [:])
+        let tiffData = rep.tiffRepresentation
+        guard pngData != nil || tiffData != nil else { return false }
+        pb.clearContents()
         var ok = false
-        if let pngData = rep.representation(using: .png, properties: [:]) {
-            ok = pb.setData(pngData, forType: .png)
-        }
-        if let tiffData = rep.tiffRepresentation {
-            pb.setData(tiffData, forType: .tiff)
-            ok = true
-        }
+        if let pngData, pb.setData(pngData, forType: .png) { ok = true }
+        if let tiffData, pb.setData(tiffData, forType: .tiff) { ok = true }
         return ok
     }
 

@@ -1632,7 +1632,43 @@ final class MyShotAppTests: XCTestCase {
         let files = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
         XCTAssertFalse(files.contains { $0.hasSuffix("_raw.png") })
         // Re-edit falls back to the flattened (already redacted) image.
-        XCTAssertNotNil(store.loadRawOrFinalImage(for: redacted))
+        let editable = try XCTUnwrap(store.loadEditable(for: redacted))
+        XCTAssertTrue(editable.annotations.isEmpty)
+    }
+
+    func testEditingAgainWithoutTheOriginalDoesNotDrawAnnotationsTwice() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-history-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let finished = try XCTUnwrap(makePatternImage(width: 160, height: 100, scrollOffset: 0))
+        let original = try XCTUnwrap(makePatternImage(width: 120, height: 80, scrollOffset: 0))
+        let stamp = AnnotationItem.stamp(position: FfiPoint(x: 40, y: 40), symbol: StampSymbols.all[0], size: 40)
+        let item = try XCTUnwrap(recordAndWait(
+            store, image: finished, rawImage: original, annotations: [stamp], actionKind: .copy
+        ))
+
+        let whole = try XCTUnwrap(store.loadEditable(for: item))
+        XCTAssertEqual(whole.image.width, 120)
+        XCTAssertEqual(whole.annotations.count, 1)
+
+        try FileManager.default.removeItem(at: tempDir.appendingPathComponent(try XCTUnwrap(item.rawImageFileName)))
+        let flattened = try XCTUnwrap(store.loadEditable(for: item))
+        XCTAssertEqual(flattened.image.width, 160)
+        XCTAssertTrue(flattened.annotations.isEmpty, "they are in the image already")
+    }
+
+    func testCopiedImageReplacesTheClipboardAsPNGAndTIFF() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("before", forType: .string))
+        let image = try XCTUnwrap(makePatternImage(width: 160, height: 100, scrollOffset: 0))
+        XCTAssertTrue(ClipboardService.copyImage(image, scaleFactor: 2, to: pasteboard))
+        XCTAssertNil(pasteboard.string(forType: .string))
+        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+            let copied = try XCTUnwrap(NSImage(data: try XCTUnwrap(pasteboard.data(forType: type))))
+            XCTAssertEqual(copied.size.width, 80, accuracy: 0.5, "a Retina capture keeps its size on screen")
+        }
     }
 
     func testHistoryMigrationRemovesLegacyUnredactedRawImage() throws {
