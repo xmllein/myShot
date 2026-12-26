@@ -682,6 +682,33 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertNil(state.note)
     }
 
+    func testScrollingCaptureLeavesTypingAndShortcutsToOtherWindows() {
+        func action(_ key: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], typing: Bool = false) -> ScrollCaptureController.KeyAction? {
+            ScrollCaptureController.keyAction(key, characters: characters, modifiers: modifiers, isTyping: typing)
+        }
+        XCTAssertEqual(action(53, "\u{1b}"), .cancel)
+        XCTAssertEqual(action(36, "\r"), .finish(.copy))
+        XCTAssertEqual(action(49, " "), .finish(.save))
+        XCTAssertEqual(action(31, "O", .shift), .finish(.ocr))
+        XCTAssertEqual(action(17, "t"), .finish(.pin))
+        XCTAssertNil(action(0, "a"))
+        // Correcting recognized text in its window, and ⌘O or ⌘T there.
+        for (key, characters) in [(UInt16(53), "\u{1b}"), (36, "\r"), (49, " "), (31, "o"), (17, "t")] {
+            XCTAssertNil(action(key, characters, typing: true), characters)
+            XCTAssertNil(action(key, characters, .command), characters)
+        }
+    }
+
+    func testScrollingCaptureSaysWhenTheScreenCannotBeRead() {
+        let state = ScrollCaptureState()
+        for _ in 0..<4 { state.noteRead(succeeded: false) }
+        XCTAssertFalse(state.cannotRead)
+        state.noteRead(succeeded: false)
+        XCTAssertTrue(state.cannotRead)
+        state.noteRead(succeeded: true)
+        XCTAssertFalse(state.cannotRead)
+    }
+
     func testRecognizedTextIsHandedOnOnceWhicheverReadingFindsIt() {
         var texts: [String] = []
         let first = OCRFirstText { texts.append($0) }
@@ -3283,6 +3310,21 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(gifWithVideoRate.fps, 30, "the highest a GIF offers")
         gifWithVideoRate.format = .mp4
         XCTAssertEqual(gifWithVideoRate.fps, 60)
+    }
+
+    func testRecordingBarSaysWhenKeystrokesCannotBeSeen() {
+        var config = AppConfigModel.defaultConfig()
+        config.record_input_highlights = true
+        var allowed = false
+        let state = RecordSessionState(config: config, canMonitorKeystrokes: { allowed })
+        XCTAssertTrue(state.keystrokesBlocked, "left on from last time")
+        state.showInputHighlights = false
+        XCTAssertFalse(state.keystrokesBlocked)
+        state.showInputHighlights = true
+        XCTAssertTrue(state.keystrokesBlocked)
+        allowed = true
+        state.refreshKeystrokePermission()
+        XCTAssertFalse(state.keystrokesBlocked)
     }
 
     func testUnpluggedMicrophoneIsRememberedAndNotUsed() {

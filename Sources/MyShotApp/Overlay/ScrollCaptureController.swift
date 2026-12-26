@@ -22,6 +22,8 @@ final class ScrollCaptureState: ObservableObject {
     @Published var reachedMaxLength: Bool = false
     /// The page was scrolled further than can be joined; what comes next is not captured.
     @Published var lostTrack: Bool = false
+    /// The screen could not be read several times in a row, so nothing is being captured.
+    @Published private(set) var cannotRead: Bool = false
     @Published var previewImage: NSImage?
     /// Said for a moment in place of the size: how to throw the stitched image away, or why
     /// there is nothing to finish with.
@@ -29,6 +31,14 @@ final class ScrollCaptureState: ObservableObject {
 
     private var discardConfirmation = DiscardConfirmation()
     private var noteCount = 0
+    private var failedReads = 0
+
+    /// Call for every attempt to read the screen. A single one can fail while displays change.
+    func noteRead(succeeded: Bool) {
+        failedReads = succeeded ? 0 : failedReads + 1
+        let failing = failedReads >= 5
+        if cannotRead != failing { cannotRead = failing }
+    }
 
     /// Whether anything was stitched yet; the first screenful alone can be captured again.
     var hasStitched: Bool { frameCount > 1 }
@@ -47,6 +57,13 @@ final class ScrollCaptureState: ObservableObject {
     /// Copy, Save, … was chosen before the screen could be read even once.
     func showNothingCapturedNote() {
         show(note: L10n.t("还没有截到画面，请稍等", "Nothing captured yet — wait a moment"))
+    }
+
+    /// Auto-Scroll ended by itself because the page no longer moves.
+    func showScrollingEndedNote() {
+        show(note: hasStitched
+             ? L10n.t("页面滚不动了，按 Enter 完成", "The page stopped moving — press Enter to finish")
+             : L10n.t("页面没有滚动，请选择能滚动的区域", "Nothing scrolled — select an area that scrolls"))
     }
 
     private func show(note message: String) {
@@ -107,6 +124,10 @@ struct ScrollControlBarView: View {
                         .font(.system(size: 12, weight: .semibold))
                     if let note = state.note {
                         Text(note)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.orange)
+                    } else if state.cannotRead {
+                        Text(L10n.t("读不到屏幕，请检查屏幕录制权限", "Can’t read the screen — check Screen Recording permission"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.orange)
                     } else if state.reachedMaxLength {
@@ -407,19 +428,46 @@ final class ScrollCaptureController {
 
     private func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
-            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
-            switch event.keyCode {
-            case 53:
-                // Holding the key is not a second press.
-                if !event.isARepeat { self.requestCancel(.escape) }
-                return nil
-            case 36, 76: self.finish(.copy); return nil
-            case 49: self.finish(.save); return nil
-            default:
-                if chars == "o" { self.finish(.ocr); return nil }
-                if chars == "t" { self.finish(.pin); return nil }
-                return event
+            guard let self, let action = Self.keyAction(
+                event.keyCode,
+                characters: event.charactersIgnoringModifiers,
+                modifiers: event.modifierFlags,
+                isTyping: event.window?.firstResponder is NSText
+            ) else { return event }
+            // Holding the key is not a second press.
+            guard !event.isARepeat else { return nil }
+            switch action {
+            case .cancel: self.requestCancel(.escape)
+            case .finish(let kind): self.finish(kind)
+            }
+            return nil
+        }
+    }
+
+    enum KeyAction: Equatable {
+        case cancel
+        case finish(FinishKind)
+    }
+
+    /// What a key pressed in myShot does to the capture; nil leaves it to the window it was pressed
+    /// in. Text can be typed in another myShot window meanwhile, and keys held with ⌘, ⌥ or ⌃ are
+    /// that window's shortcuts.
+    static func keyAction(
+        _ keyCode: UInt16,
+        characters: String?,
+        modifiers: NSEvent.ModifierFlags,
+        isTyping: Bool
+    ) -> KeyAction? {
+        guard !isTyping, modifiers.isDisjoint(with: [.command, .option, .control]) else { return nil }
+        switch keyCode {
+        case 53: return .cancel
+        case 36, 76: return .finish(.copy)
+        case 49: return .finish(.save)
+        default:
+            switch characters?.lowercased() ?? "" {
+            case "o": return .finish(.ocr)
+            case "t": return .finish(.pin)
+            default: return nil
             }
         }
     }
@@ -435,11 +483,13 @@ final class ScrollCaptureController {
 
     @MainActor
     private func captureSingleFrame() async {
-        guard let cap = await ScreenCaptureService.captureDisplay(
+        let capture = await ScreenCaptureService.captureDisplay(
             screen: screen,
             showCursor: false,
             excludingOwnApp: true
-        ) else { return }
+        )
+        state.noteRead(succeeded: capture != nil)
+        guard let cap = capture else { return }
         let sx = CGFloat(cap.image.width) / max(1.0, cap.logicalWidth)
         let sy = CGFloat(cap.image.height) / max(1.0, cap.logicalHeight)
         let cropRect = CGRect(
@@ -474,6 +524,8 @@ final class ScrollCaptureController {
             unchangedTicks += 1
             if unchangedTicks >= 8 {
                 stopAutoScroll()
+                // Losing the place has its own message, which says how to go on.
+                if !engine.lostTrack { state.showScrollingEndedNote() }
             }
         }
     }
@@ -533,7 +585,7 @@ final class ScrollCaptureController {
         state.isAutoScrolling = false
     }
 
-    private enum FinishKind { case copy, save, pin, ocr }
+    enum FinishKind { case copy, save, pin, ocr }
 
     private func finish(_ kind: FinishKind) {
         guard let stitched = engine.compositeImage() else {
