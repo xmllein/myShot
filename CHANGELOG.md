@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-26
+
+### Fixed
+- **Auto-Redact & annotation editing**: Auto-Redact now detects secrets in JSON, settings pages, and addresses, and reports when it cannot read an image; text and stamps support side handles, undo works while typing, `⇧`-dragging from a window behaves cleanly, and dragging or resizing annotations no longer jumps; annotations are never drawn twice without the original image.
+- **Recording & audio reliability**: a disconnected microphone automatically reconnects, mono/one-sided microphones play on both channels, and delayed audio catches up; frames a busy encoder could not accept are kept rather than dropped, failed writes on a still screen are reported, and keystroke overlays say when keystrokes cannot be shown.
+- **Scrolling capture, OCR & export accuracy**: scrolling captures leave keyboard input to other windows, warn when stitching loses its place, and prompt for a stitchable area; OCR preserves line order in long captures and retries after failures; framed window exports no longer leak content behind rounded corners, watermarks apply across multi-window captures, and failed clipboard copies are reported.
+- **Unsaved work protection & app feedback**: capture hotkeys, `O`, `S`, `W`, opening QR links, `Esc` in scrolling capture, closing *Recognize Text*, and quitting now confirm before discarding annotations, scrolling captures, or edited text; *Open Image*, update checks, and *Capture Last Area* explain when they cannot proceed, quitting finishes active trims first, history preserves scrolling captures read for text and clears in-progress writes cleanly, and Retina images pin at their native size.
+
 ## [1.1.1] - 2026-12-24
 
 ### Fixed
