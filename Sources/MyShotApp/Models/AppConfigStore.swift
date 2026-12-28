@@ -55,10 +55,10 @@ enum ImageFormatModel: String, Codable, CaseIterable, Identifiable {
 }
 
 struct HotkeyConfigModel: Codable, Equatable {
-    // Defaults for a new install. ⌃⇧ and a letter types nothing, unlike ⌥ and a letter (å, ß, ø…),
-    // so a global hotkey here takes no character from the user. Only the four main actions get
-    // one; the rest are off (empty) until the user sets them.
-    var capture_area: String = "Ctrl + Shift + A"
+    // Defaults for a new install. Capture, the one used most, is the quick ⌥A, at the cost of the
+    // å it types. The others use ⌃⇧ and a letter, which types nothing. Only the four main actions
+    // get one; the rest are off (empty) until the user sets them.
+    var capture_area: String = "Opt + A"
     var capture_last_area: String = ""
     var capture_window_under_cursor: String = ""
     var pin_from_clipboard: String = "Ctrl + Shift + S"

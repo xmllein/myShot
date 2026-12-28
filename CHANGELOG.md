@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Capture's default hotkey is `⌥A`** for new installs and after *Restore Default Hotkeys*; the other defaults stay on `⌃⇧`. While it is set, `⌥A` cannot type å. Updating keeps the hotkeys you have.
+
 ## [1.1.2] - 2026-12-26
 
 ### Fixed

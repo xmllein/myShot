@@ -2643,8 +2643,9 @@ struct PreferencesView: View {
         if store.failedHotkeys.contains(action) {
             return L10n.t("已被系统或其他应用占用，请换一个", "Taken by macOS or another app — pick another", isEnglish: en)
         }
-        // It works, but costs a character the user may need to type.
-        if HotkeyManager.takesTypedCharacter(hotkeys[action]) {
+        // It works, but costs a character the user may need to type. The default is not warned about.
+        let isDefault = HotkeyDisplay.symbols(hotkeys[action]) == HotkeyDisplay.symbols(HotkeyConfigModel()[action])
+        if !isDefault, HotkeyManager.takesTypedCharacter(hotkeys[action]) {
             return L10n.t(
                 "⌥ 加字母或数字会让 å、ß 这类字符在所有应用里都打不出来，建议改用 ⌃ 或 ⌘",
                 "⌥ with a letter or digit stops characters such as å and ß from being typed in any app; ⌃ or ⌘ is better",

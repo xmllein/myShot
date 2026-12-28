@@ -2873,9 +2873,10 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(HotkeyManager.takesTypedCharacter("Opt + F5"))
         XCTAssertFalse(HotkeyManager.takesTypedCharacter(""))
         XCTAssertFalse(HotkeyManager.takesTypedCharacter("Opt + "))
-        // None of the defaults costs a character.
+        // Of the defaults only Capture's ⌥A costs one (å), for being quick to press.
         let defaults = HotkeyConfigModel()
-        for action in HotkeyAction.allCases {
+        XCTAssertTrue(HotkeyManager.takesTypedCharacter(defaults[.captureArea]))
+        for action in HotkeyAction.allCases where action != .captureArea {
             XCTAssertFalse(HotkeyManager.takesTypedCharacter(defaults[action]), "\(action)")
         }
     }
@@ -2908,8 +2909,8 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(HotkeyManager.duplicateActions(in: hotkeys).isEmpty)
         XCTAssertEqual(hotkeys[.captureOCR], "Ctrl + Shift + O")
 
-        hotkeys[.captureOCR] = "ctrl+shift+a"
-        XCTAssertEqual(hotkeys.capture_ocr, "ctrl+shift+a")
+        hotkeys[.captureOCR] = "opt+a"
+        XCTAssertEqual(hotkeys.capture_ocr, "opt+a")
         XCTAssertEqual(HotkeyManager.duplicateActions(in: hotkeys), [.captureArea, .captureOCR])
 
         for action in HotkeyAction.allCases {
@@ -3115,15 +3116,15 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertNil(HotkeyDisplay.menuKeyEquivalent(decoded.capture_area))
     }
 
-    func testDefaultHotkeysTakeNoTypedCharacter() throws {
+    func testDefaultHotkeys() throws {
         let defaults = HotkeyConfigModel()
-        // ⌥ and a letter types a character (å, ß, ø…); no default may take one.
-        for action in HotkeyAction.allCases where !defaults[action].isEmpty {
+        // ⌥ and a letter types a character (å, ß, ø…); no default but Capture's may take one.
+        for action in HotkeyAction.allCases where action != .captureArea && !defaults[action].isEmpty {
             let parsed = try XCTUnwrap(HotkeyManager.parse(defaults[action]), "\(action)")
             XCTAssertEqual(parsed.1 & UInt32(optionKey), 0, "\(action) uses ⌥")
             XCTAssertNotEqual(parsed.1 & UInt32(controlKey), 0, "\(action) has no ⌃")
         }
-        XCTAssertEqual(HotkeyDisplay.symbols(defaults.capture_area), "⌃⇧A")
+        XCTAssertEqual(HotkeyDisplay.symbols(defaults.capture_area), "⌥A")
         XCTAssertEqual(defaults.capture_last_area, "")
         XCTAssertEqual(defaults.open_history, "")
         XCTAssertTrue(HotkeyManager.duplicateActions(in: defaults).isEmpty)
@@ -3135,6 +3136,9 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertEqual(earlier.open_history, "Opt + H")
         let noHotkeys = try JSONDecoder().decode(AppConfigModel.self, from: Data(#"{"save_dir": "/tmp"}"#.utf8))
         XCTAssertEqual(noHotkeys.hotkeys, HotkeyConfigModel.earlierDefaults)
+        // So does the ⌃⇧A of 1.0.7 to 1.1.2.
+        let saved = try JSONDecoder().decode(HotkeyConfigModel.self, from: Data(#"{"capture_area": "Ctrl + Shift + A"}"#.utf8))
+        XCTAssertEqual(HotkeyDisplay.symbols(saved.capture_area), "⌃⇧A")
     }
 
     func testPreferencesReopenOnTheLastPage() {
