@@ -248,6 +248,13 @@ enum ScreenCaptureService {
         return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
+    /// Whether a capture can include the pointer and leave out the desktop icons. Before macOS 14
+    /// the screen is read as it is (see `fallbackCapture`), without the pointer.
+    static var supportsCaptureOptions: Bool {
+        if #available(macOS 14.0, *) { return true }
+        return false
+    }
+
     private static func fallbackCapture(
         displayID: CGDirectDisplayID,
         screenFrame: NSRect,

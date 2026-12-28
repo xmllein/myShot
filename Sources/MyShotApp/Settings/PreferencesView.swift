@@ -706,6 +706,7 @@ struct PreferencesView: View {
                 )
                 .settingAnchor(.dim, highlighted: highlightedAnchors)
                 Toggle(L10n.t("截取鼠标光标", "Capture mouse cursor", isEnglish: en), isOn: $store.config.capture_cursor)
+                    .disabled(!ScreenCaptureService.supportsCaptureOptions)
                     .settingAnchor(.captureCursor, highlighted: highlightedAnchors)
                 Toggle(isOn: $store.config.hide_desktop_icons) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -715,7 +716,17 @@ struct PreferencesView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .disabled(!ScreenCaptureService.supportsCaptureOptions)
                 .settingAnchor(.desktopIcons, highlighted: highlightedAnchors)
+                if !ScreenCaptureService.supportsCaptureOptions {
+                    Text(L10n.t(
+                        "截取鼠标光标和隐藏桌面图标需要 macOS 14 或更新版本。",
+                        "Capturing the cursor and hiding desktop icons need macOS 14 or later.",
+                        isEnglish: en
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
                 Toggle(L10n.t("播放截图声音", "Play capture sound", isEnglish: en), isOn: $store.config.play_capture_sound)
                     .settingAnchor(.captureSound, highlighted: highlightedAnchors)
             } header: {

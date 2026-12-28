@@ -25,10 +25,11 @@ private final class RecordBorderView: NSView {
 enum RecordSessionOutcome {
     case saved(URL)
     case cancelled
-    /// Stopping finished but no file could be written (no frames yet, or the writer failed).
-    case failed
+    /// Stopping finished but no file could be written (no frames yet, or the writer failed), or only
+    /// one that does not play.
+    case failed(UnplayableRecording?)
     /// The system ended the stream; the part recorded until then is in `savedURL` if it could be kept.
-    case interrupted(RecordStreamInterruption, savedURL: URL?)
+    case interrupted(RecordStreamInterruption, savedURL: URL?, unplayable: UnplayableRecording?)
 }
 
 /// Weak reference the elapsed-time timer can hold in its @Sendable block. The timer is scheduled
@@ -546,13 +547,14 @@ final class RecordSessionController {
         timer = nil
         Task { @MainActor in
             let url = await recorder.stop()
+            let unplayable = recorder.unplayableRecording
             teardown()
             if let interruption {
-                onFinished(.interrupted(interruption, savedURL: url))
+                onFinished(.interrupted(interruption, savedURL: url, unplayable: unplayable))
             } else if let url {
                 onFinished(.saved(url))
             } else {
-                onFinished(.failed)
+                onFinished(.failed(unplayable))
             }
         }
     }

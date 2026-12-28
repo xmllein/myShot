@@ -1087,9 +1087,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// A finished recording, like a capture: drag the file out, play it, or show it in Finder.
+    /// Follows the same setting as a capture's ("Show a confirmation when done").
     private func showRecordingThumbnail(_ poster: CGImage, url: URL, message: String) {
         activeThumbnail?.close()
         activeThumbnail = nil
+        guard configStore.config.show_action_feedback else { return }
         guard configStore.config.show_capture_thumbnail else {
             showFeedback(message)
             return
@@ -1659,7 +1661,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             startRecordSession(selectionTopLeft: sel, displayID: displayID, scaleFactor: scaleFactor)
         case let .copyBarcode(payload):
-            ClipboardService.copyText(payload)
+            guard ClipboardService.copyText(payload) else {
+                showCopyFailed()
+                return
+            }
             showFeedback(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode content"))
         case let .openBarcodeURL(url):
             NSWorkspace.shared.open(url)
@@ -1738,15 +1743,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 }
             case .cancelled:
                 break
-            case .failed:
-                self.showFeedback(L10n.t("录屏未能保存", "The recording could not be saved"), isError: true)
-            case let .interrupted(reason, savedURL):
+            case let .failed(unplayable):
+                let message = L10n.t("录屏未能保存", "The recording could not be saved")
+                self.showFeedback([message, unplayable?.note].compactMap { $0 }.joined(separator: "\n"), isError: true)
+            case let .interrupted(reason, savedURL, unplayable):
                 let message: String
                 if let url = savedURL {
                     message = L10n.t(
                         "录屏已中断：\(reason.localizedReason)\n已保存录到的部分：\(url.lastPathComponent)",
                         "Recording interrupted: \(reason.localizedReason)\nSaved what was recorded: \(url.lastPathComponent)"
                     )
+                } else if let unplayable {
+                    message = L10n.t(
+                        "录屏已中断：\(reason.localizedReason)",
+                        "Recording interrupted: \(reason.localizedReason)"
+                    ) + "\n" + unplayable.note
                 } else {
                     message = L10n.t(
                         "录屏已中断：\(reason.localizedReason)\n没有可保存的内容",

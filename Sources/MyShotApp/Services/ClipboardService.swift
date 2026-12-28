@@ -67,10 +67,10 @@ enum ClipboardService {
         return nil
     }
 
-    static func copyText(_ text: String) {
-        let pb = NSPasteboard.general
+    /// Returns whether the text is on the clipboard now.
+    static func copyText(_ text: String, to pb: NSPasteboard = .general) -> Bool {
         pb.clearContents()
-        pb.setString(text, forType: .string)
+        return pb.setString(text, forType: .string)
     }
 
     static func saveImage(
