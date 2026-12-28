@@ -8,4 +8,7 @@ dist-mas/
 promo-video/
 video/
 videos/
+promo/
+/render-mac.mjs
+.claude/launch.json
 build.log
