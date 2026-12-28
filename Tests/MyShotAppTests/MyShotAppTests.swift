@@ -3931,6 +3931,41 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertLessThan(try contrast([lens, mosaic]), 40, "whichever was drawn first")
     }
 
+    func testMosaicHidesWhatIsOnATransparentBackground() throws {
+        // Black strokes with nothing behind them, as text in a transparent PNG.
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 120, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        for x in stride(from: 0, to: 120, by: 4) {
+            ctx.fill(CGRect(x: x, y: 0, width: 2, height: 120))
+        }
+        let strokes = try XCTUnwrap(ctx.makeImage())
+        func alphas(_ source: CGImage, mode: MosaicMode, opacity: Float) throws -> [Int] {
+            let mosaic = AnnotationItem.mosaic(
+                rect: FfiRect(min: FfiPoint(x: 20, y: 20), max: FfiPoint(x: 100, y: 100)),
+                block_size: 20, mode: mode, opacity: opacity
+            )
+            let image = try XCTUnwrap(ImageExportEngine.renderExport(
+                source: source, cropPx: CGRect(x: 0, y: 0, width: 120, height: 120), annotations: [mosaic],
+                scale: 1, config: AppConfigModel.defaultConfig(), beautifyOverride: false, watermarkOverride: false
+            ))
+            let bytes = try rgbaBytes(of: image)
+            return (50..<70).map { x in Int(bytes[(60 * 120 + x) * 4 + 3]) }
+        }
+        let opaque = try makeStripes(width: 120, height: 120)
+        for mode in [MosaicMode.pixelate, .frostedGlass] {
+            let covered = try alphas(strokes, mode: mode, opacity: 1)
+            XCTAssertLessThan((covered.max() ?? 255) - (covered.min() ?? 0), 40, "\(mode): the strokes show through")
+            // An opaque image stays opaque, under a see-through mosaic too.
+            for opacity: Float in [1, 0.5] {
+                XCTAssertGreaterThanOrEqual(try alphas(opaque, mode: mode, opacity: opacity).min() ?? 0, 253, "\(mode) \(opacity)")
+            }
+        }
+    }
+
     func testMosaicHasNoTransparentEdges() throws {
         let source = try makeStripes(width: 90, height: 70)
         for mode in [MosaicMode.pixelate, .frostedGlass] {
