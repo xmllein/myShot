@@ -928,7 +928,8 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             }
             // OCR runs on clean unframed & unwatermarked pixels for maximum text accuracy
             let beautify = (kind == .ocr) ? false : toolbarState.beautifyEnabled
-            let watermarkOverride: Bool? = (kind == .ocr) ? false : nil
+            // An image finished before has its watermark already.
+            let watermarkOverride: Bool? = (kind == .ocr || reEditedImage?.isFinished == true) ? false : nil
             // A selection that is exactly a window (picked by clicking it) gets the window's
             // outline and shadow.
             let pickedWindow = windows.first { $0.rectTopLeft == sel }
@@ -2292,7 +2293,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Local QR/Barcode Instant Recognition & Smart Auto-Redaction
 
+    /// The selected pixels, to read text and codes in. An image edited again is read itself: the
+    /// canvas can show a long one much smaller, with its small print blurred away.
     private func croppedSelectionCGImage(for sel: CGRect) -> CGImage? {
+        if let edited = reEditedImage { return edited.image }
         let geometry = CaptureGeometry(image: capture.image, logicalSize: bounds.size)
         return capture.image.cropping(to: geometry.clampedPixelRect(for: sel))
     }
@@ -2330,12 +2334,14 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
         commitActiveTextField()
         toolbarState.isSmartRedacting = true
         let targetSel = sel
+        let scale = fixedSizeScale
 
         smartRedactTask?.cancel()
         smartRedactTask = Task { [weak self] in
             let result = await SmartRedactService.detectSensitiveRegions(
                 in: cropped,
-                selectionRectInCanvas: targetSel
+                selectionRectInCanvas: targetSel,
+                scale: scale
             )
             guard !Task.isCancelled else { return }
             await MainActor.run {
@@ -2363,7 +2369,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 var newMosaics: [AnnotationItem] = []
                 for match in matches {
                     let r = match.rectInCanvas
-                    if !SmartRedactService.isHidden(r, by: existingMosaics) {
+                    if !SmartRedactService.isHidden(r, by: existingMosaics, scale: scale) {
                         newMosaics.append(.mosaic(
                             rect: self.ffiRect(from: r),
                             block_size: max(10, self.toolbarState.mosaicBlockSize),
@@ -2377,12 +2383,7 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                     let note = SmartRedactService.nothingRedactedNote(found: result?.count)
                     self.showOverlayToast(note.message, kind: note.kind)
                 } else {
-                    self.pushUndoSnapshot()
-                    self.annotations.append(contentsOf: newMosaics)
-                    // Selected with its style shown: the toolbar's own opacity could be lower, and
-                    // changing the size would then have made the redaction see-through.
-                    self.selectAnnotation(at: self.annotations.count - 1)
-                    self.needsDisplay = true
+                    self.addRedaction(newMosaics)
                     self.showOverlayToast(L10n.t(
                         "已本地智能打码 \(newMosaics.count) 处敏感信息（⌘Z 可撤销）",
                         "Auto-redacted \(newMosaics.count) sensitive item(s) locally (⌘Z to undo)"
@@ -2396,6 +2397,24 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 }
             }
         }
+    }
+
+    /// Adds the mosaics of an automatic redaction as one undo step. Reading takes a moment, so an
+    /// annotation may be in the middle of a drag by now: it is a step of its own, after this one,
+    /// and undoing it must not take the redaction away with it.
+    func addRedaction(_ mosaics: [AnnotationItem]) {
+        if let beforeDrag = dragSnapshotBeforeEdit {
+            pushUndoSnapshot(beforeDrag)
+            dragSnapshotBeforeEdit = beforeDrag + mosaics
+            annotations.append(contentsOf: mosaics)
+        } else {
+            pushUndoSnapshot()
+            annotations.append(contentsOf: mosaics)
+            // Selected with its style shown: the toolbar's own opacity could be lower, and
+            // changing the size would then have made the redaction see-through.
+            selectAnnotation(at: annotations.count - 1)
+        }
+        needsDisplay = true
     }
 
     /// Shows `text` by the pointer for a moment; a newer note replaces it at once.

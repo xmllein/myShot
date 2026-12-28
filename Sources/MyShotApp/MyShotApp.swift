@@ -1007,7 +1007,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             showHistoryImageMissing()
             return
         }
-        openEditor(rawImage: editable.image, annotations: editable.annotations, scaleFactor: CGFloat(item.scaleFactor))
+        // Without the original (redacted captures keep none) this is the finished image. Scrolling
+        // captures and recognized text are stored as they were taken.
+        let hasOriginal = item.rawImageFileName.map {
+            FileManager.default.fileExists(atPath: historyStore.directoryURL.appendingPathComponent($0).path)
+        } ?? false
+        openEditor(
+            rawImage: editable.image,
+            annotations: editable.annotations,
+            scaleFactor: CGFloat(item.scaleFactor),
+            isFinished: !hasOriginal && item.actionKind != .scroll && item.actionKind != .ocr
+        )
         if editable.annotations.count < item.annotations.count {
             showFeedback(L10n.t(
                 "找不到未标注的原图，已有的标注不能再单独修改",
@@ -1154,7 +1164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// - Parameter title: the window's title; the file's name for an image opened from a file.
-    private func openEditor(rawImage: CGImage, annotations: [AnnotationItem], scaleFactor: CGFloat, title: String? = nil) {
+    private func openEditor(rawImage: CGImage, annotations: [AnnotationItem], scaleFactor: CGFloat, title: String? = nil, isFinished: Bool = false) {
         // The previous image makes room for this one, unless that would lose changes made to it.
         let kept = editorWindows.filter(\.hasUnsavedEdits)
         for editor in editorWindows where !kept.contains(where: { $0 === editor }) {
@@ -1168,6 +1178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             scaleFactor: scaleFactor,
             config: configStore.config,
             title: title,
+            isFinished: isFinished,
             onFinish: { [weak self] result in
                 self?.handleOverlayResult(result, fromEditor: true)
             },

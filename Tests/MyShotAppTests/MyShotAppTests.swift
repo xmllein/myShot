@@ -3848,6 +3848,9 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(SmartRedactService.isHidden(region, by: [(most, 1)]))
         // One drawn by hand around the text itself, without the padding, is enough.
         XCTAssertTrue(SmartRedactService.isHidden(region, by: [(region.insetBy(dx: 4, dy: 2), 1)]))
+        // Shown at a quarter of its size, so is the padding: what is left out here is text.
+        XCTAssertFalse(SmartRedactService.isHidden(region, by: [(region.insetBy(dx: 4, dy: 2), 1)], scale: 0.25))
+        XCTAssertTrue(SmartRedactService.isHidden(region, by: [(region.insetBy(dx: 1, dy: 0.5), 1)], scale: 0.25))
     }
 
     func testAutoRedactFailureIsNotReportedAsNothingFound() {
@@ -3927,6 +3930,44 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertTrue(canvas.toolbarState.canRedo, "the text can be brought back")
         canvas.keyDown(with: try keyEvent("\r", 36))
         XCTAssertEqual(copied?.count, 2)
+    }
+
+    @MainActor
+    func testUndoingADragKeepsARedactionThatArrivedDuringIt() throws {
+        let stamp = AnnotationItem.stamp(position: FfiPoint(x: 200, y: 150), symbol: StampSymbols.all[0], size: 60)
+        var copied: [AnnotationItem]?
+        let canvas = try makeTestCanvas(
+            selection: CGRect(x: 50, y: 50, width: 300, height: 200), annotations: [stamp]
+        ) { result in
+            if case let .copy(payload) = result { copied = payload.annotationsLocal }
+        }
+        func dragEvent(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: x, y: 150), modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        canvas.mouseDown(with: try mouseEvent(.leftMouseDown))
+        canvas.mouseDragged(with: try dragEvent(.leftMouseDragged, x: 220))
+        // The reading that began before the drag is done.
+        canvas.addRedaction([.mosaic(
+            rect: FfiRect(min: FfiPoint(x: 60, y: 60), max: FfiPoint(x: 100, y: 80)), block_size: 12
+        )])
+        canvas.mouseDragged(with: try dragEvent(.leftMouseDragged, x: 240))
+        canvas.mouseUp(with: try dragEvent(.leftMouseUp, x: 240))
+
+        canvas.performUndo()
+        XCTAssertTrue(canvas.toolbarState.canUndo, "the redaction is a step of its own")
+        canvas.keyDown(with: try keyEvent("\r", 36))
+        let left = try XCTUnwrap(copied)
+        XCTAssertEqual(left.count, 2, "the redaction stays")
+        XCTAssertTrue(ScreenshotHistoryStore.containsRedaction(left))
+        let undone = try XCTUnwrap(left.first).boundingBox
+        let original = stamp.translated(dx: -50, dy: -50).boundingBox
+        XCTAssertEqual(undone.midX, original.midX, accuracy: 0.5, "the stamp is back where it was")
+
+        canvas.performUndo()
+        XCTAssertFalse(canvas.toolbarState.canUndo)
     }
 
     @MainActor

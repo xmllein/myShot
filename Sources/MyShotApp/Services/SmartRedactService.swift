@@ -215,10 +215,11 @@ enum SmartRedactService {
     /// Whether one of `mosaics` already hides the text `region` was found for. A see-through mosaic
     /// hides nothing, and one that leaves some characters out leaves them readable; only the
     /// padding around the text may stick out.
-    static func isHidden(_ region: CGRect, by mosaics: [(rect: CGRect, opacity: Float)]) -> Bool {
+    /// - Parameter scale: canvas points per point of the image, below 1 when it is shown smaller.
+    static func isHidden(_ region: CGRect, by mosaics: [(rect: CGRect, opacity: Float)], scale: CGFloat = 1) -> Bool {
         let text = region.insetBy(
-            dx: min(horizontalPadding, region.width * 0.25),
-            dy: min(verticalPadding(for: horizontalPadding), region.height * 0.25)
+            dx: min(horizontalPadding * scale, region.width * 0.25),
+            dy: min(verticalPadding(for: horizontalPadding) * scale, region.height * 0.25)
         )
         return mosaics.contains { $0.opacity >= 0.99 && $0.rect.contains(text) }
     }
@@ -239,17 +240,19 @@ enum SmartRedactService {
 
     /// Run 100% offline Vision OCR on `cgImage` and return canvas-space rectangles for detected
     /// sensitive spans, or nil when the image could not be read.
+    /// - Parameter scale: canvas points per point of the image. Below 1 the text is small on the
+    ///   canvas too, and full-size padding around it would cover the lines above and below.
     static func detectSensitiveRegions(
         in cgImage: CGImage,
         selectionRectInCanvas: CGRect,
-        paddingPt: CGFloat = SmartRedactService.horizontalPadding
+        scale: CGFloat = 1
     ) async -> [SmartRedactMatch]? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(returning: detectSensitiveRegionsSync(
                     in: cgImage,
                     selectionRectInCanvas: selectionRectInCanvas,
-                    paddingPt: paddingPt
+                    scale: scale
                 ))
             }
         }
@@ -260,7 +263,7 @@ enum SmartRedactService {
     private static func detectSensitiveRegionsSync(
         in cgImage: CGImage,
         selectionRectInCanvas: CGRect,
-        paddingPt: CGFloat
+        scale: CGFloat
     ) -> [SmartRedactMatch]? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -309,9 +312,9 @@ enum SmartRedactService {
                     height: boxNorm.height * selectionRectInCanvas.height
                 )
                 let padded = rawRect
-                    .insetBy(dx: -paddingPt, dy: -verticalPadding(for: paddingPt))
+                    .insetBy(dx: -horizontalPadding * scale, dy: -verticalPadding(for: horizontalPadding) * scale)
                     .intersection(selectionRectInCanvas)
-                guard !padded.isNull, padded.width >= 6, padded.height >= 6 else { continue }
+                guard !padded.isNull, padded.width >= 6 * scale, padded.height >= 6 * scale else { continue }
                 results.append(SmartRedactMatch(
                     category: m.category,
                     matchedText: m.matchedText,
