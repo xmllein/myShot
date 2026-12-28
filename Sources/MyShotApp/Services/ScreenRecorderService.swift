@@ -1027,6 +1027,22 @@ struct WaitingFrame<Frame> {
     }
 }
 
+/// A recording that broke off and does not play. Its file is kept, since repair tools can sometimes
+/// read it, so the user is told where it is.
+enum UnplayableRecording: Equatable {
+    case inTrash(fileName: String)
+    case inFolder(fileName: String)
+
+    var note: String {
+        switch self {
+        case let .inTrash(name):
+            return L10n.t("录到的文件无法播放，已放进废纸篓：\(name)", "The recorded file does not play. It is in the Trash: \(name)")
+        case let .inFolder(name):
+            return L10n.t("录到的文件无法播放，仍在保存文件夹里：\(name)", "The recorded file does not play. It is still in the save folder: \(name)")
+        }
+    }
+}
+
 final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.myshot.recorder.queue", qos: .userInitiated)
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
@@ -1385,21 +1401,27 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
     }
 
     /// What is left of a recording that could not be finished (a full disk, say): the file when it
-    /// can be played up to where it broke off, as a MOV usually can, otherwise nil. A video that does
-    /// not play goes to the Trash rather than away for good: repair tools can sometimes read it.
-    static func salvagedRecording(at url: URL) async -> URL? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    /// can be played up to where it broke off, as a MOV usually can. A video that does not play goes
+    /// to the Trash rather than away for good: repair tools can sometimes read it.
+    static func salvagedRecording(at url: URL) async -> (playable: URL?, unplayable: UnplayableRecording?) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return (nil, nil) }
         if url.pathExtension.lowercased() != "gif" {
             let asset = AVURLAsset(url: url)
             if let (isPlayable, duration) = try? await asset.load(.isPlayable, .duration),
                isPlayable, CMTimeGetSeconds(duration) > 0 {
-                return url
+                return (url, nil)
             }
-            try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
-            return nil
+            do {
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                return (nil, .inTrash(fileName: url.lastPathComponent))
+            } catch {
+                // Some disks have no Trash.
+                NSLog("[myShot] Could not move the unfinished recording to the Trash: \(error)")
+                return (nil, .inFolder(fileName: url.lastPathComponent))
+            }
         }
         try? FileManager.default.removeItem(at: url)
-        return nil
+        return (nil, nil)
     }
 
     /// For MOV, a writer that adds what is needed to read the file every few seconds, not only at
@@ -1562,6 +1584,9 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         return status == noErr ? outBuffer : nil
     }
 
+    /// Set by `stop()` when it returns nil but left a file that does not play.
+    private(set) var unplayableRecording: UnplayableRecording?
+
     func stop() async -> URL? {
         let streamAlreadyEnded = queue.sync {
             isStopping = true
@@ -1584,7 +1609,9 @@ final class ScreenRecorderService: NSObject, SCStreamOutput, SCStreamDelegate, @
         let (fileURL, isFinished) = await finishFile()
         var result = fileURL
         if !isFinished, let fileURL {
-            result = await Self.salvagedRecording(at: fileURL)
+            let salvaged = await Self.salvagedRecording(at: fileURL)
+            result = salvaged.playable
+            unplayableRecording = salvaged.unplayable
         }
         // Held until here: a sandboxed build could not read or remove the file without it.
         queue.sync {

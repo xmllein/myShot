@@ -536,7 +536,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
             onPickCustomColor: { [weak self] in self?.showColorPanel() },
             onCopyBarcode: { [weak self] barcode in
                 guard let self else { return }
-                ClipboardService.copyText(barcode.payload)
+                guard ClipboardService.copyText(barcode.payload) else {
+                    self.showOverlayToast(L10n.t("没能复制到剪贴板", "Couldn’t copy to the clipboard"), kind: .warning)
+                    return
+                }
                 self.showOverlayToast(L10n.t("已复制二维码 / 条形码内容", "Copied QR / barcode content"), kind: .success)
             },
             onOpenBarcodeURL: { [weak self] url in
@@ -1651,8 +1654,10 @@ final class CaptureCanvasView: NSView, NSTextFieldDelegate {
                 color = nil
             }
             if let color {
-                ClipboardService.copyText(color)
-                showPointerBadge(L10n.t("已复制 \(color) · Esc 退出", "Copied \(color) · Esc to quit"), duration: 2.2)
+                let copied = ClipboardService.copyText(color)
+                showPointerBadge(copied
+                    ? L10n.t("已复制 \(color) · Esc 退出", "Copied \(color) · Esc to quit")
+                    : L10n.t("没能复制 \(color)", "Couldn’t copy \(color)"), duration: 2.2)
             }
         }
     }

@@ -72,17 +72,34 @@ final class OCRResultState: ObservableObject {
         if let replacedEdits { copiedTexts.insert(replacedEdits) }
     }
 
+    /// Copies all the text and shows whether that worked. Returns false when it did not, so the
+    /// window, which may be the only place the text is, stays open.
+    func copyAll(using copy: (String) -> Bool = { ClipboardService.copyText($0) }) -> Bool {
+        let ok = copy(text)
+        if ok { markCopied() }
+        flash(copied: ok)
+        return ok
+    }
+
+    /// Whether the last copy failed, shown for a moment in place of "Copied".
+    @Published private(set) var copyFailed = false
     private var copiedGeneration = 0
 
-    /// Shows "Copied" for a moment; copying again restarts the moment instead of the first
+    /// Shows "Copied", or that it failed, for a moment; copying again restarts the moment instead of the first
     /// copy's timer hiding it early.
-    func flashCopied() {
+    func flash(copied: Bool) {
         copiedGeneration += 1
         let current = copiedGeneration
-        withAnimation { copiedToast = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        withAnimation {
+            copiedToast = copied
+            copyFailed = !copied
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (copied ? 1.5 : 4)) { [weak self] in
             guard let self, self.copiedGeneration == current else { return }
-            withAnimation { self.copiedToast = false }
+            withAnimation {
+                self.copiedToast = false
+                self.copyFailed = false
+            }
         }
     }
 
@@ -172,6 +189,12 @@ struct OCRResultView: View {
                         .foregroundStyle(.green)
                         .transition(.opacity)
                 }
+                if state.copyFailed {
+                    Label(L10n.t("没能复制", "Couldn’t copy"), systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.orange)
+                        .transition(.opacity)
+                }
                 if state.failed, !state.isLoading {
                     Button(L10n.t("重试", "Try Again")) { state.onRetry?() }
                         .controlSize(.small)
@@ -240,18 +263,14 @@ struct OCRResultView: View {
                     .keyboardShortcut(.cancelAction)
 
                 Button {
-                    ClipboardService.copyText(state.text)
-                    state.markCopied()
-                    state.flashCopied()
+                    _ = state.copyAll()
                 } label: {
                     Label(L10n.t("复制", "Copy"), systemImage: "doc.on.doc")
                 }
                 .disabled(state.isLoading || !state.hasText)
 
                 Button {
-                    ClipboardService.copyText(state.text)
-                    state.markCopied()
-                    onClose()
+                    if state.copyAll() { onClose() }
                 } label: {
                     Text(L10n.t("复制并关闭", "Copy and Close"))
                 }
@@ -478,7 +497,11 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         alert.beginSheetModal(for: window) { response in
             switch response {
             case .alertFirstButtonReturn:
-                if let edits = self.state.uncopiedEdits { ClipboardService.copyText(edits) }
+                if let edits = self.state.uncopiedEdits, !ClipboardService.copyText(edits) {
+                    // Closing now would lose them after all.
+                    self.state.flash(copied: false)
+                    return
+                }
             case .alertSecondButtonReturn:
                 break
             default:

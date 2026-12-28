@@ -627,6 +627,24 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(state.foundNoText, "the text stays to be edited and copied")
     }
 
+    func testTextThatCouldNotBeCopiedStillCountsAsUncopied() throws {
+        let state = OCRResultState()
+        state.finish(with: "Hello")
+        state.text = "Hello, edited"
+        XCTAssertFalse(state.copyAll(using: { _ in false }))
+        XCTAssertTrue(state.copyFailed)
+        XCTAssertFalse(state.copiedToast)
+        XCTAssertEqual(state.uncopiedEdits, "Hello, edited", "closing must still ask")
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertTrue(state.copyAll(using: { ClipboardService.copyText($0, to: pasteboard) }))
+        XCTAssertFalse(state.copyFailed)
+        XCTAssertTrue(state.copiedToast)
+        XCTAssertEqual(pasteboard.string(forType: .string), "Hello, edited")
+        XCTAssertNil(state.uncopiedEdits)
+    }
+
     func testOCRResultStateOffersBackEditsReplacedByReadingAgain() {
         let state = OCRResultState()
         state.finish(with: "Helo\nworld")
@@ -2105,10 +2123,14 @@ final class MyShotAppTests: XCTestCase {
             let url = tempDir.appendingPathComponent(name)
             try Data(repeating: 7, count: 4096).write(to: url)
             let salvaged = await ScreenRecorderService.salvagedRecording(at: url)
-            XCTAssertNil(salvaged, name)
+            XCTAssertNil(salvaged.playable, name)
+            // Wherever a video went (some disks have no Trash), the user is told.
+            XCTAssertEqual(salvaged.unplayable == nil, name == "broken.gif", name)
+            if let note = salvaged.unplayable?.note { XCTAssertTrue(note.contains(name), note) }
         }
         let missing = await ScreenRecorderService.salvagedRecording(at: tempDir.appendingPathComponent("none.mov"))
-        XCTAssertNil(missing)
+        XCTAssertNil(missing.playable)
+        XCTAssertNil(missing.unplayable)
 
         let good = tempDir.appendingPathComponent("good.mov")
         let writer = try ScreenRecorderService.makeWriter(url: good, fileType: .mov)
@@ -2128,7 +2150,8 @@ final class MyShotAppTests: XCTestCase {
         input.markAsFinished()
         await writer.finishWriting()
         let kept = await ScreenRecorderService.salvagedRecording(at: good)
-        XCTAssertEqual(kept, good)
+        XCTAssertEqual(kept.playable, good)
+        XCTAssertNil(kept.unplayable)
     }
 
     func testRecordingWriterLeavesAnOrdinaryFileWhenFinished() async throws {
