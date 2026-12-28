@@ -251,6 +251,8 @@ enum ImageExportEngine {
     /// native CoreText), and optionally apply anti-aliased rounded corners and macOS drop shadow.
     /// The drop shadow is for window captures only, as in macOS: an area capture keeps its exact
     /// size instead of gaining a transparent margin.
+    /// - Returns: nil when the image could not be made, so that it is not copied or saved without
+    ///   what the annotations hide.
     static func renderExport(
         source: CGImage,
         cropPx: CGRect,
@@ -288,7 +290,8 @@ enum ImageExportEngine {
             space: colorSpace,
             bitmapInfo: bitmapInfo
         ) else {
-            return cropped
+            // Never the plain crop: it would pass for a finished image without its mosaics.
+            return nil
         }
 
         // Draw cropped image right-side up in standard CG coordinates
@@ -463,7 +466,7 @@ enum ImageExportEngine {
         NSGraphicsContext.restoreGraphicsState()
         ctx.restoreGState()
 
-        guard var result = ctx.makeImage() else { return cropped }
+        guard var result = ctx.makeImage() else { return nil }
 
         // 1.5 Optional local text watermark (applied on screenshot before beautify / shadow)
         let useWatermark = watermarkOverride ?? config.watermark_enabled
@@ -1201,12 +1204,21 @@ enum ImageExportEngine {
     }
 
     /// Draws `cover` over `rect` in a flipped (top-left origin) context.
+    ///
+    /// The patch takes the place of what is there instead of being painted over it. Where the image
+    /// is transparent the patch is too, and text on a transparent background would show through.
     static func drawMosaicCover(_ cover: MosaicCover, in rect: CGRect, ctx: CGContext) {
         ctx.saveGState()
         ctx.setAlpha(max(0.05, min(1.0, cover.opacity)))
         if let patch = cover.patch {
             ctx.translateBy(x: 0, y: rect.minY + rect.maxY)
             ctx.scaleBy(x: 1, y: -1)
+            // Takes out as much as the patch then puts in: all of it, unless the mosaic was made
+            // see-through.
+            ctx.setBlendMode(.destinationOut)
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+            ctx.fill(rect)
+            ctx.setBlendMode(.plusLighter)
             ctx.draw(patch, in: rect)
         } else {
             ctx.setFillColor(NSColor(white: 0.5, alpha: 1).cgColor)
@@ -1682,6 +1694,10 @@ enum ImageExportEngine {
                 )
                 drawMosaicCover(cover, in: shown, ctx: ctx)
             }
+            // The lens stays white behind a mosaic that is partly transparent.
+            ctx.setBlendMode(.destinationOver)
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            ctx.fill(box)
             ctx.restoreGState()
         }
 

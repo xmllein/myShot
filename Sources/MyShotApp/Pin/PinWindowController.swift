@@ -1119,7 +1119,9 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
         }
     }
 
-    func renderCompositedImage() -> CGImage {
+    /// The pin's image with its annotations; nil when it could not be made (out of memory, say).
+    /// The image without them must not stand in for it: a mosaic would be missing.
+    func renderCompositedImage() -> CGImage? {
         commitActiveTextField()
         guard !annotations.isEmpty else { return cgImage }
         var plainConfig = AppConfigModel.defaultConfig()
@@ -1136,7 +1138,22 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             config: plainConfig,
             beautifyOverride: false,
             watermarkOverride: false
-        ) ?? cgImage
+        )
+    }
+
+    /// Later, so that a drag that is just beginning can end first.
+    private func warnImageNotCreated() {
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L10n.t("无法生成图片", "Couldn’t Create the Image")
+            alert.informativeText = L10n.t(
+                "贴图还在，可以关闭一些应用后再试。",
+                "The pin is still open. Quit some apps and try again."
+            )
+            alert.runModal()
+        }
     }
 
     @objc private func menuToggleAnnotate() { toggleAnnotateMode() }
@@ -1163,7 +1180,10 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
     }
 
     @objc func copyImage() {
-        let finalImg = renderCompositedImage()
+        guard let finalImg = renderCompositedImage() else {
+            onCopied?(false)
+            return
+        }
         let copied = ClipboardService.copyImage(finalImg, scaleFactor: 1.0 / baseScale)
         onCopied?(copied)
     }
@@ -1174,11 +1194,18 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
             saveImageAs()
             return
         }
-        onSaveImage(renderCompositedImage(), 1.0 / baseScale)
+        guard let finalImg = renderCompositedImage() else {
+            warnImageNotCreated()
+            return
+        }
+        onSaveImage(finalImg, 1.0 / baseScale)
     }
 
     @objc func saveImageAs() {
-        let finalImg = renderCompositedImage()
+        guard let finalImg = renderCompositedImage() else {
+            warnImageNotCreated()
+            return
+        }
         NSApp.activate(ignoringOtherApps: true)
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.png]
@@ -1210,7 +1237,10 @@ final class PinContentView: NSView, NSTextFieldDelegate, NSDraggingSource {
 
     /// Writes the pin (with its annotations) to a temporary PNG and drags that file, which every app accepts.
     private func beginImageDrag(with event: NSEvent) {
-        let image = renderCompositedImage()
+        guard let image = renderCompositedImage() else {
+            warnImageNotCreated()
+            return
+        }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("myShot-drag", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let formatter = DateFormatter()
@@ -1453,9 +1483,9 @@ final class PinWindowController: NSObject, NSWindowDelegate {
         panel.orderOut(nil)
     }
 
-    /// What is needed to open this pin again after it closes.
-    func reopenSnapshot() -> ClosedPin {
-        let image = contentView.renderCompositedImage()
+    /// What is needed to open this pin again after it closes; nil when its image could not be made.
+    func reopenSnapshot() -> ClosedPin? {
+        guard let image = contentView.renderCompositedImage() else { return nil }
         let pixelsPerPoint = 1.0 / contentView.baseScale
         let frame = panel.frame
         let center = NSPoint(x: frame.midX, y: frame.midY)

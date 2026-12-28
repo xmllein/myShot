@@ -2088,7 +2088,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ) { [weak self] closedID in
             guard let self, let closed = self.pins.removeValue(forKey: closedID) else { return }
             // A pin closed by a stray double-click or Esc can be brought back from the menu bar menu.
-            self.lastClosedPins = [closed.reopenSnapshot()]
+            self.lastClosedPins = [closed.reopenSnapshot()].compactMap { $0 }
         }
         pins[controller.id] = controller
         showPinHintIfNeeded()
@@ -2133,7 +2133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for pin in open {
             pin.close()
         }
-        lastClosedPins = open.map { $0.reopenSnapshot() }
+        lastClosedPins = open.compactMap { $0.reopenSnapshot() }
     }
 
     /// The hotkey and the menu item start the countdown, and end it when pressed again.
