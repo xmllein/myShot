@@ -16,7 +16,9 @@ struct MyShotMain {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let configStore = AppConfigStore()
-    private let historyStore = ScreenshotHistoryStore()
+    /// Images it does not list are dealt with in `finishLaunching`: until older instances have
+    /// quit, one may be a capture they are about to list.
+    private let historyStore = ScreenshotHistoryStore(settlesImages: false)
     private let updateChecker = UpdateCheckerService()
     private var statusItem: NSStatusItem?
     private var recordMenuItem: NSMenuItem?
@@ -238,6 +240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if reloadSharedState {
             configStore.reloadFromDisk()
             historyStore.reloadFromDisk()
+        } else {
+            historyStore.settleUnlistedImages()
         }
         historyStore.onProblem = { [weak self] message in
             self?.showFeedback(message, isError: true)
