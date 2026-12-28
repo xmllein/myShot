@@ -29,7 +29,7 @@ const I18N = {
     'hero.titleLine1': '为 macOS 打造的',
     'hero.titleLine2': '快速截图与录屏工具',
     'hero.subtitle':
-      '按 ⌃⇧A 开始截图：标注、打码、贴图、长截图、识别文字和录屏都在同一个浮层里完成。安装包约 4 MB，不需要账号，所有处理都在你的 Mac 上进行。',
+      '按 ⌥A 开始截图：标注、打码、贴图、长截图、识别文字和录屏都在同一个浮层里完成。安装包约 4 MB，不需要账号，所有处理都在你的 Mac 上进行。',
     'hero.downloadBtn': '下载 macOS 版',
     'hero.githubBtn': '在 GitHub 查看源码',
 
@@ -87,7 +87,7 @@ const I18N = {
     'shortcuts.eyebrow': '快捷键',
     'shortcuts.title': '大部分操作只需要一个键',
     'shortcuts.desc': '全局快捷键可以在设置中修改。截图时按 ? 随时查看全部按键。',
-    'shortcuts.note': '1.0.7 起默认使用 ⌃⇧。更早的版本默认是 ⌥ 加字母，升级后保留你原来的快捷键。',
+    'shortcuts.note': '截图默认使用 ⌥A，其他默认使用 ⌃⇧。升级后保留你原来的快捷键。',
     'shortcuts.tabGlobal': '全局',
     'shortcuts.tabOverlay': '截图时',
     'shortcuts.tabPin': '贴图',
@@ -194,7 +194,7 @@ const I18N = {
     'hero.titleLine1': '為 macOS 打造的',
     'hero.titleLine2': '快速截圖與錄影工具',
     'hero.subtitle':
-      '按 ⌃⇧A 開始截圖：標註、遮蔽、貼圖、長截圖、辨識文字和錄影都在同一個浮層裡完成。安裝檔約 4 MB，不需要帳號，所有處理都在你的 Mac 上進行。',
+      '按 ⌥A 開始截圖：標註、遮蔽、貼圖、長截圖、辨識文字和錄影都在同一個浮層裡完成。安裝檔約 4 MB，不需要帳號，所有處理都在你的 Mac 上進行。',
     'hero.downloadBtn': '下載 macOS 版',
     'hero.githubBtn': '在 GitHub 查看原始碼',
 
@@ -252,7 +252,7 @@ const I18N = {
     'shortcuts.eyebrow': '快速鍵',
     'shortcuts.title': '大部分操作只需要一個鍵',
     'shortcuts.desc': '全域快速鍵可以在設定中修改。截圖時按 ? 隨時查看全部按鍵。',
-    'shortcuts.note': '1.0.7 起預設使用 ⌃⇧。更早的版本預設是 ⌥ 加字母，升級後會保留你原來的快速鍵。',
+    'shortcuts.note': '截圖預設使用 ⌥A，其他預設使用 ⌃⇧。升級後會保留你原來的快速鍵。',
     'shortcuts.tabGlobal': '全域',
     'shortcuts.tabOverlay': '截圖時',
     'shortcuts.tabPin': '貼圖',
@@ -359,7 +359,7 @@ const I18N = {
     'hero.titleLine1': 'Screenshots and recording,',
     'hero.titleLine2': 'made fast for macOS.',
     'hero.subtitle':
-      'Press ⌃⇧A to start: annotate, redact, pin, scroll-capture, read text, or record, all from one overlay. About a 4 MB download, no account, and everything runs on your Mac.',
+      'Press ⌥A to start: annotate, redact, pin, scroll-capture, read text, or record, all from one overlay. About a 4 MB download, no account, and everything runs on your Mac.',
     'hero.downloadBtn': 'Download for macOS',
     'hero.githubBtn': 'View on GitHub',
 
@@ -418,7 +418,7 @@ const I18N = {
     'shortcuts.title': 'Most actions take one key',
     'shortcuts.desc': 'Change the global hotkeys in Settings. Press ? while capturing to see every key.',
     'shortcuts.note':
-      'The defaults use ⌃⇧ from 1.0.7. Earlier versions used ⌥ and a letter, and updating keeps the hotkeys you have.',
+      'Capture uses ⌥A by default, and the others use ⌃⇧. Updating keeps the hotkeys you have.',
     'shortcuts.tabGlobal': 'Global',
     'shortcuts.tabOverlay': 'While capturing',
     'shortcuts.tabPin': 'Pins',

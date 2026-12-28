@@ -74,13 +74,13 @@ Change any of them in *Settings → Hotkeys*: click the hotkey, then press a new
 
 | Action | Shortcut |
 | :--- | :--- |
-| Capture | `⌃ ⇧ A` |
+| Capture | `⌥ A` |
 | Recognize Text | `⌃ ⇧ O` |
 | Start / Stop Recording | `⌃ ⇧ W` |
 | Pin from Clipboard | `⌃ ⇧ S` |
 | Capture Last Area, Capture Window Under Cursor, Delayed Capture, History, Capture Full Screen, Scrolling Capture, Frame Clipboard Image | Unset; set them in Settings |
 
-The defaults use `⌃ ⇧` because `⌥` and a letter types a character (å, ß, ø…) that a global hotkey would take away. Before 1.0.7 the defaults were `⌥` and a letter; updating keeps the hotkeys you have.
+*Capture* uses `⌥ A` because it is quick to press; while it is set, `⌥ A` cannot type å. The other defaults use `⌃ ⇧`, which types nothing. Updating keeps the hotkeys you have.
 
 ### While capturing
 
