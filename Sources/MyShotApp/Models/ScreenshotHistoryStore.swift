@@ -159,6 +159,8 @@ final class ScreenshotHistoryStore: ObservableObject {
     /// IO queue only: the index on disk lists entries that were not read, and no copy of it could
     /// be kept. Overwriting it would lose them, and their images at the next launch.
     private var hasUnkeptIndex = false
+    /// Main queue only: what the last read of the index says about images it does not list.
+    private var indexState = IndexState.missing
     /// Brings entries whose files are written back to the main queue, to be listed.
     private let handoff = MainQueueHandoff()
     /// A problem found before `onProblem` was set (for example a damaged index at launch).
@@ -183,13 +185,29 @@ final class ScreenshotHistoryStore: ObservableObject {
     /// How many entries the last delete removed while it can still be undone; 0 when there is nothing to undo.
     @Published private(set) var undoableDeleteCount: Int = 0
 
-    init(directoryURL: URL? = nil) {
+    private enum IndexState {
+        /// Read in full; it was last written at this date.
+        case read(writtenAt: Date)
+        /// Could not be read, and was kept under another name.
+        case setAside
+        /// Not there.
+        case missing
+        /// Some of it could not be read, or it is still in the way: which images it lists is unknown.
+        case incomplete
+    }
+
+    /// - Parameter settlesImages: false to leave images the index does not list alone until
+    ///   `settleUnlistedImages()`, while another instance may still be writing its own.
+    init(directoryURL: URL? = nil, settlesImages: Bool = true) {
         let dir = directoryURL ?? ScreenshotHistoryStore.defaultDirectoryURL()
         self.directoryURL = dir
         self.indexURL = dir.appendingPathComponent("history.json")
         self.thumbnailCache.countLimit = 120
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         loadFromDisk()
+        if settlesImages {
+            settleUnlistedImages()
+        }
     }
 
     static func defaultDirectoryURL() -> URL {
@@ -488,16 +506,21 @@ final class ScreenshotHistoryStore: ObservableObject {
         finalizePendingDeletion()
         thumbnailCache.removeAllObjects()
         loadFromDisk()
+        settleUnlistedImages()
     }
 
     /// Main queue only. Blocks until queued file and index writes are done; call before the process
     /// exits. A capture whose files are written but which is not listed yet is listed first:
-    /// without that it would be missing from history, and its image removed at the next launch.
+    /// without that it would be missing from history. An index that could not be written, on a
+    /// full disk say, is tried once more.
     func waitForPendingWrites() {
         finalizePendingDeletion()
         ioQueue.sync {}
         handoff.runWaiting()
-        ioQueue.sync {}
+        if ioQueue.sync(execute: { indexWriteFailing }) {
+            persistIndex()
+            ioQueue.sync {}
+        }
     }
 
     var formattedDiskUsage: String {
@@ -507,8 +530,10 @@ final class ScreenshotHistoryStore: ObservableObject {
     // MARK: - Persistence Helpers
 
     private func loadFromDisk() {
-        // No index yet (first launch, or history was never used) is not a problem.
+        // No index yet (first launch, or history was never used) is not a problem by itself:
+        // `settleUnlistedImages` tells whether there was one.
         guard FileManager.default.fileExists(atPath: indexURL.path) else {
+            indexState = .missing
             items = []
             fileSizes = [:]
             updateTotalBytes()
@@ -516,6 +541,8 @@ final class ScreenshotHistoryStore: ObservableObject {
         }
         let decoded: [ScreenshotHistoryItem]
         let unreadableCount: Int
+        // Taken before anything below writes the index again.
+        let writtenAt = Self.modificationDate(of: indexURL)
         do {
             let data = try Data(contentsOf: indexURL)
             let entries = try JSONDecoder().decode([LossyElement<ScreenshotHistoryItem>].self, from: data)
@@ -530,15 +557,22 @@ final class ScreenshotHistoryStore: ObservableObject {
             fileSizes = [:]
             updateTotalBytes()
             if let backupURL {
+                indexState = .setAside
                 reportProblem(L10n.t(
-                    "历史记录索引无法读取，已备份为 \(backupURL.lastPathComponent) 并重新开始记录",
-                    "The history index could not be read. It was kept as \(backupURL.lastPathComponent) and history starts over"
+                    "历史记录索引无法读取，已备份为 \(backupURL.lastPathComponent)，历史按图片重新列出",
+                    "The history index could not be read. It was kept as \(backupURL.lastPathComponent), and history is listed again from its images"
                 ))
             } else {
+                indexState = .incomplete
                 ioQueue.async { [weak self] in self?.hasUnkeptIndex = true }
                 reportProblem(L10n.t("历史记录索引已损坏，无法读取", "The history index is damaged and could not be read"))
             }
             return
+        }
+        if unreadableCount == 0, let writtenAt {
+            indexState = .read(writtenAt: writtenAt)
+        } else {
+            indexState = .incomplete
         }
         let fm = FileManager.default
         var needsPersist = false
@@ -588,10 +622,6 @@ final class ScreenshotHistoryStore: ObservableObject {
         if needsPersist {
             persistIndex()
         }
-        // The images of a damaged index are listed nowhere else: while its copy is kept, they are too.
-        if unreadableCount == 0, DamagedFile.backups(of: indexURL).isEmpty {
-            removeUnlistedImageFiles(keeping: items)
-        }
         // One-time scan at launch; afterwards sizes are tracked per entry as they are added or removed.
         var sizes: [UUID: UInt64] = [:]
         for item in items {
@@ -612,7 +642,8 @@ final class ScreenshotHistoryStore: ObservableObject {
     private func reportProblem(_ message: String) {
         if let onProblem {
             onProblem(message)
-        } else {
+        } else if unreportedProblem == nil {
+            // The first one is the cause; later ones follow from it.
             unreportedProblem = message
         }
     }
@@ -646,10 +677,85 @@ final class ScreenshotHistoryStore: ObservableObject {
         }
     }
 
-    /// Images in the history folder that no entry lists: a delete that was still undoable when
-    /// myShot was force-quit, or an entry dropped because its image was gone. They would stay on
-    /// disk for good, un-redacted originals included. Only names myShot gives history images
-    /// (`<UUID>.png`, `<UUID>_raw.png`) are touched, and only after the index was read.
+    /// Main queue only. Deals with images in the history folder that no entry lists.
+    ///
+    /// Those newer than the index were never in it: it could not be written after they were taken,
+    /// or myShot stopped before it was. They are listed again, as all images are when the index is
+    /// gone. Older ones were taken out of it: a delete that was still undoable when myShot was
+    /// force-quit, or an entry dropped because its image was gone. They would stay on disk for
+    /// good, un-redacted originals included, so they are removed.
+    ///
+    /// Only names myShot gives history images (`<UUID>.png`, `<UUID>_raw.png`) are touched.
+    func settleUnlistedImages() {
+        let indexDate: Date?
+        switch indexState {
+        case .read(let writtenAt): indexDate = writtenAt
+        case .setAside, .missing: indexDate = nil
+        case .incomplete: return
+        }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directoryURL.path)) ?? []
+        let listed = Set(items.flatMap { [$0.imageFileName, $0.rawImageFileName].compactMap { $0 } })
+        let recovered = names
+            .filter { !listed.contains($0) && Self.isHistoryImageFileName($0) }
+            .compactMap { Self.recoveredEntry(fileName: $0, in: directoryURL, newerThan: indexDate) }
+        if !recovered.isEmpty {
+            for item in recovered {
+                fileSizes[item.id] = Self.diskSize(of: item, in: directoryURL)
+            }
+            items = (items + recovered).sorted { $0.createdAt > $1.createdAt }
+            updateTotalBytes()
+            persistIndex()
+            if case .missing = indexState {
+                reportProblem(L10n.t(
+                    "历史记录索引不见了，已按图片重新列出 \(recovered.count) 张截图",
+                    "The history index was missing. Captures listed again from their images: \(recovered.count)"
+                ))
+            }
+        }
+        // The images of a damaged index are listed nowhere else: while its copy is kept, they are too.
+        if DamagedFile.backups(of: indexURL).isEmpty {
+            removeUnlistedImageFiles(keeping: items)
+        }
+    }
+
+    /// An entry for an image the index does not list, from what the file itself says. The original
+    /// under its annotations is left out: the annotations were only in the index, so editing it
+    /// again would open without them.
+    private static func recoveredEntry(fileName: String, in dirURL: URL, newerThan indexDate: Date?) -> ScreenshotHistoryItem? {
+        let url = dirURL.appendingPathComponent(fileName)
+        guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
+              let date = modificationDate(of: url),
+              indexDate.map({ date > $0 }) ?? true,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              // Not one that was cut off while it was being written.
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+            return nil
+        }
+        // Written as the resolution; PNG keeps it per metre, so it reads back slightly off.
+        let dpi = properties[kCGImagePropertyDPIWidth] as? Double ?? 72
+        return ScreenshotHistoryItem(
+            id: id,
+            createdAt: date,
+            width: width,
+            height: height,
+            scaleFactor: max(1, (dpi / 72 * 100).rounded() / 100),
+            sourceAppName: "Desktop",
+            actionKind: .copy,
+            savedFilePath: nil,
+            imageFileName: fileName,
+            rawImageFileName: nil,
+            annotations: [],
+            note: ""
+        )
+    }
+
+    private static func modificationDate(of url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
     private func removeUnlistedImageFiles(keeping listed: [ScreenshotHistoryItem]) {
         let referenced = Set(listed.flatMap { [$0.imageFileName, $0.rawImageFileName].compactMap { $0 } })
         let dirURL = directoryURL

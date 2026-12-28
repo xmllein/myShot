@@ -1631,6 +1631,115 @@ final class MyShotAppTests: XCTestCase {
         XCTAssertFalse(ScreenshotHistoryStore.isHistoryImageFileName("\(orphanID).jpg"))
     }
 
+    func testCaptureTheIndexMissedIsListedAgain() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-missed-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fm = FileManager.default
+        let indexURL = tempDir.appendingPathComponent("history.json")
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        let listed = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .save))
+        let missed = try XCTUnwrap(recordAndWait(store, image: img, rawImage: img, actionKind: .copy))
+        let deleted = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .copy))
+        store.waitForPendingWrites()
+
+        // As left by an index that could not be written after `missed` was taken; `deleted` was
+        // taken out of it before.
+        try JSONEncoder().encode([listed]).write(to: indexURL)
+        let now = Date()
+        func setAge(_ seconds: TimeInterval, _ name: String) throws {
+            try fm.setAttributes([.modificationDate: now.addingTimeInterval(-seconds)], ofItemAtPath: tempDir.appendingPathComponent(name).path)
+        }
+        try setAge(300, deleted.imageFileName)
+        try setAge(200, "history.json")
+        try setAge(100, missed.imageFileName)
+        // Cut off while it was being written.
+        let cutOff = "\(UUID().uuidString).png"
+        try Data([0x89, 0x50]).write(to: tempDir.appendingPathComponent(cutOff))
+
+        // While another instance may still be writing, nothing is touched.
+        let waiting = ScreenshotHistoryStore(directoryURL: tempDir, settlesImages: false)
+        waiting.waitForPendingWrites()
+        XCTAssertEqual(waiting.items.map(\.id), [listed.id])
+        XCTAssertTrue(fm.fileExists(atPath: tempDir.appendingPathComponent(deleted.imageFileName).path))
+
+        waiting.settleUnlistedImages()
+        waiting.waitForPendingWrites()
+        XCTAssertEqual(Set(waiting.items.map(\.id)), [listed.id, missed.id])
+        let recovered = try XCTUnwrap(waiting.items.first { $0.id == missed.id })
+        XCTAssertEqual(recovered.width, 32)
+        XCTAssertEqual(recovered.height, 24)
+        XCTAssertEqual(recovered.scaleFactor, 2, accuracy: 0.001)
+        XCTAssertNil(recovered.rawImageFileName)
+        XCTAssertNotNil(waiting.loadImage(for: recovered))
+        XCTAssertFalse(fm.fileExists(atPath: tempDir.appendingPathComponent(deleted.imageFileName).path))
+        XCTAssertFalse(fm.fileExists(atPath: tempDir.appendingPathComponent(cutOff).path))
+
+        let reopened = ScreenshotHistoryStore(directoryURL: tempDir)
+        XCTAssertEqual(reopened.items.map(\.id), waiting.items.map(\.id))
+    }
+
+    func testHistoryIsListedAgainWhenItsIndexIsGone() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-lost-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let indexURL = tempDir.appendingPathComponent("history.json")
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        var messages: [String] = []
+        store.onProblem = { messages.append($0) }
+        XCTAssertTrue(messages.isEmpty, "a new history has no index, which is not a problem")
+        let first = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .copy))
+        let second = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .copy))
+        store.waitForPendingWrites()
+
+        try FileManager.default.removeItem(at: indexURL)
+        let reopened = ScreenshotHistoryStore(directoryURL: tempDir)
+        reopened.onProblem = { messages.append($0) }
+        reopened.waitForPendingWrites()
+        XCTAssertEqual(Set(reopened.items.map(\.id)), [first.id, second.id])
+        XCTAssertGreaterThan(reopened.totalBytes, 0)
+        XCTAssertEqual(messages.count, 1)
+
+        // One that could not be read is kept, and the captures are listed all the same.
+        try Data("{ not json".utf8).write(to: indexURL)
+        messages = []
+        let damaged = ScreenshotHistoryStore(directoryURL: tempDir)
+        damaged.onProblem = { messages.append($0) }
+        damaged.waitForPendingWrites()
+        XCTAssertEqual(Set(damaged.items.map(\.id)), [first.id, second.id])
+        XCTAssertEqual(messages.count, 1)
+        XCTAssertTrue(messages.first?.contains("history.damaged-") == true)
+
+        // Cleared history stays empty.
+        damaged.clearAll()
+        damaged.waitForPendingWrites()
+        XCTAssertTrue(ScreenshotHistoryStore(directoryURL: tempDir).items.isEmpty)
+    }
+
+    func testIndexThatCouldNotBeSavedIsTriedAgainOnQuitting() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-retry-\(UUID().uuidString)", isDirectory: true)
+        let fm = FileManager.default
+        let indexURL = tempDir.appendingPathComponent("history.json")
+        defer {
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: indexURL.path)
+            try? fm.removeItem(at: tempDir)
+        }
+        let img = try XCTUnwrap(makePatternImage(width: 32, height: 24, scrollOffset: 0))
+        let store = ScreenshotHistoryStore(directoryURL: tempDir)
+        _ = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .copy))
+        store.waitForPendingWrites()
+
+        try fm.setAttributes([.immutable: true], ofItemAtPath: indexURL.path)
+        _ = try XCTUnwrap(recordAndWait(store, image: img, actionKind: .save))
+        store.waitForPendingWrites()
+        let listed = { try JSONDecoder().decode([ScreenshotHistoryItem].self, from: Data(contentsOf: indexURL)).count }
+        XCTAssertEqual(try listed(), 1)
+
+        try fm.setAttributes([.immutable: false], ofItemAtPath: indexURL.path)
+        store.waitForPendingWrites()
+        XCTAssertEqual(try listed(), 2)
+    }
+
     func testConfigKeepsDamagedFileAndReportsIt() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("myshot-config-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
