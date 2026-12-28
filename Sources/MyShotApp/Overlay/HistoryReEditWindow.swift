@@ -10,6 +10,9 @@ struct ReEditedImage {
     let scaleFactor: CGFloat
     /// Canvas points per point of the image; 1 when it is shown at full size.
     let shownScale: CGFloat
+    /// The result of an earlier capture rather than its original: watermark and frame, if it was
+    /// given them, are part of it.
+    var isFinished = false
 
     /// Annotations drawn on the canvas over the image, which fills `rect`, in the image's points.
     func annotationsInImage(_ annotations: [AnnotationItem], shownIn rect: CGRect) -> [AnnotationItem] {
@@ -50,6 +53,7 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         scaleFactor: CGFloat,
         config: AppConfigModel,
         title: String? = nil,
+        isFinished: Bool = false,
         onFinish: @escaping (CaptureOverlayResult) -> Void,
         onClose: @escaping (HistoryReEditWindowController) -> Void
     ) {
@@ -130,6 +134,10 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
         if backdrop == nil { backdropScale = sf }
         let backdropCG = backdrop ?? rawImage
 
+        // A second frame around the first is there for the asking in the toolbar, not by default.
+        var config = config
+        if isFinished { config.beautify_enabled = false }
+
         let displayID = ScreenCaptureService.displayID(for: screen)
         let syntheticCapture = DisplayCaptureResult(
             displayID: displayID,
@@ -166,7 +174,7 @@ final class HistoryReEditWindowController: NSObject, NSWindowDelegate {
             if let self { self.onClose(self) }
         }
 
-        canvas.reEditedImage = ReEditedImage(image: rawImage, scaleFactor: sf, shownScale: fitScale)
+        canvas.reEditedImage = ReEditedImage(image: rawImage, scaleFactor: sf, shownScale: fitScale, isFinished: isFinished)
         // A ruler measures the saved image's own pixels, not the editing canvas's.
         canvas.rulerPixelsPerPoint = sf / max(0.0001, fitScale)
         win.contentView = canvas
